@@ -131,88 +131,17 @@
           (assert/equal (.selectValue db "SELECT count(*) FROM edit_log") 0)
           (.close db))))
 
-;; Random edits. Each step is an intent with random numbers, turned into a concrete edit
-;; against the database as it is at that moment; edits the rules reject are skipped.
-
-(def ^:private kinds ["element" "item_type" "object" "array"])
-(def ^:private props ["Value" "Unit" "Decimals" "Precision" "StartTime" "EndTime"])
-(def ^:private text (fc/oneof (fc/string #js {:maxLength 12}) (fc/constantFrom "" "a: b" "'q'")))
-
-(def ^:private intent
-  (fc/record #js {:op (fc/constantFrom "create" "rename" "delete" "describe" "tips" "add-ref"
-                                       "remove-ref" "upsert-prop" "remove-prop" "upsert-option"
-                                       "remove-option" "upsert-option-prop" "remove-option-prop")
-                  :a (fc/nat) :b (fc/nat) :c (fc/nat)
-                  :text text
-                  :flag (fc/boolean)}))
-
-(defn- pick [rows n] (when (seq rows) (nth rows (mod n (count rows)))))
-
-(defn- realize
-  "A concrete edit for an intent, or nil when the database offers nothing to apply it to"
-  [conn {:keys [op a b c text flag]}]
-  (let [ids (fn [where] (vec (.selectValues conn (str "SELECT id FROM schema " where " ORDER BY id"))))
-        rows (fn [q] (vec (.selectObjects conn q)))]
-    (case op
-      "create" (let [kind (pick kinds a)
-                     basic (pick (ids "WHERE name IN (SELECT name FROM fixed_item_type WHERE role = 'basic')") b)]
-                 {:tag "CreateSchema" :name (str "New" a "x" b) :kind kind
-                  :references (case kind
-                                "element" [{:relation "allOf" :child basic}]
-                                "array" (if-let [e (pick (ids "WHERE kind = 'element'") c)]
-                                          [{:relation "items" :child e}] [])
-                                [])})
-      "rename" (when-let [id (pick (ids "") a)] {:tag "RenameSchema" :id id :name (str "Renamed" b)})
-      "delete" (when-let [id (pick (ids "") a)] {:tag "DeleteSchema" :id id})
-      "describe" (when-let [id (pick (ids "") a)] {:tag "SetDescription" :id id :text text})
-      "tips" (when-let [id (pick (ids "") a)] {:tag "SetUsageTips" :id id :text text})
-      "add-ref" (when-let [t (pick (rows "SELECT * FROM allowed_reference ORDER BY 1, 2, 3") a)]
-                  (let [parent (pick (ids (str "WHERE kind = '" (:parent_kind t) "'")) b)
-                        child (pick (ids (str "WHERE kind = '" (:child_kind t) "'")) c)]
-                    (when (and parent child)
-                      {:tag "AddReference" :parent parent :relation (:relation t) :child child})))
-      "remove-ref" (when-let [r (pick (rows "SELECT * FROM schema_reference ORDER BY 1, 2, 3") a)]
-                     {:tag "RemoveReference" :parent (:parent_id r) :relation (:relation r)
-                      :child (:child_id r)})
-      "upsert-prop" (when-let [id (pick (ids "WHERE kind = 'item_type'") a)]
-                      {:tag "UpsertItemTypeProperty" :id id
-                       :property {:prop (pick props b) :json_type (pick ["string" "number" "integer" "boolean"] c)
-                                  :is_array flag :required (odd? c)
-                                  :pattern (when (and (zero? (mod c 4)) (even? b)) "^[A-Z]*$")}})
-      "remove-prop" (when-let [p (pick (rows "SELECT * FROM item_type_property ORDER BY 1, 2") a)]
-                      {:tag "RemoveItemTypeProperty" :id (:item_type_id p) :prop (:prop p)})
-      "upsert-option" (when-let [p (pick (rows "SELECT * FROM item_type_property
-                                                WHERE prop IN ('Value', 'Unit') ORDER BY 1, 2") a)]
-                        {:tag "UpsertEnumOption" :id (:item_type_id p)
-                         :option {:field (:prop p)
-                                  :const (case (:json_type p)
-                                           "string" (str "C" (mod b 5))
-                                           "boolean" flag
-                                           (mod b 5))
-                                  :title text :description ""}})
-      "remove-option" (when-let [o (pick (rows "SELECT * FROM enum_option ORDER BY 1, 2, 3") a)]
-                        {:tag "RemoveEnumOption" :id (:schema_id o) :field (:field o)
-                         :const (js/JSON.parse (:const o))})
-      "upsert-option-prop" (when-let [o (pick (rows "SELECT * FROM enum_option ORDER BY 1, 2, 3") a)]
-                             {:tag "UpsertEnumOptionProp" :id (:schema_id o) :field (:field o)
-                              :const (js/JSON.parse (:const o))
-                              :constraint {:prop (if (= "Value" (:field o)) "Unit" "Value")
-                                           :pattern (pick ["^[0-9]+$" "^.*$"] b)}})
-      "remove-option-prop" (when-let [q (pick (rows "SELECT * FROM enum_option_prop ORDER BY 1, 2, 3, 4") a)]
-                             {:tag "RemoveEnumOptionProp" :id (:schema_id q) :field (:field q)
-                              :const (js/JSON.parse (:const q)) :prop (:prop q)}))))
-
 (test "property: undoing every edit of a random sequence restores the start, and redoing restores the end"
       ^:async (fn []
         (js-await
          (fc/assert
           (fc/asyncProperty
-           h/sample-doc (fc/array intent #js {:minLength 1 :maxLength 25})
+           h/sample-doc (fc/array h/intent #js {:minLength 1 :maxLength 25})
            ^:async (fn [doc intents]
              (let [{:keys [db]} (js-await (import/import-yaml (yaml/dump doc export/yaml-options)))
                    start (dump db)]
                (doseq [i intents]
-                 (when-let [e (realize db i)] (edit/apply! db e)))
+                 (when-let [e (h/realize db i)] (edit/apply! db e)))
                (let [end (dump db)
                      text (export/export-yaml db)]
                  (assert/equal (js-await (h/round-trip text)) text "the edited taxonomy round-trips")

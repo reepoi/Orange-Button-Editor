@@ -15,7 +15,8 @@
     {tag: 'UpsertEnumOptionProp', id, field, const, constraint: {prop, format, pattern}}
     {tag: 'RemoveEnumOptionProp', id, field, const, prop}
 
-  Ids are schema ids, and const is a JSON value. Two forms appear only in edit_log: a
+  Ids are schema ids, or schema names, which are resolved when the edit runs (a diff names
+  schemas, since those it creates have no id yet). const is a JSON value. Two forms appear only in edit_log: a
   CreateSchema carrying the id it was given (and, in the inverse of a delete, the deleted
   schema's text and unmodelled rows), and {tag: 'Compound', edits: [...]}, the inverse of an
   edit that removes more than one row.
@@ -196,7 +197,7 @@
   (let [id (:id e)
         inverse (delete-inverse conn id)
         ;; schemas that referred to it lose a reference, so their rules are checked again
-        parents (mapv :parent_id (db/rows conn "SELECT DISTINCT parent_id FROM schema_reference
+        parents (mapv #(:parent_id %) (db/rows conn "SELECT DISTINCT parent_id FROM schema_reference
                                                 WHERE child_id = ? AND parent_id <> ?" [id id]))]
     (db/run! conn "DELETE FROM schema WHERE id = ?" [id])
     [inverse e parents]))
@@ -212,10 +213,26 @@
      (assoc e :edits (mapv second results))
      (vec (mapcat #(nth % 2) results))]))
 
+(defn- resolve-names
+  "The edit with schema names replaced by ids. A diff names schemas, because a schema it
+  creates has no id until that edit runs; the log keeps the resolved ids."
+  [conn e]
+  (let [id-of (fn [v]
+                (if (string? v)
+                  (or (.selectValue conn "SELECT id FROM schema WHERE name = ?" #js [v])
+                      (fail! (str "no schema named " v)))
+                  v))
+        e (reduce (fn [e k] (if (contains? e k) (assoc e k (id-of (get e k))) e))
+                  e (if (= "CreateSchema" (:tag e)) [] [:id :parent :child]))]
+    (if (contains? e :references)
+      (assoc e :references (mapv #(assoc % :child (id-of (:child %))) (:references e)))
+      e)))
+
 (defn- apply-edit!
   "Runs one edit's SQL; returns [inverse edit-as-applied touched-ids]"
   [conn e]
-  (case (:tag e)
+  (let [e (if (= "Compound" (:tag e)) e (resolve-names conn e))]
+   (case (:tag e)
     "CreateSchema" (create! conn e)
     "RenameSchema" (rename! conn e)
     "DeleteSchema" (delete! conn e)
@@ -230,7 +247,7 @@
     "UpsertEnumOptionProp" (upsert-option-prop! conn e)
     "RemoveEnumOptionProp" (remove-option-prop! conn e)
     "Compound" (compound! conn e)
-    (fail! (str "unknown edit " (:tag e)))))
+    (fail! (str "unknown edit " (:tag e))))))
 
 (defn- run-checked!
   "Applies an edit in a transaction and runs the hard checks over the schemas it touched.

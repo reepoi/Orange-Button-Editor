@@ -1,0 +1,172 @@
+(ns taxonomy.diff
+  "Diff (design doc, Diff): the edits that turn one taxonomy into another. Both are imported
+  into their own databases and compared row by row, matched by schema name, since ids differ
+  between imports. The edits name schemas instead of giving ids, and applying a diff runs its
+  edits as one Compound edit, so the checks see only the finished result and one undo takes
+  it back."
+  (:require [taxonomy.edit :as edit]))
+
+;; Each database as maps keyed by names, so rows can be matched across the two
+
+(defn- rows [conn q] (vec (.selectObjects conn q)))
+
+(defn- by-key [rs key-fn] (into {} (for [r rs] [(key-fn r) r])))
+
+(defn- snapshot [conn]
+  {:schemas (by-key (rows conn "SELECT name, kind, description, usage_tips FROM schema") #(:name %))
+   :refs (by-key (rows conn "SELECT p.name AS parent, r.relation, c.name AS child
+                             FROM schema_reference r
+                             JOIN schema p ON p.id = r.parent_id JOIN schema c ON c.id = r.child_id")
+                 #(str (:parent %) "\u0000" (:relation %) "\u0000" (:child %)))
+   :props (by-key (rows conn "SELECT s.name AS schema, p.prop, p.json_type, p.is_array, p.format,
+                                     p.pattern, p.unique_items, p.required
+                              FROM item_type_property p JOIN schema s ON s.id = p.item_type_id")
+                  #(str (:schema %) "\u0000" (:prop %)))
+   :options (by-key (rows conn "SELECT s.name AS schema, o.field, o.const, o.title, o.description
+                                FROM enum_option o JOIN schema s ON s.id = o.schema_id")
+                    #(str (:schema %) "\u0000" (:field %) "\u0000" (:const %)))
+   :option-props (by-key (rows conn "SELECT s.name AS schema, q.field, q.const, q.prop, q.format, q.pattern
+                                     FROM enum_option_prop q JOIN schema s ON s.id = q.schema_id")
+                         #(str (:schema %) "\u0000" (:field %) "\u0000" (:const %) "\u0000" (:prop %)))})
+
+(defn- rename-in
+  "The snapshot with schema names changed by the map, in keys and in rows"
+  [snap renames]
+  (if (empty? renames)
+    snap
+    (let [n (fn [name] (get renames name name))
+          rekey (fn [m fields key-fn]
+                  (into {} (for [[_ r] m
+                                 :let [r (reduce (fn [r f] (assoc r f (n (get r f)))) r fields)]]
+                             [(key-fn r) r])))]
+      {:schemas (rekey (:schemas snap) [:name] #(:name %))
+       :refs (rekey (:refs snap) [:parent :child]
+                    #(str (:parent %) "\u0000" (:relation %) "\u0000" (:child %)))
+       :props (rekey (:props snap) [:schema] #(str (:schema %) "\u0000" (:prop %)))
+       :options (rekey (:options snap) [:schema]
+                       #(str (:schema %) "\u0000" (:field %) "\u0000" (:const %)))
+       :option-props (rekey (:option-props snap) [:schema]
+                            #(str (:schema %) "\u0000" (:field %) "\u0000" (:const %) "\u0000" (:prop %)))})))
+
+(defn- signature
+  "Everything about a schema except its name, for spotting renames: its kind and text, and
+  its own rows, with references to itself written as @self"
+  [snap name]
+  (let [s (get-in snap [:schemas name])
+        own (fn [k field] (sort (for [[_ r] (get snap k) :when (= name (get r field))]
+                                  (js/JSON.stringify (assoc r field "@self")))))]
+    (js/JSON.stringify
+     [(:kind s) (:description s) (:usage_tips s)
+      (sort (for [[_ r] (:refs snap) :when (= name (:parent r))]
+              (str (:relation r) " " (if (= name (:child r)) "@self" (:child r)))))
+      (own :props :schema) (own :options :schema) (own :option-props :schema)])))
+
+(defn- find-renames
+  "{base-name target-name} for deleted and created schemas that match apart from the name,
+  when the match is one to one"
+  [base target deleted created]
+  (let [sigs (fn [snap names] (group-by #(signature snap %) names))
+        d (sigs base deleted)
+        c (sigs target created)]
+    (into {} (for [[sig olds] d
+                   :let [news (get c sig)]
+                   :when (and (= 1 (count olds)) (= 1 (count news)))]
+               [(first olds) (first news)]))))
+
+;; Edits from rows
+
+(defn- property-edit [p]
+  {:tag "UpsertItemTypeProperty" :id (:schema p)
+   :property {:prop (:prop p) :json_type (:json_type p) :is_array (= 1 (:is_array p))
+              :format (:format p) :pattern (:pattern p)
+              :unique_items (= 1 (:unique_items p)) :required (= 1 (:required p))}})
+
+(defn- option-edit [o]
+  {:tag "UpsertEnumOption" :id (:schema o)
+   :option {:field (:field o) :const (js/JSON.parse (:const o))
+            :title (:title o) :description (:description o)}})
+
+(defn- option-prop-edit [q]
+  {:tag "UpsertEnumOptionProp" :id (:schema q) :field (:field q) :const (js/JSON.parse (:const q))
+   :constraint {:prop (:prop q) :format (:format q) :pattern (:pattern q)}})
+
+(defn- changed
+  "[added-or-changed removed] rows of one table, by key"
+  [b t]
+  [(for [k (sort (keys t)) :when (not= (js/JSON.stringify (get b k)) (js/JSON.stringify (get t k)))]
+     (get t k))
+   (for [k (sort (keys b)) :when (not (contains? t k))] (get b k))])
+
+(defn diff
+  "The edits that turn the base database into the target's taxonomy, in applying order:
+  creates and renames, then row changes and added references, then removed references,
+  then deletes. Schemas are named, not given by id."
+  [base-conn target-conn]
+  (let [base0 (snapshot base-conn)
+        target (snapshot target-conn)
+        base-names (set (keys (:schemas base0)))
+        target-names (set (keys (:schemas target)))
+        ;; a schema whose kind changed is deleted and created again
+        rekinded (set (filter #(and (contains? target-names %)
+                                    (not= (get-in base0 [:schemas % :kind]) (get-in target [:schemas % :kind])))
+                              base-names))
+        deleted0 (sort (concat (remove #(contains? target-names %) base-names) rekinded))
+        created0 (sort (concat (remove #(contains? base-names %) target-names) rekinded))
+        renames (find-renames base0 target (remove #(contains? rekinded %) deleted0)
+                               (remove #(contains? rekinded %) created0))
+        base (rename-in base0 renames)
+        deleted (set (remove #(contains? renames %) deleted0))
+        created (let [new-names (set (vals renames))]
+                  (set (remove #(contains? new-names %) created0)))
+        gone? (fn [name] (contains? deleted name))
+        ;; rows of deleted schemas compare against nothing, and those of created schemas
+        ;; against nothing in the base
+        live (fn [m field] (into {} (remove (fn [[_ r]] (gone? (get r field))) m)))
+        base-live {:schemas (live (:schemas base) :name)
+                   :refs (into {} (remove (fn [[_ r]] (or (gone? (:parent r)) (gone? (:child r)))) (:refs base)))
+                   :props (live (:props base) :schema)
+                   :options (live (:options base) :schema)
+                   :option-props (live (:option-props base) :schema)}
+        [props+ props-] (changed (:props base-live) (:props target))
+        [options+ options-] (changed (:options base-live) (:options target))
+        [oprops+ oprops-] (changed (:option-props base-live) (:option-props target))
+        [refs+ refs-] (changed (:refs base-live) (:refs target))
+        removed-options (set (for [o options-] (str (:schema o) "\u0000" (:field o) "\u0000" (:const o))))]
+    (vec
+     (concat
+      ;; a schema whose kind changed goes first, so its name is free for the create
+      (for [n (sort rekinded)] {:tag "DeleteSchema" :id n})
+      ;; creates and renames
+      (for [n (sort created) :let [s (get-in target [:schemas n])]]
+        {:tag "CreateSchema" :name n :kind (:kind s) :references []})
+      (for [[old new] (sort-by first renames)]
+        {:tag "RenameSchema" :id old :name new})
+      ;; row changes and added references
+      (for [n (sort (keys (:schemas target)))
+            :let [t (get-in target [:schemas n])
+                  b (get-in base-live [:schemas n])]
+            [column tag] [[:description "SetDescription"] [:usage_tips "SetUsageTips"]]
+            :when (not= (get t column) (if b (get b column) ""))]
+        {:tag tag :id n :text (get t column)})
+      (for [p props-] {:tag "RemoveItemTypeProperty" :id (:schema p) :prop (:prop p)})
+      (map property-edit props+)
+      (for [q oprops-
+            :when (not (contains? removed-options (str (:schema q) "\u0000" (:field q) "\u0000" (:const q))))]
+        {:tag "RemoveEnumOptionProp" :id (:schema q) :field (:field q)
+         :const (js/JSON.parse (:const q)) :prop (:prop q)})
+      (for [o options-]
+        {:tag "RemoveEnumOption" :id (:schema o) :field (:field o) :const (js/JSON.parse (:const o))})
+      (map option-edit options+)
+      (map option-prop-edit oprops+)
+      (for [r refs+] {:tag "AddReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
+      ;; removed references, then deletes
+      (for [r refs-] {:tag "RemoveReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
+      (for [n (sort deleted) :when (not (contains? rekinded n))] {:tag "DeleteSchema" :id n})))))
+
+(defn apply-diff!
+  "Applies a list of diff edits (all of them, or what is left after the user removed some)
+  as one edit"
+  [conn edits]
+  (if (empty? edits)
+    {:ok true :warnings []}
+    (edit/apply! conn {:tag "Compound" :edits (vec edits)})))
