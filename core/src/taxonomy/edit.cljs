@@ -1,0 +1,284 @@
+(ns taxonomy.edit
+  "Edits (design doc, Editing model). An edit is the JSON form of one Elm Edit value, tagged
+  by constructor:
+
+    {tag: 'CreateSchema', name, kind, references: [{relation, child}]}
+    {tag: 'RenameSchema', id, name}            {tag: 'DeleteSchema', id}
+    {tag: 'SetDescription', id, text}          {tag: 'SetUsageTips', id, text}
+    {tag: 'AddReference', parent, relation, child}
+    {tag: 'RemoveReference', parent, relation, child}
+    {tag: 'UpsertItemTypeProperty', id, property: {prop, json_type, is_array, format,
+                                                   pattern, unique_items, required}}
+    {tag: 'RemoveItemTypeProperty', id, prop}
+    {tag: 'UpsertEnumOption', id, option: {field, const, title, description}}
+    {tag: 'RemoveEnumOption', id, field, const}
+    {tag: 'UpsertEnumOptionProp', id, field, const, constraint: {prop, format, pattern}}
+    {tag: 'RemoveEnumOptionProp', id, field, const, prop}
+
+  Ids are schema ids, and const is a JSON value. Two forms appear only in edit_log: a
+  CreateSchema carrying the id it was given (and, in the inverse of a delete, the deleted
+  schema's text and unmodelled rows), and {tag: 'Compound', edits: [...]}, the inverse of an
+  edit that removes more than one row.
+
+  Each edit runs as fixed parameterised SQL in one transaction. Before it commits, the hard
+  checks run over the schemas it touched; a hit rolls it back."
+  (:require [taxonomy.db :as db]
+            [taxonomy.checks :as checks]))
+
+(defn- fail! [message] (throw (js/Error. message)))
+
+(defn- flag
+  "0 or 1 for a column flag sent as a boolean or as a number"
+  [v]
+  (if (or (= true v) (= 1 v)) 1 0))
+
+(defn- one [conn query bind] (first (db/rows conn query bind)))
+
+(defn- const-text
+  "A const as the JSON text SQLite stores, so the same value always has the same key"
+  [conn value]
+  (.selectValue conn "SELECT json(?)" #js [(js/JSON.stringify value)]))
+
+(defn- schema-row [conn id]
+  (or (one conn "SELECT * FROM schema WHERE id = ?" [id])
+      (fail! (str "no schema with id " id))))
+
+;; Reading the rows an edit is about to change, to build its inverse
+
+(defn- property-of [conn id prop]
+  (when-let [p (one conn "SELECT * FROM item_type_property WHERE item_type_id = ? AND prop = ?" [id prop])]
+    {:prop (:prop p) :json_type (:json_type p) :is_array (:is_array p) :format (:format p)
+     :pattern (:pattern p) :unique_items (:unique_items p) :required (:required p)}))
+
+(defn- options-of [conn where bind]
+  (vec (for [o (db/rows conn (str "SELECT * FROM enum_option WHERE " where " ORDER BY field, const") bind)]
+         {:tag "UpsertEnumOption" :id (:schema_id o)
+          :option {:field (:field o) :const (js/JSON.parse (:const o))
+                   :title (:title o) :description (:description o)}})))
+
+(defn- option-props-of [conn where bind]
+  (vec (for [q (db/rows conn (str "SELECT * FROM enum_option_prop WHERE " where
+                                  " ORDER BY field, const, prop") bind)]
+         {:tag "UpsertEnumOptionProp" :id (:schema_id q) :field (:field q)
+          :const (js/JSON.parse (:const q))
+          :constraint {:prop (:prop q) :format (:format q) :pattern (:pattern q)}})))
+
+(defn- compound [edits]
+  (if (= 1 (count edits)) (first edits) {:tag "Compound" :edits (vec edits)}))
+
+(defn- delete-inverse
+  "Everything needed to bring a schema back: itself with its own references, the references
+  to it, and its properties, options and their constraints"
+  [conn id]
+  (let [s (schema-row conn id)
+        own (db/rows conn "SELECT r.relation, r.child_id FROM schema_reference r
+                           WHERE r.parent_id = ? ORDER BY r.relation, r.child_id" [id])
+        incoming (db/rows conn "SELECT parent_id, relation FROM schema_reference
+                                WHERE child_id = ? AND parent_id <> ? ORDER BY parent_id, relation"
+                          [id id])]
+    (compound
+     (concat
+      [{:tag "CreateSchema" :id id :name (:name s) :kind (:kind s)
+        :description (:description s) :usage_tips (:usage_tips s)
+        :references (mapv (fn [r] {:relation (:relation r) :child (:child_id r)}) own)
+        :unmodelled (mapv (fn [u] {:json_path (:json_path u) :value (:value u)})
+                          (db/rows conn "SELECT json_path, value FROM unmodelled WHERE schema_id = ?
+                                         ORDER BY json_path" [id]))}]
+      (for [r incoming]
+        {:tag "AddReference" :parent (:parent_id r) :relation (:relation r) :child id})
+      (for [p (db/rows conn "SELECT prop FROM item_type_property WHERE item_type_id = ? ORDER BY prop" [id])]
+        {:tag "UpsertItemTypeProperty" :id id :property (property-of conn id (:prop p))})
+      (options-of conn "schema_id = ?" [id])
+      (option-props-of conn "schema_id = ?" [id])))))
+
+;; Applying one edit: returns [inverse logged-edit touched-ids]
+
+(declare apply-edit!)
+
+(defn- create! [conn e]
+  (let [id (:id e)]
+    (db/run! conn "INSERT INTO schema (id, name, kind, description, usage_tips) VALUES (?, ?, ?, ?, ?)"
+             [id (:name e) (:kind e) (or (:description e) "") (or (:usage_tips e) "")])
+    (let [id (or id (.selectValue conn "SELECT last_insert_rowid()"))]
+      (doseq [r (:references e)]
+        (db/run! conn "INSERT INTO schema_reference (parent_id, child_id, relation) VALUES (?, ?, ?)"
+                 [id (:child r) (:relation r)]))
+      (doseq [u (:unmodelled e)]
+        (db/run! conn "INSERT INTO unmodelled VALUES (?, ?, ?)" [id (:json_path u) (:value u)]))
+      [{:tag "DeleteSchema" :id id} (assoc e :id id) [id]])))
+
+(defn- set-text! [conn e column]
+  (let [old (aget (schema-row conn (:id e)) column)]
+    (db/run! conn (str "UPDATE schema SET " column " = ? WHERE id = ?") [(:text e) (:id e)])
+    [(assoc e :text old) e [(:id e)]]))
+
+(defn- reference! [conn e add?]
+  (let [bind [(:parent e) (:relation e) (:child e)]
+        exists? (some? (one conn "SELECT 1 AS x FROM schema_reference
+                                  WHERE parent_id = ? AND relation = ? AND child_id = ?" bind))]
+    (cond
+      (and add? exists?) (fail! "that reference already exists")
+      (and (not add?) (not exists?)) (fail! "there is no such reference"))
+    (if add?
+      (db/run! conn "INSERT INTO schema_reference (parent_id, relation, child_id) VALUES (?, ?, ?)" bind)
+      (db/run! conn "DELETE FROM schema_reference WHERE parent_id = ? AND relation = ? AND child_id = ?" bind))
+    [(assoc e :tag (if add? "RemoveReference" "AddReference")) e [(:parent e) (:child e)]]))
+
+(defn- upsert-property! [conn e]
+  (let [id (:id e)
+        p (:property e)
+        old (property-of conn id (:prop p))]
+    (db/run! conn "INSERT INTO item_type_property
+                     (item_type_id, prop, json_type, is_array, format, pattern, unique_items, required)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (item_type_id, prop) DO UPDATE SET
+                     json_type = excluded.json_type, is_array = excluded.is_array,
+                     format = excluded.format, pattern = excluded.pattern,
+                     unique_items = excluded.unique_items, required = excluded.required"
+             [id (:prop p) (:json_type p) (flag (:is_array p)) (:format p) (:pattern p)
+              (flag (:unique_items p)) (flag (:required p))])
+    [(if old
+       {:tag "UpsertItemTypeProperty" :id id :property old}
+       {:tag "RemoveItemTypeProperty" :id id :prop (:prop p)})
+     e [id]]))
+
+(defn- remove-property! [conn e]
+  (let [old (or (property-of conn (:id e) (:prop e)) (fail! (str "there is no " (:prop e) " to remove")))]
+    (db/run! conn "DELETE FROM item_type_property WHERE item_type_id = ? AND prop = ?" [(:id e) (:prop e)])
+    [{:tag "UpsertItemTypeProperty" :id (:id e) :property old} e [(:id e)]]))
+
+(defn- upsert-option! [conn e]
+  (let [id (:id e)
+        o (:option e)
+        c (const-text conn (:const o))
+        old (first (options-of conn "schema_id = ? AND field = ? AND const = ?" [id (:field o) c]))]
+    (db/run! conn "INSERT INTO enum_option (schema_id, field, const, title, description)
+                   VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT (schema_id, field, const) DO UPDATE SET
+                     title = excluded.title, description = excluded.description"
+             [id (:field o) c (or (:title o) "") (or (:description o) "")])
+    [(or old {:tag "RemoveEnumOption" :id id :field (:field o) :const (:const o)}) e [id]]))
+
+(defn- remove-option! [conn e]
+  (let [id (:id e)
+        c (const-text conn (:const e))
+        bind [id (:field e) c]
+        old (or (first (options-of conn "schema_id = ? AND field = ? AND const = ?" bind))
+                (fail! "there is no such option"))
+        props (option-props-of conn "schema_id = ? AND field = ? AND const = ?" bind)]
+    (db/run! conn "DELETE FROM enum_option WHERE schema_id = ? AND field = ? AND const = ?" bind)
+    [(compound (cons old props)) e [id]]))
+
+(defn- upsert-option-prop! [conn e]
+  (let [id (:id e)
+        c (const-text conn (:const e))
+        q (:constraint e)
+        old (first (option-props-of conn "schema_id = ? AND field = ? AND const = ? AND prop = ?"
+                                    [id (:field e) c (:prop q)]))]
+    (db/run! conn "INSERT INTO enum_option_prop (schema_id, field, const, prop, format, pattern)
+                   VALUES (?, ?, ?, ?, ?, ?)
+                   ON CONFLICT (schema_id, field, const, prop) DO UPDATE SET
+                     format = excluded.format, pattern = excluded.pattern"
+             [id (:field e) c (:prop q) (:format q) (:pattern q)])
+    [(or old {:tag "RemoveEnumOptionProp" :id id :field (:field e) :const (:const e) :prop (:prop q)})
+     e [id]]))
+
+(defn- remove-option-prop! [conn e]
+  (let [id (:id e)
+        bind [id (:field e) (const-text conn (:const e)) (:prop e)]
+        old (or (first (option-props-of conn "schema_id = ? AND field = ? AND const = ? AND prop = ?" bind))
+                (fail! "there is no such constraint"))]
+    (db/run! conn "DELETE FROM enum_option_prop WHERE schema_id = ? AND field = ? AND const = ? AND prop = ?"
+             bind)
+    [old e [id]]))
+
+(defn- delete! [conn e]
+  (let [id (:id e)
+        inverse (delete-inverse conn id)
+        ;; schemas that referred to it lose a reference, so their rules are checked again
+        parents (mapv :parent_id (db/rows conn "SELECT DISTINCT parent_id FROM schema_reference
+                                                WHERE child_id = ? AND parent_id <> ?" [id id]))]
+    (db/run! conn "DELETE FROM schema WHERE id = ?" [id])
+    [inverse e parents]))
+
+(defn- rename! [conn e]
+  (let [old (:name (schema-row conn (:id e)))]
+    (db/run! conn "UPDATE schema SET name = ? WHERE id = ?" [(:name e) (:id e)])
+    [(assoc e :name old) e [(:id e)]]))
+
+(defn- compound! [conn e]
+  (let [results (mapv #(apply-edit! conn %) (:edits e))]
+    [(compound (reverse (map first results)))
+     (assoc e :edits (mapv second results))
+     (vec (mapcat #(nth % 2) results))]))
+
+(defn- apply-edit!
+  "Runs one edit's SQL; returns [inverse edit-as-applied touched-ids]"
+  [conn e]
+  (case (:tag e)
+    "CreateSchema" (create! conn e)
+    "RenameSchema" (rename! conn e)
+    "DeleteSchema" (delete! conn e)
+    "SetDescription" (set-text! conn e "description")
+    "SetUsageTips" (set-text! conn e "usage_tips")
+    "AddReference" (reference! conn e true)
+    "RemoveReference" (reference! conn e false)
+    "UpsertItemTypeProperty" (upsert-property! conn e)
+    "RemoveItemTypeProperty" (remove-property! conn e)
+    "UpsertEnumOption" (upsert-option! conn e)
+    "RemoveEnumOption" (remove-option! conn e)
+    "UpsertEnumOptionProp" (upsert-option-prop! conn e)
+    "RemoveEnumOptionProp" (remove-option-prop! conn e)
+    "Compound" (compound! conn e)
+    (fail! (str "unknown edit " (:tag e)))))
+
+(defn- run-checked!
+  "Applies an edit in a transaction and runs the hard checks over the schemas it touched.
+  Returns {:ok true :inverse :edit :warnings} or, with nothing changed, {:ok false :error
+  :problems}."
+  [conn e after!]
+  (.exec conn "BEGIN")
+  (try
+    (let [[inverse applied touched] (apply-edit! conn e)
+          live (filterv #(some? (one conn "SELECT 1 AS x FROM schema WHERE id = ?" [%])) touched)
+          problems (checks/run conn live)
+          hard (checks/hard problems)]
+      (if (seq hard)
+        (do (.exec conn "ROLLBACK")
+            {:ok false
+             :error (.join (mapv #(str (:name %) " " (:detail %)) hard) "; ")
+             :problems hard})
+        (do (after! inverse applied)
+            (.exec conn "COMMIT")
+            {:ok true :inverse inverse :edit applied
+             :warnings (filterv #(= "soft" (:severity %)) problems)})))
+    (catch :default err
+      (.exec conn "ROLLBACK")
+      {:ok false :error (.-message err) :problems []})))
+
+(defn- log-row [conn where]
+  (when-let [r (one conn (str "SELECT * FROM edit_log WHERE " where) [])]
+    (assoc r :edit (js/JSON.parse (:edit r)) :inverse (js/JSON.parse (:inverse r)))))
+
+(defn apply!
+  "Applies an edit and records it for undo. A new edit drops the edits that were undone."
+  [conn e]
+  (run-checked! conn e
+                (fn [inverse applied]
+                  (.exec conn "DELETE FROM edit_log WHERE undone = 1")
+                  (db/run! conn "INSERT INTO edit_log (edit, inverse) VALUES (?, ?)"
+                           [(js/JSON.stringify applied) (js/JSON.stringify inverse)]))))
+
+(defn undo!
+  "Undoes the last edit not yet undone; nil when there is none"
+  [conn]
+  (when-let [r (log-row conn "undone = 0 ORDER BY seq DESC LIMIT 1")]
+    (run-checked! conn (:inverse r)
+                  (fn [_ _] (db/run! conn "UPDATE edit_log SET undone = 1 WHERE seq = ?" [(:seq r)])))))
+
+(defn redo!
+  "Applies again the earliest undone edit; nil when there is none"
+  [conn]
+  (when-let [r (log-row conn "undone = 1 ORDER BY seq LIMIT 1")]
+    (run-checked! conn (:edit r)
+                  (fn [_ _] (db/run! conn "UPDATE edit_log SET undone = 0 WHERE seq = ?" [(:seq r)])))))

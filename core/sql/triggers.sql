@@ -14,6 +14,29 @@ CREATE TRIGGER schema_kind_fixed BEFORE UPDATE OF kind ON schema
 WHEN NEW.kind <> OLD.kind
 BEGIN SELECT RAISE(ABORT, 'a schema''s kind cannot change'); END;
 
+-- A name is a valid OpenAPI component key
+CREATE TRIGGER schema_name_valid BEFORE INSERT ON schema
+WHEN NOT regexp('^[A-Za-z0-9._-]+$', NEW.name)
+BEGIN SELECT RAISE(ABORT, 'a name may use only letters, digits, ".", "_" and "-"'); END;
+
+CREATE TRIGGER schema_rename_valid BEFORE UPDATE OF name ON schema
+WHEN NOT regexp('^[A-Za-z0-9._-]+$', NEW.name)
+BEGIN SELECT RAISE(ABORT, 'a name may use only letters, digits, ".", "_" and "-"'); END;
+
+-- The fixed item types (basic types and TimeIntervalItemType) are known by name
+CREATE TRIGGER fixed_item_type_kind BEFORE INSERT ON schema
+WHEN NEW.kind <> 'item_type' AND NEW.name IN (SELECT name FROM fixed_item_type)
+BEGIN SELECT RAISE(ABORT, 'this name is reserved for a fixed item type'); END;
+
+CREATE TRIGGER fixed_item_type_rename BEFORE UPDATE OF name ON schema
+WHEN NEW.name <> OLD.name
+ AND (OLD.name IN (SELECT name FROM fixed_item_type) OR NEW.name IN (SELECT name FROM fixed_item_type))
+BEGIN SELECT RAISE(ABORT, 'fixed item types cannot be renamed, and their names are reserved'); END;
+
+CREATE TRIGGER fixed_item_type_delete BEFORE DELETE ON schema
+WHEN OLD.name IN (SELECT name FROM fixed_item_type)
+BEGIN SELECT RAISE(ABORT, 'fixed item types cannot be deleted'); END;
+
 -- lineage: every schema is its own ancestor
 CREATE TRIGGER lineage_self AFTER INSERT ON schema
 BEGIN INSERT INTO lineage VALUES (NEW.id, NEW.id); END;
