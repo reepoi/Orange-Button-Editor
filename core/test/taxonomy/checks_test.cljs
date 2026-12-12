@@ -1,0 +1,80 @@
+(ns taxonomy.checks-test
+  "Each hard rule against a small file that breaks it"
+  (:require ["node:test" :refer [test]]
+            ["node:assert/strict" :as assert]
+            ["js-yaml$default" :as yaml]
+            [taxonomy.import :as import]
+            [taxonomy.export :as export]
+            [taxonomy.checks :as checks]))
+
+(defn- item-type [props & [options]]
+  (cond-> {:description "" :type "object" :properties props}
+    options (assoc :oneOf options)))
+
+(defn- unit-options [& units]
+  (mapv (fn [u] {:properties {:Unit {:const u :title u :description ""}}}) units))
+
+(defn- ref [n] {"$ref" (str "#/components/schemas/" n)})
+
+(def ^:private base
+  {"StringItemType" (item-type {:Value {:type "string"}})
+   "NumberItemType" (item-type {:Value {:type "number"}})
+   "PowerItemType" (item-type {:Unit {:type "string"}} (unit-options "W" "kW" "MW"))
+   "SmallPowerItemType" {:description ""
+                         :allOf [(ref "PowerItemType")
+                                 {:properties {:Unit {:type "string"}}
+                                  :oneOf (unit-options "W" "kW")}]}
+   "Power" {:description "" :allOf [(ref "NumberItemType") (ref "PowerItemType")]}})
+
+(defn ^:async problems-of
+  "The hard problems a full check finds in a file holding base plus extra schemas"
+  [extra]
+  (let [doc (clj->js {:openapi "3.2.1" :info {:version "0" :title "t"}
+                      :components {:schemas (merge base extra)}})
+        {:keys [db problems]} (js-await (import/import-yaml (yaml/dump doc export/yaml-options)))]
+    (.close db)
+    (mapv (fn [p] [(:rule p) (:name p)]) (checks/hard problems))))
+
+(test "the base fixture is clean"
+      ^:async (fn [] (assert/deepEqual (js-await (problems-of {})) [])))
+
+(test "an element needs exactly one basic item type"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"Both" {:description ""
+                                                           :allOf [(ref "NumberItemType") (ref "StringItemType")]}}))
+                          ;; the two also disagree on Value's type
+                          [["element_basic_item_type" "Both"] ["type_agreement" "Both"]])))
+
+(test "a descendant may narrow its parent's options but not add to them"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"BigPowerItemType"
+                                                  {:description ""
+                                                   :allOf [(ref "PowerItemType")
+                                                           {:properties {:Unit {:type "string"}}
+                                                            :oneOf (unit-options "MW" "GW")}]}}))
+                          [["enum_compatible" "BigPowerItemType"]])))
+
+(test "unrelated option sets in one element must nest"
+      ^:async (fn []
+        (let [found (js-await (problems-of {"OtherPowerItemType" (item-type {:Unit {:type "string"}}
+                                                                            (unit-options "W" "GW"))
+                                            "Odd" {:description ""
+                                                   :allOf [(ref "NumberItemType") (ref "SmallPowerItemType")
+                                                           (ref "OtherPowerItemType")]}}))]
+          (assert/ok (some #(= ["enum_compatible" "Odd"] %) found) (str found)))))
+
+(test "a const must have its property's type and match its pattern"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"CodeItemType"
+                                                  (item-type {:Value {:type "string" :pattern "^[A-Z]+$"}}
+                                                             [{:properties {:Value {:const "abc" :title "" :description ""}}}
+                                                              {:properties {:Value {:const 5 :title "" :description ""}}}])}))
+                          [["const_value" "CodeItemType"] ["const_value" "CodeItemType"]])))
+
+(test "item types in one lineage must agree on a primitive's type"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"TextPowerItemType"
+                                                  {:description ""
+                                                   :allOf [(ref "PowerItemType")
+                                                           {:properties {:Unit {:type "number"}}}]}}))
+                          [["type_agreement" "TextPowerItemType"]])))

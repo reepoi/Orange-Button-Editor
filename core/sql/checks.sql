@@ -1,0 +1,180 @@
+-- Rules that span rows. Each check is one query after a "-- check: <name> <hard|soft>" line,
+-- returning (name, detail): the schema it names and what is wrong. temp.check_scope holds the
+-- schemas an edit touched (all of them after import); checks over a lineage also cover every
+-- schema below those, through the affected view. The bridge runs them before commit.
+
+-- check: reference_allowed hard
+SELECT p.name, r.relation || ' ' || c.name || ' (' || p.kind || ' to ' || c.kind || ')'
+FROM schema_reference r
+JOIN temp.check_scope k ON k.id = r.parent_id
+JOIN schema p ON p.id = r.parent_id
+JOIN schema c ON c.id = r.child_id
+WHERE NOT EXISTS (SELECT 1 FROM allowed_reference a
+                  WHERE a.parent_kind = p.kind AND a.relation = r.relation AND a.child_kind = c.kind);
+
+-- check: array_items hard
+SELECT s.name, 'needs one items reference, or allOf, oneOf or anyOf references of one kind'
+FROM schema s JOIN temp.check_scope k ON k.id = s.id
+WHERE s.kind = 'array' AND NOT (
+  SELECT count(DISTINCT r.relation) = 1 AND (max(r.relation = 'items') = 0 OR count(*) = 1)
+  FROM schema_reference r WHERE r.parent_id = s.id);
+
+-- check: element_basic_item_type hard
+SELECT s.name, 'composes ' || count(f.name) || ' basic item types; it needs exactly one'
+FROM temp.affected a
+JOIN schema s ON s.id = a.id AND s.kind = 'element'
+LEFT JOIN lineage l ON l.id = s.id
+LEFT JOIN schema t ON t.id = l.ancestor_id
+LEFT JOIN fixed_item_type f ON f.name = t.name AND f.role = 'basic'
+GROUP BY s.id
+HAVING count(f.name) <> 1;
+
+-- check: allof_cycle hard
+SELECT s.name, 'is its own ancestor through ' || t.name
+FROM temp.affected a
+JOIN lineage l ON l.id = a.id AND l.ancestor_id <> l.id
+JOIN lineage back ON back.id = l.ancestor_id AND back.ancestor_id = l.id
+JOIN schema s ON s.id = l.id
+JOIN schema t ON t.id = l.ancestor_id;
+
+-- check: type_agreement hard
+SELECT s.name, p.prop || ' is declared with ' || count(DISTINCT p.json_type || p.is_array)
+       || ' different types in its lineage'
+FROM temp.affected a
+JOIN schema s ON s.id = a.id
+JOIN lineage l ON l.id = a.id
+JOIN item_type_property p ON p.item_type_id = l.ancestor_id
+GROUP BY s.id, p.prop
+HAVING count(DISTINCT p.json_type || p.is_array) > 1;
+
+-- check: format_pattern hard
+SELECT s.name, p.prop || ' has more than one format or pattern in its lineage'
+FROM temp.affected a
+JOIN schema s ON s.id = a.id
+JOIN lineage l ON l.id = a.id
+JOIN item_type_property p ON p.item_type_id = l.ancestor_id
+GROUP BY s.id, p.prop
+HAVING count(DISTINCT p.format) > 1 OR count(DISTINCT p.pattern) > 1
+    OR (count(p.format) > 0 AND count(p.pattern) > 0);
+
+-- check: enum_compatible hard
+-- A descendant offers only options its ancestor has, and two unrelated item types in one
+-- lineage have nested option sets.
+WITH e AS (
+  SELECT DISTINCT l.id, l.ancestor_id AS t, o.field
+  FROM temp.affected a
+  JOIN lineage l ON l.id = a.id
+  JOIN enum_option o ON o.schema_id = l.ancestor_id),
+x AS (  -- t1 has an option t2 lacks
+  SELECT DISTINCT p.id, p.field, p.t AS t1, q.t AS t2
+  FROM e p JOIN e q ON q.id = p.id AND q.field = p.field AND q.t <> p.t
+  WHERE EXISTS (
+    SELECT 1 FROM enum_option o
+    WHERE o.schema_id = p.t AND o.field = p.field
+      AND NOT EXISTS (SELECT 1 FROM enum_option k
+                      WHERE k.schema_id = q.t AND k.field = o.field AND k.const = o.const)))
+SELECT s.name, x.field || ': ' || t1.name || ' and ' || t2.name || ' have incompatible options'
+FROM x
+JOIN schema s ON s.id = x.id
+JOIN schema t1 ON t1.id = x.t1
+JOIN schema t2 ON t2.id = x.t2
+WHERE EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2)
+   OR (NOT EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t2 AND d.ancestor_id = x.t1)
+       AND x.t1 < x.t2
+       AND EXISTS (SELECT 1 FROM x y WHERE y.id = x.id AND y.field = x.field
+                                       AND y.t1 = x.t2 AND y.t2 = x.t1));
+
+-- check: option_field hard
+-- An enumerated field, and any property an option constrains, is declared in the lineage;
+-- a constrained property is a string.
+SELECT s.name, o.field || ' is enumerated but not declared'
+FROM temp.affected a
+JOIN schema s ON s.id = a.id
+JOIN enum_option o ON o.schema_id = a.id
+WHERE NOT EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
+                  ON p.item_type_id = l.ancestor_id AND p.prop = o.field WHERE l.id = a.id)
+GROUP BY s.id, o.field
+UNION ALL
+SELECT s.name, q.prop || ', constrained by option ' || q.const || ', is not a declared string'
+FROM temp.affected a
+JOIN schema s ON s.id = a.id
+JOIN enum_option_prop q ON q.schema_id = a.id
+WHERE NOT EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
+                  ON p.item_type_id = l.ancestor_id AND p.prop = q.prop
+                  WHERE l.id = a.id AND p.json_type = 'string');
+
+-- check: option_props_agree hard
+-- An option's constraints match the same option's in every ancestor, and a property with a
+-- format or pattern in the lineage takes no per-option one.
+WITH mine AS (
+  SELECT a.id, anc.ancestor_id AS t, q.field, q.const, q.prop, q.format, q.pattern
+  FROM temp.affected a
+  JOIN lineage anc ON anc.id = a.id
+  JOIN enum_option_prop q ON q.schema_id = anc.ancestor_id),
+shared AS (  -- options a schema shares with one of its ancestors
+  SELECT DISTINCT a.id, l.ancestor_id AS t, o.field, o.const
+  FROM temp.affected a
+  JOIN lineage l ON l.id = a.id AND l.ancestor_id <> a.id
+  JOIN enum_option o ON o.schema_id = a.id
+  JOIN enum_option k ON k.schema_id = l.ancestor_id AND k.field = o.field AND k.const = o.const)
+SELECT s.name, sh.field || ' ' || sh.const || ' is constrained differently in ' || t.name
+FROM shared sh
+JOIN schema s ON s.id = sh.id
+JOIN schema t ON t.id = sh.t
+WHERE EXISTS (
+  SELECT prop, format, pattern FROM enum_option_prop
+  WHERE schema_id = sh.id AND field = sh.field AND const = sh.const
+  EXCEPT
+  SELECT prop, format, pattern FROM enum_option_prop
+  WHERE schema_id = sh.t AND field = sh.field AND const = sh.const)
+OR EXISTS (
+  SELECT prop, format, pattern FROM enum_option_prop
+  WHERE schema_id = sh.t AND field = sh.field AND const = sh.const
+  EXCEPT
+  SELECT prop, format, pattern FROM enum_option_prop
+  WHERE schema_id = sh.id AND field = sh.field AND const = sh.const)
+UNION ALL
+SELECT DISTINCT s.name, m.prop || ' has a format or pattern, so option ' || m.const
+                || ' cannot add one'
+FROM mine m
+JOIN schema s ON s.id = m.id
+WHERE EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
+              ON p.item_type_id = l.ancestor_id AND p.prop = m.prop
+              WHERE l.id = m.id AND (p.format IS NOT NULL OR p.pattern IS NOT NULL));
+
+-- check: const_value hard
+-- Every const has its property's type and matches its format or pattern
+WITH decl AS (
+  SELECT o.schema_id, o.field, o.const, p.json_type,
+         max(p.format) AS format, max(p.pattern) AS pattern
+  FROM temp.affected a
+  JOIN enum_option o ON o.schema_id = a.id
+  JOIN lineage l ON l.id = o.schema_id
+  JOIN item_type_property p ON p.item_type_id = l.ancestor_id AND p.prop = o.field
+  GROUP BY o.schema_id, o.field, o.const),
+judged AS (
+  SELECT d.*, CASE
+    WHEN instr(CASE d.json_type WHEN 'string' THEN ',text,' WHEN 'number' THEN ',integer,real,'
+                                WHEN 'integer' THEN ',integer,' WHEN 'boolean' THEN ',true,false,'
+               END, ',' || json_type(d.const) || ',') = 0
+      THEN ' is not of type ' || d.json_type
+    WHEN d.format IS NOT NULL AND NOT format_ok(d.format, d.const ->> '$')
+      THEN ' does not have format ' || d.format
+    WHEN d.pattern IS NOT NULL AND NOT regexp(d.pattern, d.const ->> '$')
+      THEN ' does not match ' || d.pattern
+  END AS problem
+  FROM decl d)
+SELECT s.name, j.field || ' ' || j.const || j.problem
+FROM judged j JOIN schema s ON s.id = j.schema_id
+WHERE j.problem IS NOT NULL;
+
+-- check: unused soft
+SELECT s.name, 'is used by no other schema'
+FROM schema s JOIN temp.check_scope k ON k.id = s.id
+WHERE s.kind IN ('element', 'item_type')
+  AND NOT EXISTS (SELECT 1 FROM schema_reference r WHERE r.child_id = s.id);
+
+-- check: empty_description soft
+SELECT s.name, 'has no description'
+FROM schema s JOIN temp.check_scope k ON k.id = s.id
+WHERE s.description = '';

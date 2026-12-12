@@ -1,0 +1,19 @@
+{
+  "name": "ob-taxonomy-core",
+  "private": true,
+  "type": "module",
+  "description": "SQLite model of the Orange Button taxonomy: schema, import and export, shared by the editor, CI and tests.",
+  "scripts": {
+    "build": "squint compile && node out/embed_sql.mjs",
+    "test": "npm run build && node --test --test-concurrency=1 'out/taxonomy/*_test.mjs'",
+    "roundtrip": "npm run build && node out/roundtrip.mjs"
+  },
+  "dependencies": {
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "js-yaml": "^4.1.0",
+    "squint-cljs": "0.16.217"
+  },
+  "devDependencies": {
+    "fast-check": "^4.0.0"
+  }
+}
