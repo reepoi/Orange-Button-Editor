@@ -86,7 +86,8 @@ WHERE EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2
 
 -- check: option_field hard
 -- An enumerated field, and any property an option constrains, is declared in the lineage;
--- a constrained property is a string.
+-- a constrained property is a string. An array field's options are bare values in
+-- items.oneOf, which have no place for validators, so they constrain nothing.
 SELECT s.name, o.field || ' is enumerated but not declared'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
@@ -101,7 +102,16 @@ JOIN schema s ON s.id = a.id
 JOIN enum_option_prop q ON q.schema_id = a.id
 WHERE NOT EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
                   ON p.item_type_id = l.ancestor_id AND p.prop = q.prop
-                  WHERE l.id = a.id AND p.json_type = 'string');
+                  WHERE l.id = a.id AND p.json_type = 'string')
+UNION ALL
+SELECT DISTINCT s.name, q.field || ' is an array, so its option ' || q.const
+                || ' cannot constrain ' || q.prop
+FROM temp.affected a
+JOIN schema s ON s.id = a.id
+JOIN enum_option_prop q ON q.schema_id = a.id
+WHERE EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
+              ON p.item_type_id = l.ancestor_id AND p.prop = q.field
+              WHERE l.id = a.id AND p.is_array = 1);
 
 -- check: option_props_agree hard
 -- An option's constraints match the same option's in every ancestor, and a property with a

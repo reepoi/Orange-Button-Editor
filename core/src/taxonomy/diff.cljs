@@ -100,8 +100,10 @@
 (defn diff
   "The edits that turn the base database into the target's taxonomy, in applying order:
   creates and renames, then row changes and added references, then removed references,
-  then deletes. Schemas are named, not given by id."
-  [base-conn target-conn]
+  then deletes. Schemas are named, not given by id. With {:renames false}, a rename stays
+  a delete and a create (what splitting a rename in the diff view shows)."
+  ([base-conn target-conn] (diff base-conn target-conn {:renames true}))
+  ([base-conn target-conn options]
   (let [base0 (snapshot base-conn)
         target (snapshot target-conn)
         base-names (set (keys (:schemas base0)))
@@ -112,8 +114,10 @@
                               base-names))
         deleted0 (sort (concat (remove #(contains? target-names %) base-names) rekinded))
         created0 (sort (concat (remove #(contains? base-names %) target-names) rekinded))
-        renames (find-renames base0 target (remove #(contains? rekinded %) deleted0)
-                               (remove #(contains? rekinded %) created0))
+        renames (if (false? (:renames options))
+                  {}
+                  (find-renames base0 target (remove #(contains? rekinded %) deleted0)
+                               (remove #(contains? rekinded %) created0)))
         base (rename-in base0 renames)
         deleted (set (remove #(contains? renames %) deleted0))
         created (let [new-names (set (vals renames))]
@@ -161,7 +165,7 @@
       (for [r refs+] {:tag "AddReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
       ;; removed references, then deletes
       (for [r refs-] {:tag "RemoveReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
-      (for [n (sort deleted) :when (not (contains? rekinded n))] {:tag "DeleteSchema" :id n})))))
+      (for [n (sort deleted) :when (not (contains? rekinded n))] {:tag "DeleteSchema" :id n}))))))
 
 (defn apply-diff!
   "Applies a list of diff edits (all of them, or what is left after the user removed some)
@@ -170,3 +174,61 @@
   (if (empty? edits)
     {:ok true :warnings []}
     (edit/apply! conn {:tag "Compound" :edits (vec edits)})))
+
+;; Removing edits from a diff. An edit depends on the edits that make what it names exist:
+;; the create or rename that gives a schema its name, the delete that frees a name for a
+;; create, the property an option enumerates or constrains, and the option a constraint is
+;; on. A property is removed only after the options and constraints that use it.
+
+(defn- schemas-named
+  "The schema names an edit mentions"
+  [e]
+  (filterv some? (concat [(:id e) (:parent e) (:child e)]
+                         (when (= "CreateSchema" (:tag e)) [(:name e)])
+                         (map #(:child %) (:references e)))))
+
+(defn- option-key [e] (str (:id e) "\u0000" (:field e) "\u0000" (js/JSON.stringify (:const e))))
+
+(defn dependencies
+  "For each edit, the indexes of the edits in the list it depends on"
+  [edits]
+  (let [indexed (map-indexed vector edits)
+        where (fn [pred] (vec (keep (fn [[i e]] (when (pred e) i)) indexed)))
+        tagged (fn [tag pred] (where #(and (= tag (:tag %)) (pred %))))
+        property (fn [schema prop]
+                   (tagged "UpsertItemTypeProperty" #(and (= schema (:id %)) (= prop (:prop (:property %))))))]
+    (vec
+     (for [[i e] indexed]
+       (set
+        (remove #(= i %)
+                (concat
+                 (for [n (schemas-named e)
+                       j (concat (tagged "CreateSchema" #(= n (:name %)))
+                                 (tagged "RenameSchema" #(= n (:name %))))]
+                   j)
+                 (case (:tag e)
+                   "CreateSchema" (tagged "DeleteSchema" #(= (:name e) (:id %)))
+                   "UpsertEnumOption" (property (:id e) (:field (:option e)))
+                   "UpsertEnumOptionProp" (concat (property (:id e) (:field e))
+                                                  (property (:id e) (:prop (:constraint e)))
+                                                  (tagged "UpsertEnumOption"
+                                                          #(= (option-key e)
+                                                              (option-key (assoc % :field (:field (:option %))
+                                                                                   :const (:const (:option %)))))))
+                   "RemoveItemTypeProperty" (concat (tagged "RemoveEnumOption"
+                                                            #(and (= (:id e) (:id %)) (= (:prop e) (:field %))))
+                                                    (tagged "RemoveEnumOptionProp"
+                                                            #(and (= (:id e) (:id %))
+                                                                  (or (= (:prop e) (:field %)) (= (:prop e) (:prop %))))))
+                   []))))))))
+
+(defn drop-edits
+  "{:kept :dropped} after removing the edits at the given indexes and every edit that
+  depends on them, directly or not"
+  [edits indexes]
+  (let [deps (dependencies edits)
+        dropped (loop [d (set indexes)]
+                  (let [more (set (concat d (keep-indexed (fn [i ds] (when (some #(contains? d %) ds) i)) deps)))]
+                    (if (= (count more) (count d)) d (recur more))))]
+    {:kept (vec (keep-indexed (fn [i e] (when-not (contains? dropped i) e)) edits))
+     :dropped (vec (keep-indexed (fn [i e] (when (contains? dropped i) e)) edits))}))

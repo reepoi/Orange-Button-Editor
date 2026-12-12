@@ -78,3 +78,12 @@
                                                    :allOf [(ref "PowerItemType")
                                                            {:properties {:Unit {:type "number"}}}]}}))
                           [["type_agreement" "TextPowerItemType"]])))
+
+(test "an array field's options cannot carry validators"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"SchemeItemType"
+                                                  (item-type {:Unit {:type "array" :items {:type "string"}}
+                                                              :Value {:type "string"}}
+                                                             [{:properties {:Unit {:const "A" :title "" :description ""}
+                                                                            :Value {:pattern "^[0-9]+$"}}}])}))
+                          [["option_field" "SchemeItemType"]])))
