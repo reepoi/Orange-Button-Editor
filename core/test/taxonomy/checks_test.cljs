@@ -77,7 +77,10 @@
                                                   {:description ""
                                                    :allOf [(ref "PowerItemType")
                                                            {:properties {:Unit {:type "number"}}}]}}))
-                          [["type_agreement" "TextPowerItemType"]])))
+                          ;; its inherited units are then not numbers either
+                          [["type_agreement" "TextPowerItemType"]
+                           ["const_value" "TextPowerItemType"] ["const_value" "TextPowerItemType"]
+                           ["const_value" "TextPowerItemType"]])))
 
 (test "an array field's options cannot carry validators"
       ^:async (fn []
@@ -87,3 +90,28 @@
                                                              [{:properties {:Unit {:const "A" :title "" :description ""}
                                                                             :Value {:pattern "^[0-9]+$"}}}])}))
                           [["option_field" "SchemeItemType"]])))
+
+(test "a schema cannot compose itself"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"LoopItemType" {:description ""
+                                                                  :allOf [(ref "LoopItemType")
+                                                                          {:properties {:Value {:type "string"}}}]}}))
+                          [["allof_cycle" "LoopItemType"]])))
+
+(test "an option must suit every schema that inherits it"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"DateItemType" (item-type {:Value {:type "string" :format "date"}})
+                                                  "CodeItemType" (item-type {:Value {:type "string"}}
+                                                                            [{:properties {:Value {:const "C0" :title "" :description ""}}}])
+                                                  "WhenCode" {:description ""
+                                                              :allOf [(ref "StringItemType") (ref "CodeItemType")
+                                                                      (ref "DateItemType")]}}))
+                          [["const_value" "WhenCode"]])))
+
+(test "an item type enumerates one field in its oneOf"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"BothItemType"
+                                                  (item-type {:Unit {:type "string"} :Value {:type "string"}}
+                                                             [{:properties {:Unit {:const "A" :title "" :description ""}}}
+                                                              {:properties {:Value {:const "B" :title "" :description ""}}}])}))
+                          [["one_enumerated_field" "BothItemType"]])))

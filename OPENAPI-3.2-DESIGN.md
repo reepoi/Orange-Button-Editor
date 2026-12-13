@@ -143,6 +143,7 @@ The types of the primitives are set once in the `properties` next to the `oneOf`
 Every `const` must have that OpenAPI type, and must match the primitive's `format` or `pattern` if it has one.
 Every entry has a `title` and a `description`, written as `''` when there is nothing to say.
 Entries are sorted by `const`.
+An Item Type's `oneOf` enumerates one primitive: `oneOf` accepts an instance only when exactly one entry matches, so a list with entries on both `Unit` and `Value` would accept nothing.
 
 Mapping from the 3.0.0 `x-ob-item-types` entries:
 
@@ -215,6 +216,7 @@ The `Unit` of an instance selects its entry, and its `Value` must pass that entr
 Schemes without a fixed format (such as `ProdCode` and `Other`) define only `Unit`, so any string is accepted as their `Value`.
 An entry may constrain another primitive with a `format` or a `pattern`, never both, and only a primitive declared as a string.
 A primitive that already has a `format` or `pattern` in its Item Type takes no per-entry one.
+The entries of an array primitive (section 4.8) are bare values, so they cannot carry validators.
 
 ### 4.5 A validated OB Element: `ProdID`
 
@@ -295,6 +297,8 @@ These rules hold for every OB Element and Item Type over everything it composes,
 - **Enumerations narrow.** An Item Type offers only entries of the Item Types it composes.
   Two Item Types composed side by side, neither composing the other, must have nested entry sets, so the narrower set is the one in effect.
 - **Entry validators agree.** An entry's validators (section 4.4) are the same as the same entry's in any Item Type it composes.
+- **Entries fit everywhere they are used.** An entry's `const` meets the type, `format` and `pattern` of its primitive in every schema that composes it, not only in its own Item Type.
+- **No cycles.** No schema composes itself, directly or through others. (An OB Object may contain itself as a member; that is not composition.)
 
 The editor checks these rules as edits are made, and offers only the compatible entries when an enumeration is narrowed.
 

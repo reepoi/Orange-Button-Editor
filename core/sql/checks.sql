@@ -35,7 +35,13 @@ FROM temp.affected a
 JOIN lineage l ON l.id = a.id AND l.ancestor_id <> l.id
 JOIN lineage back ON back.id = l.ancestor_id AND back.ancestor_id = l.id
 JOIN schema s ON s.id = l.id
-JOIN schema t ON t.id = l.ancestor_id;
+JOIN schema t ON t.id = l.ancestor_id
+UNION ALL  -- composing itself adds no lineage row, since every schema is its own ancestor
+SELECT s.name, 'composes itself'
+FROM schema_reference r
+JOIN temp.check_scope k ON k.id = r.parent_id
+JOIN schema s ON s.id = r.parent_id
+WHERE r.relation = 'allOf' AND r.child_id = r.parent_id AND s.kind <> 'array';
 
 -- check: type_agreement hard
 SELECT s.name, p.prop || ' is declared with ' || count(DISTINCT p.json_type || p.is_array)
@@ -113,6 +119,19 @@ WHERE EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
               ON p.item_type_id = l.ancestor_id AND p.prop = q.field
               WHERE l.id = a.id AND p.is_array = 1);
 
+-- check: one_enumerated_field hard
+-- An item type's oneOf lists the options of one field. JSON Schema's oneOf needs exactly
+-- one entry to match, so with options on both Unit and Value no instance could be valid.
+-- An array field's options live in its own items.oneOf and do not count.
+SELECT s.name, 'enumerates both ' || group_concat(DISTINCT o.field) || ' in one oneOf'
+FROM temp.check_scope k
+JOIN schema s ON s.id = k.id
+JOIN enum_option o ON o.schema_id = s.id
+WHERE NOT EXISTS (SELECT 1 FROM item_type_property p
+                  WHERE p.item_type_id = s.id AND p.prop = o.field AND p.is_array = 1)
+GROUP BY s.id
+HAVING count(DISTINCT o.field) > 1;
+
 -- check: option_props_agree hard
 -- An option's constraints match the same option's in every ancestor, and a property with a
 -- format or pattern in the lineage takes no per-option one.
@@ -153,15 +172,17 @@ WHERE EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
               WHERE l.id = m.id AND (p.format IS NOT NULL OR p.pattern IS NOT NULL));
 
 -- check: const_value hard
--- Every const has its property's type and matches its format or pattern
+-- Every const has its property's type and matches its format or pattern, in every schema
+-- that inherits the option: composing an item type can add a format the option breaks.
 WITH decl AS (
-  SELECT o.schema_id, o.field, o.const, p.json_type,
+  SELECT a.id AS x, o.schema_id AS owner, o.field, o.const, p.json_type,
          max(p.format) AS format, max(p.pattern) AS pattern
   FROM temp.affected a
-  JOIN enum_option o ON o.schema_id = a.id
-  JOIN lineage l ON l.id = o.schema_id
+  JOIN lineage lo ON lo.id = a.id
+  JOIN enum_option o ON o.schema_id = lo.ancestor_id
+  JOIN lineage l ON l.id = a.id
   JOIN item_type_property p ON p.item_type_id = l.ancestor_id AND p.prop = o.field
-  GROUP BY o.schema_id, o.field, o.const),
+  GROUP BY a.id, o.schema_id, o.field, o.const),
 judged AS (
   SELECT d.*, CASE
     WHEN instr(CASE d.json_type WHEN 'string' THEN ',text,' WHEN 'number' THEN ',integer,real,'
@@ -174,8 +195,9 @@ judged AS (
       THEN ' does not match ' || d.pattern
   END AS problem
   FROM decl d)
-SELECT s.name, j.field || ' ' || j.const || j.problem
-FROM judged j JOIN schema s ON s.id = j.schema_id
+SELECT s.name, j.field || ' ' || j.const
+       || CASE WHEN j.owner <> j.x THEN ' (from ' || o.name || ')' ELSE '' END || j.problem
+FROM judged j JOIN schema s ON s.id = j.x JOIN schema o ON o.id = j.owner
 WHERE j.problem IS NOT NULL;
 
 -- check: unused soft

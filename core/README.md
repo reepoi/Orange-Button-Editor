@@ -11,7 +11,8 @@ sql/import.sql     the staged YAML document to rows
 sql/triggers.sql   per-row rules and lineage upkeep, created after import's bulk load
 sql/checks.sql     rules that span rows, run before an edit commits and after import
 src/taxonomy/      db (connection, SQL functions), import (parse, sweep), export, checks,
-                   edit (apply with commit checks, inverse, undo and redo)
+                   edit (apply with commit checks, inverse, undo and redo), diff and
+                   changelog, example (seeded random instances)
 test/taxonomy/     example tests and fast-check properties
 ```
 

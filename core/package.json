@@ -11,9 +11,12 @@
   "dependencies": {
     "@sqlite.org/sqlite-wasm": "3.55.0-build1",
     "js-yaml": "^4.1.0",
+    "randexp": "^0.5.3",
     "squint-cljs": "0.16.217"
   },
   "devDependencies": {
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "fast-check": "^4.0.0"
   }
 }
