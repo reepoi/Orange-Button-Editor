@@ -78,7 +78,9 @@ A text field keeps what you type as a draft, keyed by `Field`.
 
 @code src/Main.elm::Draft
 
-A draft holds the text and, after a rejected edit, the reason.
+A draft holds the text and, after a rejected edit, the reason. Drafts are
+keyed by field, not by schema, so choosing another schema drops them
+(`loadDetail`): a rejected draft does not follow you to the next form.
 
 @code src/Main.elm::textField
 

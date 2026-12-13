@@ -57,6 +57,29 @@ test("an invalid pattern is refused with the reason", async () => {
   await page.getByText("not a valid regular expression").waitFor();
   await page.getByRole("button", { name: "Revert" }).click();
 });
+test("a refused draft stays with its schema, not the next one opened", async () => {
+  const pattern = () => page.getByLabel("Pattern of Value (empty for none)");
+  await pattern().fill("^[0-9");
+  await page.getByText("Own primitives (2)").click();
+  await page.getByText("not a valid regular expression").waitFor();
+  const open = async name => {
+    // item types are listed only when the search asks for them
+    await page.locator("#search").fill(`kind:item_type ${name}`);
+    await page.locator("#schema-list").getByText(name, { exact: true }).click();
+    await page.waitForURL(new RegExp(`s=${name}`));
+  };
+  await open("StringItemType");
+  await page.getByText("Own primitives (1)").waitFor();
+  await expect(pattern()).toHaveValue("");
+  await expect(page.getByText("not a valid regular expression")).toHaveCount(0);
+  // and back: the draft was dropped, so the field shows what the schema has
+  await open("TestCodeItemType");
+  await page.getByText("Own primitives (2)").waitFor();
+  await expect(pattern()).toHaveValue("");
+  await expect(page.getByText("not a valid regular expression")).toHaveCount(0);
+  await page.locator("#search").fill("");
+});
+
 test("a valid pattern shows in the value table", async () => {
   const f = page.getByLabel("Pattern of Value (empty for none)");
   await f.fill("^[A-Z0-9]+$");

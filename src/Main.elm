@@ -475,7 +475,8 @@ loadDetail : String -> Maybe String -> Model -> ( Model, Cmd Msg )
 loadDetail db selected model =
     let
         cleared =
-            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing }
+            -- drafts are kept per field, not per schema: another schema's form starts clean
+            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing, drafts = Dict.empty }
                 |> dropPending
                     (\p ->
                         case p of
