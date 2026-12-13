@@ -181,6 +181,8 @@
         "SignIn" (let [user (js-await (github/sign-in! (.-token req)))]
                    (assoc user :tag "SignedIn" :id id))
         "SignOut" (do (github/sign-out!) {:tag "SignedOut" :id id})
+        "Forks" {:tag "Forks" :id id :forks (js-await (github/forks))}
+        "Refs" (assoc (js-await (github/refs (.-owner req) (.-repo req))) :tag "Refs" :id id)
         "Save" (let [w (workspace db)
                      {:keys [log]} (js-await (changes w))
                      r (js-await (github/save! {:text (export/export-yaml (:conn w) "sugared")

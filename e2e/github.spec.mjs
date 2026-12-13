@@ -59,6 +59,17 @@ async function gitHub(route) {
       : answer(route, 404, { message: "Not Found" });
   }
   if (method === "POST" && path === `${R}/forks`) { fake.forkExists = true; return answer(route, 202, {}); }
+  if (method === "GET" && path === `${R}/forks`) {
+    return answer(route, 200, [
+      { owner: { login: "bob" }, name: "Orange-Button-Taxonomy", default_branch: "main" },
+      { owner: { login: "alice" }, name: "OB-Taxonomy", default_branch: "dev" },
+    ]);
+  }
+  if (method === "GET" && path === "/repos/alice/OB-Taxonomy") return answer(route, 200, { default_branch: "dev" });
+  if (method === "GET" && path === "/repos/alice/OB-Taxonomy/branches") {
+    return answer(route, 200, [{ name: "feature/units" }, { name: "dev" }]);
+  }
+  if (method === "GET" && path === "/repos/alice/OB-Taxonomy/tags") return answer(route, 200, [{ name: "v1.0" }]);
   const git = path.match(/^\/repos\/([^/]+\/[^/]+)\/git\/(\w+)(?:\/(\w+))?$/);
   if (git) {
     const [, , kind, sha] = git;
@@ -96,7 +107,11 @@ test.afterAll(async () => {
 });
 
 test("main opens from the taxonomy repository, read from its JSON at the commit main names", async () => {
-  await page.getByRole("button", { name: `Open main from ${repo}` }).click();
+  // the start screen's GitHub fields hold the taxonomy repository and main at first
+  await expect(page.locator("#source-owner")).toHaveValue("reepoi");
+  await expect(page.locator("#source-repo")).toHaveValue("Orange-Button-Taxonomy");
+  await expect(page.locator("#source-ref")).toHaveValue("main");
+  await page.getByRole("button", { name: "Open", exact: true }).click();
   await page.waitForURL(`/gh/${repo}/tree/main`);
   await page.getByText(/^[0-9]+ schemas$/).waitFor();
   await page.getByText(`Opened from Master-OB-OpenAPI.json in ${repo} at main (a1b2c3d).`).waitFor();
@@ -220,6 +235,56 @@ test("a reload reopens the branch from its URL, signed out", async () => {
   await page.getByText(`Opened from Master-OB-OpenAPI.json in ${repo} at main (a1b2c3d).`).waitFor();
   await expect(page.getByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
   expect(sent("GET", "/contents/").length).toBe(2);
+});
+
+test("the start screen suggests owners, their forks and branches, and opens what is chosen", async () => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Sign in to GitHub" }).click();
+  await page.locator("#github-token").fill("good-token");
+  await page.locator("#github-token").press("Enter");
+  await page.locator("#signed-in-as").getByText("@tester").waitFor();
+  const options = id => page.locator(`#${id}-options [role=option]`);
+  // owners: the taxonomy repository's, the person signed in, the owners of its forks
+  await page.locator("#source-owner").click();
+  await expect(options("source-owner")).toHaveText([
+    "reepoithe taxonomy repository", "testeryou", "alicehas a fork", "bobhas a fork"]);
+  // typing narrows them; Enter takes the first, and fills in its fork and default branch
+  await page.locator("#source-owner").fill("al");
+  await expect(options("source-owner")).toHaveText(["alicehas a fork"]);
+  await page.locator("#source-owner").press("Enter");
+  await expect(page.locator("#source-repo")).toHaveValue("OB-Taxonomy");
+  await expect(page.locator("#source-ref")).toHaveValue("dev");
+  // refs: the default branch first, the other branches, then tags
+  await page.locator("#source-ref").click();
+  await expect(options("source-ref")).toHaveText(["devdefault branch", "feature/unitsbranch", "v1.0tag"]);
+  await options("source-ref").nth(1).click();
+  await expect(page.locator("#source-ref")).toHaveValue("feature/units");
+  await expect(options("source-ref")).toHaveCount(0);
+  // forks are asked for once, however often the fields are entered
+  await page.locator("#source-owner").click();
+  await page.locator("#source-repo").click();
+  expect(sent("GET", "/forks").length).toBe(1);
+  // Open goes to the branch's URL
+  await page.locator("#source-repo").press("Enter");
+  await page.waitForURL("/gh/alice/OB-Taxonomy/tree/feature/units");
+});
+
+test("a link to a branch pasted into a field fills all three", async () => {
+  await page.goto("/");
+  await page.locator("#source-repo").fill("https://github.com/bob/Orange-Button-Taxonomy/tree/fix/units");
+  await expect(page.locator("#source-owner")).toHaveValue("bob");
+  await expect(page.locator("#source-repo")).toHaveValue("Orange-Button-Taxonomy");
+  await expect(page.locator("#source-ref")).toHaveValue("fix/units");
+});
+
+test("the + after the tabs goes to the start screen", async () => {
+  await page.goto("/bundled");
+  await page.getByText(/^[0-9]+ schemas$/).waitFor();
+  await page.locator("#workspace-tabs").getByRole("link", { name: "Open a taxonomy" }).click();
+  await page.waitForURL(u => u.pathname === "/");
+  await page.locator("#source-owner").waitFor();
+  // no tab is the open one there
+  await expect(page.locator("#workspace-tabs [aria-current=page]")).toHaveCount(0);
 });
 
 test("a branch holding only the JSON from before the YAML conversion says so", async () => {

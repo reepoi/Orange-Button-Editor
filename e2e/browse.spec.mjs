@@ -229,7 +229,10 @@ test("the export menu also offers the core form, with one shape per kind", async
 });
 
 test("open a local file into a second workspace", async () => {
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.locator("#workspace-tabs").getByRole("button", { name: "Open a file…" }).click()]);
+  // the + after the tabs goes to the start screen, which opens a file
+  await page.locator("#workspace-tabs").getByRole("link", { name: "Open a taxonomy" }).click();
+  await page.waitForURL(u => u.pathname === "/");
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("button", { name: "Open a file…" }).click()]);
   await chooser.setFiles(source.pathname);
   await page.waitForURL(/\/local\/1/);
   await page.getByText(/^[0-9]+ schemas$/).waitFor();

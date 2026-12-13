@@ -39,6 +39,29 @@ else the JSON it was converted from.
 
 The workspace keeps the repository and commit it came from.
 
+@code src/Main.elm::sourceFormView
+
+The start screen opens from GitHub through three fields, owner, repository and
+ref, filled at first with the taxonomy repository and main.
+
+@code src/Main.elm::sourceSuggestions
+
+Each field has a dropdown: owners are the taxonomy repository's, the person
+signed in and the owners of its forks; repositories the taxonomy repository or
+the owner's fork; refs the repository's branches, its default first, then tags.
+Typing narrows the list. Choosing an owner fills in their fork and its default
+branch.
+
+@code bridge/github.cljs::forks
+
+The forks are asked for once, a hundred to a call, and a repository's branches
+and tags once each, so typing costs no calls: without a token GitHub allows
+sixty an hour.
+
+@code src/Main.elm::gitHubLink
+
+A link to a branch pasted into any field fills all three.
+
 @code src/Main.elm::gitHubTitle
 
 The tab is titled with the branch, or owner:branch for a fork.
@@ -71,7 +94,7 @@ is refused before a pull request is opened.
 ## A fake GitHub {#tests}
 
 <!-- at e2e/github.spec.mjs from "async function gitHub" until "const sent =" -->
-@code e2e/github.spec.mjs:31-82
+@code e2e/github.spec.mjs:31-93
 
 The browser tests answer for api.github.com in the page and record what the
 editor sent, so they never call GitHub: opening main from its JSON, a refused

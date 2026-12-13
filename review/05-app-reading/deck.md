@@ -25,7 +25,7 @@ The bridge fetches the bundled file, or takes the text Elm read from disk.
 
 Each open workspace is a tab in a bar along the bottom of the window, like a
 spreadsheet's sheets: the open one is marked, one with changes has a dot,
-and a + after them opens a file. The bar is the page's last row, so the
+and a + after them goes to the start screen, where any taxonomy opens. The bar is the page's last row, so the
 panels above shrink and nothing hides under it.
 
 @code src/Main.elm::closeWorkspace
@@ -37,7 +37,7 @@ before, or home.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:2300-2333
+@code src/Main.elm:2712-2745
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.

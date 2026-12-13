@@ -113,6 +113,30 @@
             {:text text :sha sha :path path}
             (recur (rest paths))))))))
 
+(defn ^:async forks
+  "The taxonomy repository's forks, for the start screen's suggestions: [{:owner :repo
+  :defaultBranch}], by owner. One call a page, a hundred forks to a page, at most three pages."
+  []
+  (loop [page 1 out #js []]
+    (let [got (js-await (request "GET" (str "/repos/" taxonomy-repo "/forks?per_page=100&page=" page)))]
+      (doseq [f got]
+        (.push out {:owner (.. f -owner -login) :repo (.-name f) :defaultBranch (.-default_branch f)}))
+      (if (and (= 100 (.-length got)) (< page 3))
+        (recur (inc page) out)
+        (vec (sort-by #(.toLowerCase (:owner %)) out))))))
+
+(defn ^:async refs
+  "A repository's branches, its default branch first, and its tags, for the start screen's
+  suggestions: the first hundred of each"
+  [owner repo]
+  (let [base (str "/repos/" owner "/" repo)
+        info (js-await (request "GET" base))
+        default (.-default_branch info)
+        branches (mapv #(.-name %) (js-await (request "GET" (str base "/branches?per_page=100"))))
+        tags (mapv #(.-name %) (js-await (request "GET" (str base "/tags?per_page=100"))))]
+    {:branches (vec (cons default (remove #(= default %) branches)))
+     :tags tags}))
+
 (defn- sleep [ms] (js/Promise. (fn [resolve] (js/setTimeout resolve ms))))
 
 (defn ^:async fork-of

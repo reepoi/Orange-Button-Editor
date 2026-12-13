@@ -96,6 +96,8 @@ type Purpose
     | PSignIn
     | PSignOut
     | PSave
+    | PForks
+    | PRefs String
 
 
 {-| What to do once an edit is applied, or where to show why it was not -}
@@ -210,6 +212,30 @@ type alias SaveForm =
     }
 
 
+{-| The start screen's GitHub source: owner, repository and ref, each with a dropdown of
+suggestions while it has the focus. typed is False until the person types, so a field shows
+every suggestion when it is entered, not only the one it holds. -}
+type alias SourceForm =
+    { owner : String
+    , repo : String
+    , ref : String
+    , open : Maybe SourceField
+    , typed : Bool
+    , index : Int
+    }
+
+
+type SourceField
+    = OwnerField
+    | RepoField
+    | RefField
+
+
+{-| A fork of the taxonomy repository, from GitHub's list of its forks -}
+type alias Fork =
+    { owner : String, repo : String, defaultBranch : String }
+
+
 type alias NewSchema =
     { kind : String
     , name : String
@@ -316,6 +342,9 @@ type alias Model =
     , exportMenu : Bool
     , taxonomyRepo : String
     , gitHub : Maybe { login : String, name : String }
+    , sourceForm : SourceForm
+    , forks : Maybe (List Fork)
+    , refs : Dict String { branches : List String, tags : List String }
     }
 
 
@@ -349,6 +378,11 @@ defaultParams =
     { q = "", selected = Nothing, tab = Details, seed = 1, changes = False }
 
 
+taxonomyRepoOf : D.Value -> String
+taxonomyRepoOf flags =
+    D.decodeValue (D.field "taxonomyRepo" D.string) flags |> Result.withDefault "reepoi/Orange-Button-Taxonomy"
+
+
 init : D.Value -> Url -> Nav.Key -> ( Model, Cmd Msg )
 init flags url key =
     sync Nothing
@@ -379,8 +413,17 @@ init flags url key =
         , confirmRevert = Nothing
         , constraintForm = Nothing
         , exportMenu = False
-        , taxonomyRepo = D.decodeValue (D.field "taxonomyRepo" D.string) flags |> Result.withDefault "reepoi/Orange-Button-Taxonomy"
+        , taxonomyRepo = taxonomyRepoOf flags
         , gitHub = Nothing
+        , sourceForm =
+            case String.split "/" (taxonomyRepoOf flags) of
+                [ owner, repo ] ->
+                    { owner = owner, repo = repo, ref = "main", open = Nothing, typed = False, index = 0 }
+
+                _ ->
+                    { owner = "", repo = "", ref = "main", open = Nothing, typed = False, index = 0 }
+        , forks = Nothing
+        , refs = Dict.empty
         }
 
 
@@ -442,6 +485,235 @@ currentParams model =
 currentWorkspace : Model -> Maybe Workspace
 currentWorkspace model =
     currentDb model |> Maybe.andThen (\db -> Dict.get db model.workspaces)
+
+
+setSourceField : SourceField -> String -> SourceForm -> SourceForm
+setSourceField field value f =
+    case field of
+        OwnerField ->
+            { f | owner = value }
+
+        RepoField ->
+            { f | repo = value }
+
+        RefField ->
+            { f | ref = value }
+
+
+{-| The taxonomy repository's forks, asked for once, when an owner or repository field is
+first entered -}
+loadForks : Model -> ( Model, Cmd Msg )
+loadForks model =
+    if model.forks /= Nothing || List.member PForks (Dict.values model.pending) then
+        ( model, Cmd.none )
+
+    else
+        send PForks [ ( "tag", E.string "Forks" ) ] model
+
+
+{-| A repository's branches and tags, asked for once each -}
+loadRefs : String -> String -> Model -> ( Model, Cmd Msg )
+loadRefs owner repo model =
+    let
+        key =
+            String.trim owner ++ "/" ++ String.trim repo
+    in
+    if String.trim owner == "" || String.trim repo == "" || Dict.member key model.refs || List.member (PRefs key) (Dict.values model.pending) then
+        ( model, Cmd.none )
+
+    else
+        send (PRefs key) [ ( "tag", E.string "Refs" ), ( "owner", E.string (String.trim owner) ), ( "repo", E.string (String.trim repo) ) ] model
+
+
+taxonomyOwnerAndName : Model -> ( String, String )
+taxonomyOwnerAndName model =
+    case String.split "/" model.taxonomyRepo of
+        [ owner, repo ] ->
+            ( owner, repo )
+
+        _ ->
+            ( model.taxonomyRepo, "" )
+
+
+{-| A fork's default branch, from the list of forks; main for the taxonomy repository -}
+defaultBranchOf : Model -> String -> String -> Maybe String
+defaultBranchOf model owner repo =
+    let
+        same a b =
+            String.toLower a == String.toLower b
+    in
+    if same (owner ++ "/" ++ repo) model.taxonomyRepo then
+        Dict.get (owner ++ "/" ++ repo) model.refs |> Maybe.andThen (.branches >> List.head) |> Maybe.withDefault "main" |> Just
+
+    else
+        Maybe.withDefault [] model.forks
+            |> List.filter (\fk -> same fk.owner owner && same fk.repo repo)
+            |> List.head
+            |> Maybe.map .defaultBranch
+
+
+{-| What a field suggests, with a note on each: for the owner, the taxonomy repository's
+owner, the person signed in and the owners of its forks; for the repository, the taxonomy
+repository or the owner's fork of it; for the ref, the repository's branches, its default
+first, then its tags. Once the person types, only the ones holding what they typed. -}
+sourceSuggestions : Model -> SourceField -> List ( String, String )
+sourceSuggestions model field =
+    let
+        f =
+            model.sourceForm
+
+        ( taxoOwner, taxoName ) =
+            taxonomyOwnerAndName model
+
+        same a b =
+            String.toLower a == String.toLower b
+
+        forks =
+            Maybe.withDefault [] model.forks
+
+        all =
+            case field of
+                OwnerField ->
+                    ([ ( taxoOwner, "the taxonomy repository" ) ]
+                        ++ (case model.gitHub of
+                                Just user ->
+                                    [ ( user.login, "you" ) ]
+
+                                Nothing ->
+                                    []
+                           )
+                        ++ List.map (\fk -> ( fk.owner, "has a fork" )) forks
+                    )
+                        |> uniqueBy (Tuple.first >> String.toLower)
+
+                RepoField ->
+                    (if same f.owner taxoOwner then
+                        [ ( taxoName, "the taxonomy repository" ) ]
+
+                     else
+                        []
+                    )
+                        ++ (forks |> List.filter (\fk -> same fk.owner f.owner) |> List.map (\fk -> ( fk.repo, "fork of " ++ model.taxonomyRepo )))
+
+                RefField ->
+                    case Dict.get (String.trim f.owner ++ "/" ++ String.trim f.repo) model.refs of
+                        Just r ->
+                            List.indexedMap
+                                (\i b ->
+                                    ( b
+                                    , if i == 0 then
+                                        "default branch"
+
+                                      else
+                                        "branch"
+                                    )
+                                )
+                                r.branches
+                                ++ List.map (\t -> ( t, "tag" )) r.tags
+
+                        Nothing ->
+                            []
+
+        typedText =
+            String.toLower (String.trim (sourceFieldValue field f))
+    in
+    if f.typed then
+        List.filter (\( v, _ ) -> String.contains typedText (String.toLower v)) all
+
+    else
+        all
+
+
+{-| The suggestions a field's dropdown shows: none while it does not have the focus, and none
+once what was typed is the one thing it suggests -}
+shownSuggestions : Model -> SourceField -> List ( String, String )
+shownSuggestions model field =
+    let
+        f =
+            model.sourceForm
+
+        all =
+            sourceSuggestions model field |> List.take 50
+    in
+    if f.open /= Just field || (f.typed && List.map Tuple.first all == [ String.trim (sourceFieldValue field f) ]) then
+        []
+
+    else
+        all
+
+
+sourceFieldValue : SourceField -> SourceForm -> String
+sourceFieldValue field f =
+    case field of
+        OwnerField ->
+            f.owner
+
+        RepoField ->
+            f.repo
+
+        RefField ->
+            f.ref
+
+
+uniqueBy : (a -> comparable) -> List a -> List a
+uniqueBy key xs =
+    List.foldl
+        (\x ( seen, out ) ->
+            if Set.member (key x) seen then
+                ( seen, out )
+
+            else
+                ( Set.insert (key x) seen, x :: out )
+        )
+        ( Set.empty, [] )
+        xs
+        |> Tuple.second
+        |> List.reverse
+
+
+{-| owner, repository and maybe a ref, from a link to a repository on GitHub, as people share
+branches: https://github.com/{owner}/{repo}, with /tree/{ref} or not -}
+gitHubLink : String -> Maybe ( String, String, Maybe String )
+gitHubLink text =
+    let
+        bare =
+            String.trim text
+                |> dropPrefix "https://"
+                |> dropPrefix "http://"
+                |> dropPrefix "www."
+    in
+    if String.startsWith "github.com/" bare then
+        case List.filter ((/=) "") (String.split "/" (String.dropLeft (String.length "github.com/") bare)) of
+            owner :: repo :: rest ->
+                let
+                    name =
+                        if String.endsWith ".git" repo then
+                            String.dropRight 4 repo
+
+                        else
+                            repo
+                in
+                case rest of
+                    "tree" :: (_ :: _ as ref) ->
+                        Just ( owner, name, Just (String.join "/" ref) )
+
+                    _ ->
+                        Just ( owner, name, Nothing )
+
+            _ ->
+                Nothing
+
+    else
+        Nothing
+
+
+dropPrefix : String -> String -> String
+dropPrefix prefix s =
+    if String.startsWith prefix s then
+        String.dropLeft (String.length prefix) s
+
+    else
+        s
 
 
 {-| A moment as yyyymmdd-hhmm in UTC, which makes a branch name unlikely to be taken -}
@@ -1142,7 +1414,12 @@ type Msg
     | OpenBundled
     | PickFile
     | CloseWorkspace String
-    | OpenGitHubMain
+    | SourceInput SourceField String
+    | SourceFocus SourceField
+    | SourceBlur
+    | SourceKey SourceField String
+    | SourcePick SourceField String
+    | OpenGitHubSource
     | OpenSignIn
     | SetToken String
     | SignIn
@@ -1237,13 +1514,141 @@ update msg model =
                 Err _ ->
                     ( model, Cmd.none )
 
-        OpenGitHubMain ->
-            case String.split "/" model.taxonomyRepo of
-                [ owner, repo ] ->
-                    ( model, Nav.pushUrl model.key (Route.toString (InWorkspace (GitHub { owner = owner, repo = repo, ref = "main" }) defaultParams)) )
+        SourceInput field value ->
+            let
+                f =
+                    model.sourceForm
+            in
+            case gitHubLink value of
+                Just ( owner, repo, ref ) ->
+                    -- a pasted link fills all three
+                    ( { model
+                        | sourceForm =
+                            { f
+                                | owner = owner
+                                , repo = repo
+                                , ref = Maybe.withDefault (defaultBranchOf model owner repo |> Maybe.withDefault f.ref) ref
+                                , open = Nothing
+                                , typed = False
+                            }
+                      }
+                    , Cmd.none
+                    )
+                        |> andThen (loadRefs owner repo)
+
+                Nothing ->
+                    ( { model | sourceForm = setSourceField field value { f | open = Just field, typed = True, index = 0 } }, Cmd.none )
+
+        SourceFocus field ->
+            let
+                f =
+                    model.sourceForm
+            in
+            -- nothing is highlighted on entering, so Enter opens what the fields hold; typing or
+            -- an arrow highlights a suggestion
+            ( { model | sourceForm = { f | open = Just field, typed = False, index = -1 } }, Cmd.none )
+                |> andThen
+                    (\m ->
+                        case field of
+                            RefField ->
+                                loadRefs f.owner f.repo m
+
+                            _ ->
+                                loadForks m
+                    )
+
+        SourceBlur ->
+            let
+                f =
+                    model.sourceForm
+            in
+            ( { model | sourceForm = { f | open = Nothing } }, Cmd.none )
+
+        SourceKey field key ->
+            let
+                f =
+                    model.sourceForm
+
+                shown =
+                    shownSuggestions model field
+
+                n =
+                    List.length shown
+            in
+            case key of
+                "ArrowDown" ->
+                    ( { model | sourceForm = { f | open = Just field, index = modBy (max 1 n) (f.index + 1) } }, Cmd.none )
+
+                "ArrowUp" ->
+                    ( { model
+                        | sourceForm =
+                            { f
+                                | open = Just field
+                                , index =
+                                    if f.index <= 0 then
+                                        n - 1
+
+                                    else
+                                        f.index - 1
+                            }
+                      }
+                    , Cmd.none
+                    )
+
+                "Escape" ->
+                    ( { model | sourceForm = { f | open = Nothing } }, Cmd.none )
+
+                "Enter" ->
+                    case ( f.index >= 0, List.drop f.index shown |> List.head ) of
+                        ( True, Just ( value, _ ) ) ->
+                            update (SourcePick field value) model
+
+                        _ ->
+                            update OpenGitHubSource model
 
                 _ ->
                     ( model, Cmd.none )
+
+        SourcePick field value ->
+            let
+                f =
+                    { model | sourceForm = setSourceField field value model.sourceForm }.sourceForm
+
+                -- an owner with one repository, such as a fork, fills it in, and a repository
+                -- its default branch
+                withRepo =
+                    case ( field, sourceSuggestions { model | sourceForm = { f | typed = False } } RepoField ) of
+                        ( OwnerField, [ ( repo, _ ) ] ) ->
+                            { f | repo = repo }
+
+                        _ ->
+                            f
+
+                withRef =
+                    if field == RefField then
+                        withRepo
+
+                    else
+                        { withRepo | ref = defaultBranchOf model withRepo.owner withRepo.repo |> Maybe.withDefault withRepo.ref }
+            in
+            ( { model | sourceForm = { withRef | open = Nothing, typed = False, index = 0 } }, Cmd.none )
+                |> andThen (loadRefs withRef.owner withRef.repo)
+
+        OpenGitHubSource ->
+            let
+                f =
+                    model.sourceForm
+
+                g =
+                    { owner = String.trim f.owner, repo = String.trim f.repo, ref = String.trim f.ref }
+            in
+            if g.owner == "" || g.repo == "" || g.ref == "" then
+                ( { model | error = Just "Fill in the owner, the repository and the ref to open from GitHub." }, Cmd.none )
+
+            else
+                ( { model | sourceForm = { f | open = Nothing }, error = Nothing }
+                , Nav.pushUrl model.key (Route.toString (InWorkspace (GitHub g) defaultParams))
+                )
 
         OpenSignIn ->
             ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, thenSave = False }) }, Cmd.none )
@@ -2276,6 +2681,13 @@ respond purpose tag value model =
             PChanges ->
                 ( { model | changesError = Just err }, Cmd.none )
 
+            PForks ->
+                -- suggestions are a help: without them the fields still take any text
+                ( { model | forks = Just [] }, Cmd.none )
+
+            PRefs key ->
+                ( { model | refs = Dict.insert key { branches = [], tags = [] } model.refs }, Cmd.none )
+
             PSignIn ->
                 case model.dialog of
                     Just (SignInDialog d) ->
@@ -2418,6 +2830,39 @@ respond purpose tag value model =
 
             PSignOut ->
                 ( model, Cmd.none )
+
+            PForks ->
+                ( { model
+                    | forks =
+                        D.decodeValue
+                            (D.field "forks"
+                                (D.list
+                                    (D.map3 Fork (D.field "owner" D.string) (D.field "repo" D.string) (D.field "defaultBranch" D.string))
+                                )
+                            )
+                            value
+                            |> Result.withDefault []
+                            |> Just
+                  }
+                , Cmd.none
+                )
+
+            PRefs key ->
+                ( { model
+                    | refs =
+                        Dict.insert key
+                            (D.decodeValue
+                                (D.map2 (\b t -> { branches = b, tags = t })
+                                    (D.field "branches" (D.list D.string))
+                                    (D.field "tags" (D.list D.string))
+                                )
+                                value
+                                |> Result.withDefault { branches = [], tags = [] }
+                            )
+                            model.refs
+                  }
+                , Cmd.none
+                )
 
             PSignIn ->
                 let
@@ -2871,21 +3316,21 @@ workspaceTabs model =
             )
 
 
-{-| Opens a file into a new workspace, as a + after the last tab, like a spreadsheet's new
-sheet -}
+{-| The start screen, where a new workspace is opened, as a + after the last tab, like a
+spreadsheet's new sheet -}
 openFileTab : Element Msg
 openFileTab =
-    Input.button
+    link
         [ paddingXY 12 4
         , moveUp 1
         , Font.size 18
         , Font.color (rgb255 60 64 67)
         , Border.rounded 4
         , mouseOver [ Background.color (rgb255 255 255 255) ]
-        , htmlAttribute (Html.Attributes.attribute "aria-label" "Open a file…")
-        , htmlAttribute (Html.Attributes.title "Open a file…")
+        , htmlAttribute (Html.Attributes.attribute "aria-label" "Open a taxonomy")
+        , htmlAttribute (Html.Attributes.title "Open a taxonomy")
         ]
-        { onPress = Just PickFile, label = text "+" }
+        { url = "/", label = text "+" }
 
 
 historyButton : Msg -> String -> Int -> Element Msg
@@ -2918,16 +3363,115 @@ notices model =
 
 home : Model -> Element Msg
 home model =
-    column [ centerX, paddingXY 24 60, spacing 20, width (fill |> maximum 640) ]
+    column [ centerX, paddingXY 24 60, spacing 20, width (fill |> maximum 720) ]
         [ el [ Font.size 26, Font.bold ] (text "Orange Button Taxonomy Editor")
         , paragraph [ Font.color grey ]
             [ text "Browse and edit the Orange Button taxonomy. Open the taxonomy that comes with the editor, main from GitHub, or a taxonomy file of your own. Edits stay in this browser tab until you export them or save them to GitHub as a pull request." ]
         , row [ spacing 12 ]
             [ button [ Background.color orange, Font.color (rgb 1 1 1), Border.color orange ] OpenBundled "Open Master-OB-OpenAPI.yaml"
-            , button [] OpenGitHubMain ("Open main from " ++ model.taxonomyRepo)
             , button [] PickFile "Open a file…"
             ]
+        , sourceFormView model
         , el [ Font.color grey ] (text (Maybe.withDefault "" model.status))
+        ]
+
+
+{-| Opening from GitHub: owner, repository and ref, each with its suggestions -}
+sourceFormView : Model -> Element Msg
+sourceFormView model =
+    let
+        f =
+            model.sourceForm
+
+        field which id label w value =
+            let
+                shown =
+                    shownSuggestions model which
+
+                dropdown =
+                    if List.isEmpty shown then
+                        none
+
+                    else
+                        column
+                            [ width (fill |> minimum 240)
+                            , moveDown 2
+                            , htmlAttribute (Html.Attributes.style "max-height" "260px")
+                            , htmlAttribute (Html.Attributes.style "overflow-y" "auto")
+                            , Background.color (rgb 1 1 1)
+                            , Border.width 1
+                            , Border.color line
+                            , Border.rounded 4
+                            , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 6, color = rgba 0 0 0 0.15 }
+                            , htmlAttribute (Html.Attributes.attribute "role" "listbox")
+                            , htmlAttribute (Html.Attributes.id (id ++ "-options"))
+                            ]
+                            (List.indexedMap
+                                (\i ( v, note ) ->
+                                    row
+                                        ([ width fill
+                                         , spacing 12
+                                         , paddingXY 10 5
+                                         , pointer
+                                         , htmlAttribute (Html.Attributes.attribute "role" "option")
+                                         , htmlAttribute (Html.Attributes.attribute "aria-selected" (if i == f.index then "true" else "false"))
+                                         , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( SourcePick which v, True )))
+                                         ]
+                                            ++ (if i == f.index then
+                                                    [ Background.color (rgb255 253 235 218) ]
+
+                                                else
+                                                    []
+                                               )
+                                        )
+                                        [ el [ Font.size 13 ] (text v), el [ alignRight, Font.color grey, Font.size 12 ] (text note) ]
+                                )
+                                shown
+                            )
+
+                keys =
+                    Html.Events.preventDefaultOn "keydown"
+                        (D.field "key" D.string
+                            |> D.andThen
+                                (\k ->
+                                    if List.member k [ "ArrowDown", "ArrowUp", "Enter" ] then
+                                        D.succeed ( SourceKey which k, True )
+
+                                    else if k == "Escape" then
+                                        D.succeed ( SourceKey which k, False )
+
+                                    else
+                                        D.fail "typing"
+                                )
+                        )
+            in
+            el [ width (px w), below dropdown ]
+                (Input.text
+                    [ paddingXY 8 6
+                    , htmlAttribute (Html.Attributes.id id)
+                    , htmlAttribute (Html.Attributes.attribute "autocomplete" "off")
+                    , htmlAttribute (Html.Attributes.attribute "spellcheck" "false")
+                    , htmlAttribute keys
+                    , Events.onFocus (SourceFocus which)
+                    , Events.onLoseFocus SourceBlur
+                    ]
+                    { onChange = SourceInput which
+                    , text = value
+                    , placeholder = Nothing
+                    , label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text label)
+                    }
+                )
+    in
+    column [ spacing 10, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 } ]
+        [ el [ Font.size 16, Font.bold ] (text "From GitHub")
+        , wrappedRow [ spacing 10 ]
+            [ field OwnerField "source-owner" "Owner" 170 f.owner
+            , field RepoField "source-repo" "Repository" 220 f.repo
+            , field RefField "source-ref" "Branch, tag or commit" 180 f.ref
+            , el [ alignBottom ] (primaryButton OpenGitHubSource "Open")
+            ]
+        , paragraph [ Font.color grey, Font.size 12 ]
+            [ text "Suggestions are the taxonomy repository, its forks and you, when signed in. Paste a link to a GitHub branch into any field to fill all three." ]
         ]
 
 
