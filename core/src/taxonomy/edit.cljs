@@ -33,6 +33,14 @@
   [v]
   (if (or (= true v) (= 1 v)) 1 0))
 
+(defn- valid-pattern!
+  "Fails unless pattern is nil or a regular expression the checks can run (JavaScript, u flag)"
+  [pattern]
+  (when (some? pattern)
+    (try (js/RegExp. pattern "u")
+         (catch :default err
+           (fail! (str "the pattern " pattern " is not a valid regular expression: " (.-message err)))))))
+
 (defn- one [conn query bind] (first (db/rows conn query bind)))
 
 (defn- const-text
@@ -129,6 +137,7 @@
   (let [id (:id e)
         p (:property e)
         old (property-of conn id (:prop p))]
+    (valid-pattern! (:pattern p))
     (db/run! conn "INSERT INTO item_type_property
                      (item_type_id, prop, json_type, is_array, format, pattern, unique_items, required)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -174,6 +183,7 @@
   (let [id (:id e)
         c (const-text conn (:const e))
         q (:constraint e)
+        _ (valid-pattern! (:pattern q))
         old (first (option-props-of conn "schema_id = ? AND field = ? AND const = ? AND prop = ?"
                                     [id (:field e) c (:prop q)]))]
     (db/run! conn "INSERT INTO enum_option_prop (schema_id, field, const, prop, format, pattern)

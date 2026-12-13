@@ -3,6 +3,7 @@ module Taxonomy exposing
     , Json(..)
     , ListRow
     , Option
+    , OptionConstraint
     , Primitive
     , Problem
     , Reference
@@ -15,6 +16,7 @@ module Taxonomy exposing
     , listRowDecoder
     , optionDecoder
     , optionsSql
+    , showConstraints
     , pageSize
     , pageSql
     , primitiveDecoder
@@ -249,15 +251,44 @@ type alias Option =
     , const : String
     , title : String
     , description : String
-    , constraints : String
+    , constraints : List OptionConstraint
     }
+
+
+{-| What an option requires of another primitive: a format or a pattern -}
+type alias OptionConstraint =
+    { prop : String
+    , format : Maybe String
+    , pattern : Maybe String
+    }
+
+
+{-| "Value matches ^[0-9]+$; …" -}
+showConstraints : List OptionConstraint -> String
+showConstraints cs =
+    cs
+        |> List.map
+            (\c ->
+                c.prop
+                    ++ (case ( c.format, c.pattern ) of
+                            ( Just f, _ ) ->
+                                " format " ++ f
+
+                            ( _, Just p ) ->
+                                " matches " ++ p
+
+                            _ ->
+                                ""
+                       )
+            )
+        |> String.join "; "
 
 
 optionsSql : String
 optionsSql =
     """SELECT a.name AS source, o.field, o.const, o.title, o.description,
-  (SELECT group_concat(q.prop || ' ' || coalesce('format ' || q.format, 'matches ' || q.pattern), '; ')
-   FROM enum_option_prop q
+  (SELECT json_group_array(json_object('prop', q.prop, 'format', q.format, 'pattern', q.pattern))
+   FROM (SELECT * FROM enum_option_prop ORDER BY prop) q
    WHERE q.schema_id = o.schema_id AND q.field = o.field AND q.const = o.const) AS constraints
 FROM lineage l
 JOIN schema a ON a.id = l.ancestor_id
@@ -274,7 +305,26 @@ optionDecoder =
         (D.field "const" D.string)
         (D.field "title" D.string)
         (D.field "description" D.string)
-        (D.field "constraints" (D.map (Maybe.withDefault "") (D.nullable D.string)))
+        (D.field "constraints" (D.string |> D.andThen (embedded (D.list constraintDecoder))))
+
+
+constraintDecoder : Decoder OptionConstraint
+constraintDecoder =
+    D.map3 OptionConstraint
+        (D.field "prop" D.string)
+        (D.field "format" (D.nullable D.string))
+        (D.field "pattern" (D.nullable D.string))
+
+
+{-| A column that holds JSON text -}
+embedded : Decoder a -> String -> Decoder a
+embedded decoder json =
+    case D.decodeString decoder json of
+        Ok v ->
+            D.succeed v
+
+        Err e ->
+            D.fail (D.errorToString e)
 
 
 {-| The options in effect for each field: the narrowest set in the lineage, which the rules

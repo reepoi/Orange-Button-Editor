@@ -97,6 +97,7 @@ type After
     | AfterCreate String
     | AfterPicker
     | AfterPlain
+    | AfterConstraint
     | AfterRevert
 
 
@@ -121,6 +122,7 @@ type Field
     | FNewConst String
     | FNewTitle String
     | FNewDescription String
+    | FPattern String
 
 
 fieldKey : Field -> String
@@ -147,12 +149,26 @@ fieldKey field =
         FNewDescription f ->
             "new-description " ++ f
 
+        FPattern prop ->
+            "pattern " ++ prop
+
 
 {-| Choosing a schema to refer to: only kinds allowed_reference permits are offered -}
 type alias Picker =
     { relation : Relation
     , text : String
     , suggestions : List ( String, String )
+    , error : Maybe String
+    }
+
+
+{-| Adding a constraint to one of an item type's own options -}
+type alias ConstraintForm =
+    { field : String
+    , const : String
+    , prop : String
+    , format : Maybe String
+    , pattern : String
     , error : Maybe String
     }
 
@@ -237,6 +253,7 @@ type alias Model =
     , changes : Maybe Changes
     , changesError : Maybe String
     , confirmRevert : Maybe (List Int)
+    , constraintForm : Maybe ConstraintForm
     }
 
 
@@ -290,6 +307,7 @@ init _ url key =
         , changes = Nothing
         , changesError = Nothing
         , confirmRevert = Nothing
+        , constraintForm = Nothing
         }
 
 
@@ -411,7 +429,7 @@ loadDetail : String -> Maybe String -> Model -> ( Model, Cmd Msg )
 loadDetail db selected model =
     let
         cleared =
-            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample }
+            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, constraintForm = Nothing }
                 |> dropPending
                     (\p ->
                         case p of
@@ -758,6 +776,11 @@ type Msg
     | RevertDraft Field
     | ApplyEdit After Edit
     | AddFreeOption String String
+    | SetPrimitive Edit.Property
+    | OpenConstraint String String String
+    | ConstraintFormChanged ConstraintForm
+    | SubmitConstraint
+    | CancelConstraint
     | Undo
     | Redo
     | OpenPicker Relation
@@ -989,6 +1012,53 @@ update msg model =
 
                 ( Err why, _ ) ->
                     ( { model | drafts = Dict.insert (fieldKey (FNewConst field)) { text = constText, error = Just why } model.drafts }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SetPrimitive property ->
+            case model.detail.header of
+                Just header ->
+                    applyEdit AfterPlain (Edit.UpsertItemTypeProperty header.name property) model
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        OpenConstraint field const prop ->
+            ( { model | constraintForm = Just { field = field, const = const, prop = prop, format = Nothing, pattern = "", error = Nothing } }, Cmd.none )
+
+        ConstraintFormChanged form ->
+            ( { model | constraintForm = Just { form | error = Nothing } }, Cmd.none )
+
+        CancelConstraint ->
+            ( { model | constraintForm = Nothing }, Cmd.none )
+
+        SubmitConstraint ->
+            case ( model.constraintForm, model.detail.header ) of
+                ( Just form, Just header ) ->
+                    let
+                        pattern =
+                            String.trim form.pattern
+                    in
+                    if form.format == Nothing && pattern == "" then
+                        ( { model | constraintForm = Just { form | error = Just "Choose a format or enter a pattern." } }, Cmd.none )
+
+                    else
+                        applyEdit AfterConstraint
+                            (Edit.UpsertEnumOptionProp header.name
+                                form.field
+                                (constValue form.const)
+                                { prop = form.prop
+                                , format = form.format
+                                , pattern =
+                                    if form.format == Nothing then
+                                        Just pattern
+
+                                    else
+                                        Nothing
+                                }
+                            )
+                            model
 
                 _ ->
                     ( model, Cmd.none )
@@ -1256,9 +1326,40 @@ fieldEdit model field text =
                         ownOption h.name f c
                             |> Maybe.map (\o -> ( o.description, Edit.UpsertEnumOption h.name { field = f, const = constValue c, title = o.title, description = text } ))
 
+                    FPattern prop ->
+                        ownPrimitive model h.name prop
+                            |> Maybe.map
+                                (\p ->
+                                    let
+                                        pattern =
+                                            String.trim text
+                                    in
+                                    ( Maybe.withDefault "" p.pattern
+                                    , Edit.UpsertItemTypeProperty h.name
+                                        (toProperty
+                                            (if pattern == "" then
+                                                { p | pattern = Nothing }
+
+                                             else
+                                                { p | pattern = Just pattern, format = Nothing }
+                                            )
+                                        )
+                                    )
+                                )
+
                     _ ->
                         Nothing
             )
+
+
+ownPrimitive : Model -> String -> String -> Maybe T.Primitive
+ownPrimitive model name prop =
+    model.detail.primitives |> List.filter (\p -> p.source == name && p.prop == prop) |> List.head
+
+
+toProperty : T.Primitive -> Edit.Property
+toProperty p =
+    { prop = p.prop, jsonType = p.jsonType, isArray = p.isArray, format = p.format, pattern = p.pattern, uniqueItems = p.uniqueItems, required = p.required }
 
 
 fieldValue : Model -> Field -> String
@@ -1323,6 +1424,9 @@ rejected after err model =
 
         AfterRevert ->
             { model | changesError = Just err }
+
+        AfterConstraint ->
+            { model | constraintForm = Maybe.map (\f -> { f | error = Just err }) model.constraintForm }
 
         AfterPlain ->
             { model | error = Just err }
@@ -1391,6 +1495,9 @@ applied after value model =
 
         AfterRevert ->
             refresh { updated | confirmRevert = Nothing }
+
+        AfterConstraint ->
+            refresh { updated | constraintForm = Nothing }
     )
         -- the markers and the changed filter follow the changes
         |> andThen requestChanges
@@ -2576,12 +2683,23 @@ optionEditor model name field jsonType =
                     [ { header = none, width = shrink, view = \o -> el [ centerY, Font.family [ Font.monospace ] ] (text (T.showConst o.const)) }
                     , { header = none, width = fillPortion 2, view = \o -> textField model False "" (FOptionTitle field o.const) }
                     , { header = none, width = fillPortion 3, view = \o -> textField model False "" (FOptionDescription field o.const) }
+                    , { header = none, width = fillPortion 2, view = optionConstraints name field (constrainable model field) }
                     , { header = none
                       , width = shrink
                       , view = \o -> el [ centerY ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
                       }
                     ]
                 }
+        , case model.constraintForm of
+            Just form ->
+                if form.field == field && List.member form.const ownConsts then
+                    constraintFormView model form
+
+                else
+                    none
+
+            Nothing ->
+                none
         , case inherited of
             Just opts ->
                 let
@@ -2606,11 +2724,221 @@ optionEditor model name field jsonType =
 
             Nothing ->
                 row [ spacing 8, width fill ]
-                    [ el [ width (fillPortion 1) ] (textField model False "Value" (FNewConst field))
+                    [ el [ width (fillPortion 1) ] (textField model False ("New " ++ field) (FNewConst field))
                     , el [ width (fillPortion 2) ] (textField model False "Title" (FNewTitle field))
                     , el [ width (fillPortion 3) ] (textField model False "Description" (FNewDescription field))
                     , el [ alignBottom ] (button [] (AddFreeOption field jsonType) "Add")
                     ]
+        ]
+
+
+{-| The primitives an option of field may constrain: the item type's others that have no
+format or pattern in the lineage, since the rules let only those take one per option -}
+constrainable : Model -> String -> List String
+constrainable model field =
+    T.primitives model.detail.primitives
+        |> List.map Tuple.first
+        |> List.filter (\p -> p.prop /= field && p.format == Nothing && p.pattern == Nothing && p.jsonType == "string")
+        |> List.map .prop
+
+
+optionConstraints : String -> String -> List String -> T.Option -> Element Msg
+optionConstraints name field candidates o =
+    let
+        constrained =
+            List.map .prop o.constraints
+
+        free =
+            List.filter (\p -> not (List.member p constrained)) candidates
+    in
+    column [ spacing 4, centerY, Font.size 12 ]
+        (List.map
+            (\c ->
+                row [ spacing 6 ]
+                    [ paragraph [ Font.family [ Font.monospace ] ] [ text (T.showConstraints [ c ]) ]
+                    , actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumOptionProp name field (constValue o.const) c.prop)) "Remove"
+                    ]
+            )
+            o.constraints
+            ++ (case free of
+                    first :: _ ->
+                        [ actionLink orange (OpenConstraint field o.const first) "+ Constraint" ]
+
+                    [] ->
+                        []
+               )
+        )
+
+
+constraintFormView : Model -> ConstraintForm -> Element Msg
+constraintFormView model form =
+    let
+        constrained =
+            model.detail.options
+                |> List.filter (\o -> o.field == form.field && o.const == form.const)
+                |> List.concatMap (.constraints >> List.map .prop)
+
+        candidates =
+            constrainable model form.field |> List.filter (\p -> not (List.member p constrained))
+    in
+    column [ width fill, spacing 10, padding 12, Border.width 1, Border.color orange, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New constraint") ]
+        [ paragraph [ Font.size 13 ] [ text ("When " ++ form.field ++ " is " ++ T.showConst form.const ++ ", require") ]
+        , smallRadio "Primitive" form.prop (List.map (\p -> ( p, p )) candidates) (\p -> ConstraintFormChanged { form | prop = p })
+        , smallRadio "Format" (Maybe.withDefault "" form.format) formatChoices (\f -> ConstraintFormChanged { form | format = nonEmpty f })
+        , if form.format == Nothing then
+            Input.text [ paddingXY 8 6, Font.family [ Font.monospace ], onKey "Enter" SubmitConstraint ]
+                { onChange = \t -> ConstraintFormChanged { form | pattern = t }
+                , text = form.pattern
+                , placeholder = Nothing
+                , label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Pattern")
+                }
+
+          else
+            none
+        , dialogError form.error
+        , row [ spacing 8 ] [ button [] CancelConstraint "Cancel", primaryButton SubmitConstraint "Add constraint" ]
+        ]
+
+
+formatChoices : List ( String, String )
+formatChoices =
+    [ ( "", "none" ), ( "date", "date" ), ( "date-time", "date-time" ) ]
+
+
+nonEmpty : String -> Maybe String
+nonEmpty t =
+    if t == "" then
+        Nothing
+
+    else
+        Just t
+
+
+smallRadio : String -> String -> List ( String, String ) -> (String -> Msg) -> Element Msg
+smallRadio label selected choices onChange =
+    Input.radioRow [ spacing 12, Font.size 12 ]
+        { onChange = onChange
+        , selected = Just selected
+        , label = Input.labelLeft [ Font.color grey, Font.size 12, paddingEach { top = 0, right = 10, bottom = 0, left = 0 }, width (px 70) ] (text label)
+        , options = List.map (\( v, l ) -> Input.option v (text l)) choices
+        }
+
+
+smallCheck : String -> Bool -> (Bool -> Msg) -> Element Msg
+smallCheck label checked onChange =
+    Input.checkbox [ Font.size 12 ]
+        { onChange = onChange, icon = Input.defaultCheckbox, checked = checked, label = Input.labelRight [] (text label) }
+
+
+primitiveProps : List String
+primitiveProps =
+    [ "Value", "Unit", "Decimals", "Precision", "StartTime", "EndTime" ]
+
+
+{-| A new declaration: what the lineage already declares, or the usual shape of the prop -}
+newPrimitive : Model -> String -> T.Primitive
+newPrimitive model prop =
+    case T.primitives model.detail.primitives |> List.map Tuple.first |> List.filter (\p -> p.prop == prop) |> List.head of
+        Just p ->
+            p
+
+        Nothing ->
+            { source = ""
+            , prop = prop
+            , jsonType =
+                if prop == "Decimals" || prop == "Precision" then
+                    "integer"
+
+                else
+                    "string"
+            , isArray = False
+            , format =
+                if prop == "StartTime" || prop == "EndTime" then
+                    Just "date-time"
+
+                else
+                    Nothing
+            , pattern = Nothing
+            , required = prop == "Value"
+            , uniqueItems = False
+            }
+
+
+{-| An item type's own primitives, editable in place; what it inherits shows in the table
+above and is edited on the item type it comes from -}
+primitiveEditor : Model -> String -> Element Msg
+primitiveEditor model name =
+    let
+        own =
+            List.filter (\p -> p.source == name) model.detail.primitives
+
+        missing =
+            List.filter (\prop -> not (List.member prop (List.map .prop own))) primitiveProps
+
+        primRow p =
+            let
+                set q =
+                    SetPrimitive (toProperty q)
+            in
+            column [ width fill, spacing 8, paddingXY 0 8, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
+                [ row [ width fill, spacing 14 ]
+                    [ el [ Font.family [ Font.monospace ], Font.bold ] (text p.prop)
+                    , el [ alignRight ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop))
+                    ]
+                , smallRadio "Type"
+                    p.jsonType
+                    (List.map (\t -> ( t, t )) [ "string", "number", "integer", "boolean" ])
+                    (\t ->
+                        if t == "string" then
+                            set { p | jsonType = t }
+
+                        else
+                            set { p | jsonType = t, format = Nothing, pattern = Nothing }
+                    )
+                , row [ spacing 18 ]
+                    [ el [ width (px 70) ] none
+                    , smallCheck "Array" p.isArray (\b -> set { p | isArray = b, uniqueItems = b && p.uniqueItems })
+                    , if p.isArray then
+                        smallCheck "Unique items" p.uniqueItems (\b -> set { p | uniqueItems = b })
+
+                      else
+                        none
+                    , smallCheck "Required" p.required (\b -> set { p | required = b })
+                    ]
+                , if p.jsonType == "string" then
+                    column [ width fill, spacing 8 ]
+                        [ smallRadio "Format"
+                            (Maybe.withDefault "" p.format)
+                            formatChoices
+                            (\f -> set { p | format = nonEmpty f, pattern = if f == "" then p.pattern else Nothing })
+                        , if p.format == Nothing then
+                            el [ width (fill |> maximum 480) ] (textField model False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
+
+                          else
+                            none
+                        ]
+
+                  else
+                    none
+                ]
+    in
+    column [ width fill, spacing 6 ]
+        [ el [ Font.bold ] (text ("Own primitives (" ++ String.fromInt (List.length own) ++ ")"))
+        , if List.isEmpty own then
+            el [ Font.color grey, Font.size 12 ] (text "None of its own; everything above comes from the item types it composes.")
+
+          else
+            column [ width fill ] (List.map primRow own)
+        , if List.isEmpty missing then
+            none
+
+          else
+            wrappedRow [ spacing 6, paddingXY 0 4 ]
+                (el [ Font.color grey, Font.size 12 ] (text "Declare:")
+                    :: List.map
+                        (\prop -> button [ Font.size 12, paddingXY 6 3 ] (SetPrimitive (toProperty (newPrimitive model prop))) ("+ " ++ prop))
+                        missing
+                )
         ]
 
 
@@ -2841,9 +3169,11 @@ valueCard model header =
             }
         , if model.editing && header.kind == "item_type" then
             column [ width fill, spacing 18 ]
-                (prims
-                    |> List.filter (\( p, _ ) -> p.prop == "Unit" || p.prop == "Value")
-                    |> List.map (\( p, _ ) -> optionEditor model name p.prop p.jsonType)
+                (primitiveEditor model name
+                    :: (prims
+                            |> List.filter (\( p, _ ) -> p.prop == "Unit" || p.prop == "Value")
+                            |> List.map (\( p, _ ) -> optionEditor model name p.prop p.jsonType)
+                       )
                 )
 
           else
@@ -2875,7 +3205,7 @@ valueCard model header =
                                             paragraph [ Font.size 12, Font.color grey ]
                                                 [ text
                                                     (String.join " · "
-                                                        (List.filter ((/=) "") [ firstLine o.description, o.constraints ])
+                                                        (List.filter ((/=) "") [ firstLine o.description, T.showConstraints o.constraints ])
                                                     )
                                                 ]
                                   }

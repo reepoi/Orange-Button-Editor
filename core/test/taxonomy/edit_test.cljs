@@ -122,7 +122,11 @@
                      [{:tag "RemoveReference" :parent power :relation "allOf" :child string}
                       "no such reference"]
                      [{:tag "CreateSchema" :name "Bare" :kind "element" :references []}
-                      "Bare composes 0 basic item types"]]]
+                      "Bare composes 0 basic item types"]
+                     [{:tag "UpsertItemTypeProperty" :id string
+                       :property {:prop "Value" :json_type "string" :is_array false :format nil
+                                  :pattern "^[0-9" :unique_items false :required true}}
+                      "not a valid regular expression"]]]
           (doseq [[e message] tries]
             (let [r (edit/apply! db e)]
               (assert/equal (:ok r) false (:tag e))
