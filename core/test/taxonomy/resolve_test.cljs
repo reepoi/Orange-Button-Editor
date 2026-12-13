@@ -100,6 +100,11 @@
           (assert/deepEqual (comments (text "AccountRole"))
                             ["    Value:  # from AccountRoleItemType and StringItemType"
                              "      oneOf:  # options from AccountRoleItemType"])
+          ;; an option keeps an empty description, as the export writes it
+          (assert/ok (.includes (text "AccountRole")
+                                (str "      - const: AccountsReceivableNet\n"
+                                     "        title: AccountsReceivableNet\n"
+                                     "        description: ''\n")))
           ;; options that constrain another primitive stay at the top
           (assert/ok (.includes (text "ProdID") "  oneOf:  # Unit options from IdentifierTypeItemType\n"))
           ;; an item type is shown as the file writes it, so its own parts carry no comment

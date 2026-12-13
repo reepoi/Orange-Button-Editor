@@ -3,7 +3,7 @@
 ## What the tab shows {#idea}
 
 <!-- at core/src/taxonomy/resolve.cljs from "(ns taxonomy.resolve" until "  (:require" -->
-@code core/src/taxonomy/resolve.cljs:1-9
+@code core/src/taxonomy/resolve.cljs:1-10
 
 The OpenAPI tab shows a schema as the file writes it, in the compact form
 (deck 01, Syntax sugar). Every `$ref` to an element is
@@ -154,7 +154,7 @@ validates, and what the file rejects is still rejected: an option the
 lineage does not offer, a unit's pattern, an option of an inlined member.
 
 <!-- at core/test/taxonomy/resolve_test.cljs from "(test \"only $refs to elements" until "(test \"a member's key drills" -->
-@code core/test/taxonomy/resolve_test.cljs:62-107
+@code core/test/taxonomy/resolve_test.cljs:62-112
 
 What is inlined and what stays a `$ref`, and the comments for
 an element, its options and an item type.

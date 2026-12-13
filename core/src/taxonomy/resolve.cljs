@@ -6,7 +6,8 @@
   lost, and where a primitive or an option set comes from.
 
   Empty descriptions and usage tips of an inlined element are left out, since they say
-  nothing there."
+  nothing there. An option keeps its title and description even when empty, as the export
+  writes it."
   (:require ["js-yaml$default" :as yaml]
             [taxonomy.export :as export]
             [taxonomy.sugar :as sugar]
@@ -39,10 +40,10 @@
 
 ;; Item types and elements: their primitives over the lineage
 
-(defn- option-body [o]
-  (object ["const" (js/JSON.parse (:const o))]
-          ["title" (text-or-nil (:title o))]
-          ["description" (text-or-nil (:description o))]))
+(defn- option-body
+  "An option as the export writes it: const, title and description, even when empty"
+  [o]
+  (object ["const" (js/JSON.parse (:const o))] ["title" (:title o)] ["description" (:description o)]))
 
 (defn- option-text
   "An option of a field that is not an array, as the export writes it: under properties,
