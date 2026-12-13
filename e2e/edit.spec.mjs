@@ -1,0 +1,143 @@
+// Editing: drafts applied on blur, undo and redo, references, rename, delete and new schemas.
+// The steps run in order on one page, each building on the last, as a person would use the app.
+import { test, expect } from "@playwright/test";
+import fs from "node:fs";
+
+test.describe.configure({ mode: "serial" });
+
+let page;
+const errors = [];
+const shot = n => page.screenshot({ path: test.info().outputPath(n + ".png") });
+const wait = ms => page.waitForTimeout(ms);
+
+
+test.beforeAll(async ({ browser, baseURL }) => {
+  page = await browser.newPage({ baseURL, viewport: { width: 1400, height: 900 }, acceptDownloads: true });
+  page.setDefaultTimeout(6000);
+  page.on("pageerror", e => errors.push(e.message));
+  await page.goto("/bundled?s=Device");
+  await page.getByText("Members (22)").waitFor();
+});
+
+test.afterAll(async () => {
+  await page?.context().close();
+});
+
+test("edit description, applied on blur", async () => {
+  await page.getByRole("button", { name: "Edit" }).click();
+  const d = page.getByLabel("Description");
+  await d.fill("A single device.");
+  await page.getByText("Members (22)").click();
+  await page.getByText("Undo (1)").waitFor();
+});
+test("undo restores it", async () => {
+  await page.getByText("Undo (1)").click();
+  await page.getByText("Redo (1)").waitFor();
+  const v = await page.getByLabel("Description").inputValue();
+  if (!v.startsWith("A singular instance")) throw new Error("description is " + v);
+});
+test("add a member from the picker", async () => {
+  await page.getByText("+ Add a member").click();
+  await page.getByRole("textbox", { name: "Schema" }).fill("Mass");
+  await page.getByText("Mass", { exact: true }).first().click();
+  await page.getByText("Members (23)").waitFor();
+});
+test("picker offers only allowed kinds", async () => {
+  await page.getByText("+ Add a member").click();
+  await page.getByRole("textbox", { name: "Schema" }).fill("ItemType");
+  await wait(300);
+  const n = await page.locator("text=item type").count();
+  await shot("e-picker");
+  if (n > 0) throw new Error(n + " item types offered");
+  await page.getByRole("button", { name: "Cancel" }).click();
+});
+test("remove the member", async () => {
+  await page.locator(":text('Mass') >> xpath=ancestor::*[contains(@class,'r')][1]").first().waitFor();
+  const rows = page.getByText("Remove");
+  // the Remove beside Mass: members are sorted, so find the row by its name cell index
+  const names = await page.locator("text=/^(AlternativeIdentifiers|Mass)$/").allTextContents();
+  await page.evaluate(() => {
+    const cells = [...document.querySelectorAll("div")].filter(d => d.textContent === "Mass" && d.children.length === 0);
+    const top = cells[0].getBoundingClientRect().top;
+    const remove = [...document.querySelectorAll("div")].find(d => d.textContent === "Remove" && d.children.length === 0 && Math.abs(d.getBoundingClientRect().top - top) < 6);
+    remove.click();
+  });
+  await page.getByText("Members (22)").waitFor();
+});
+test("rename rejects a bad name in the dialog", async () => {
+  await page.getByRole("button", { name: "Rename…" }).click();
+  await page.getByText(/schemas use Device/).waitFor();
+  await shot("e-rename");
+  await page.getByLabel("New name").fill("Dev ice");
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await page.getByText(/A name may use only/).waitFor();
+});
+test("rename goes through and follows the schema", async () => {
+  await page.getByLabel("New name").fill("Gadget");
+  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await page.waitForURL(/s=Gadget/);
+  await page.getByText("Members (22)").waitFor();
+});
+test("new element with two basic item types is refused", async () => {
+  await page.getByText("+ New schema").click();
+  await page.getByLabel("Name").fill("TestPower");
+  await page.getByRole("textbox", { name: "Find" }).fill("NumberItemType");
+  await page.getByRole("dialog").getByText("NumberItemType", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Find" }).fill("StringItemType");
+  await page.getByRole("dialog").getByText("StringItemType", { exact: true }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await page.getByText(/composes 2 basic item types/).waitFor();
+  await shot("e-new-refused");
+});
+test("new element is created and selected", async () => {
+  await page.getByText("×").nth(1).click();
+  await page.getByRole("textbox", { name: "Find" }).fill("PowerItemType");
+  await page.getByRole("dialog").getByText("PowerItemType", { exact: true }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await page.waitForURL(/s=TestPower/);
+  await page.getByText("Unit options").first().waitFor({ timeout: 3000 }).catch(() => {});
+  await shot("e-new-element");
+});
+test("new item type narrows inherited units by picking", async () => {
+  await page.getByText("+ New schema").click();
+  await page.getByRole("dialog").getByRole("radio", { name: "item type" }).click();
+  await page.getByLabel("Name").fill("TestSmallPowerItemType");
+  await page.getByRole("textbox", { name: "Find" }).fill("PowerItemType");
+  await page.getByRole("dialog").getByText("PowerItemType", { exact: true }).click();
+  await page.getByRole("button", { name: "Create" }).click();
+  await page.waitForURL(/s=TestSmallPowerItemType/);
+  await page.getByText(/Add from PowerItemType/).waitFor();
+  await page.getByRole("button", { name: "+ kW", exact: true }).click();
+  await page.getByText("Own Unit options (1)").waitFor();
+  await page.getByRole("button", { name: "+ W", exact: true }).click();
+  await page.getByText("Own Unit options (2)").waitFor();
+  await shot("e-options");
+});
+test("retitle an option in place", async () => {
+  const title = page.locator("input").filter({ hasNot: page.locator("xx") }).nth(3);
+  const inputs = page.getByRole("textbox");
+  const values = await inputs.evaluateAll(es => es.map(e => e.value));
+  const i = values.indexOf("Kilowatt");
+  if (i < 0) throw new Error("no Kilowatt title among " + JSON.stringify(values));
+  await inputs.nth(i).fill("Kilowatt (kW)");
+  await inputs.nth(i).press("Tab");
+  await page.getByText(/Undo \(\d+\)/).waitFor();
+  await wait(300);
+  const after = await page.getByRole("textbox").evaluateAll(es => es.map(e => e.value));
+  if (!after.includes("Kilowatt (kW)")) throw new Error("title not kept: " + JSON.stringify(after));
+});
+test("delete asks, then removes", async () => {
+  await page.getByRole("button", { name: "Delete…" }).click();
+  await page.getByText(/No schema uses TestSmallPowerItemType/).waitFor();
+  await page.getByRole("button", { name: "Delete", exact: true }).click();
+  await page.waitForURL(u => !u.toString().includes("s="));
+});
+test("export after edits", async () => {
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByText("Export YAML").click()]);
+  const y = fs.readFileSync(await dl.path(), "utf8");
+  if (!y.includes("\n    Gadget:") || !y.includes("\n    TestPower:") || y.includes("TestSmallPowerItemType")) throw new Error("export lacks the edits");
+});
+
+test("no page errors", () => {
+  expect(errors).toEqual([]);
+});

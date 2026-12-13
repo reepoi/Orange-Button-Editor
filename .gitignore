@@ -7,3 +7,5 @@ elm-stuff
 .idea
 .vscode
 /tests/Fixtures.elm
+/test-results
+/playwright-report

@@ -1,0 +1,115 @@
+// Editing an item type's primitives, its options and their per-option constraints.
+// The steps run in order on one page, each building on the last, as a person would use the app.
+import { test, expect } from "@playwright/test";
+
+test.describe.configure({ mode: "serial" });
+
+let page;
+const errors = [];
+const shot = n => page.screenshot({ path: test.info().outputPath(n + ".png") });
+const wait = ms => page.waitForTimeout(ms);
+
+
+test.beforeAll(async ({ browser, baseURL }) => {
+  const context = await browser.newContext({ baseURL, viewport: { width: 1400, height: 900 } });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+  page = await context.newPage();
+  page.setDefaultTimeout(6000);
+  page.on("pageerror", e => errors.push(e.message));
+  await page.goto("/bundled?s=Device");
+  await page.getByText("Members (22)").waitFor();
+});
+
+test.afterAll(async () => {
+  await page?.context().close();
+});
+
+test("create a bare item type", async () => {
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByText("+ New schema").click();
+  await page.getByRole("dialog").getByRole("radio", { name: "item type" }).click();
+  await page.getByLabel("Name").fill("TestCodeItemType");
+  await page.getByRole("button", { name: "Create" }).click();
+  await page.waitForURL(/s=TestCodeItemType/);
+  await page.getByText("Own primitives (0)").waitFor();
+});
+test("declare Value and Unit", async () => {
+  await page.getByRole("button", { name: "+ Value" }).click();
+  await page.getByText("Own primitives (1)").waitFor();
+  await page.getByRole("button", { name: "+ Unit" }).click();
+  await page.getByText("Own primitives (2)").waitFor();
+  await page.getByText("Own Unit options (0)").waitFor();
+});
+test("make Value an array of unique integers, then a string again", async () => {
+  await page.getByRole("radio", { name: "integer" }).first().click();
+  await page.getByText("integer", { exact: true }).nth(0).waitFor();
+  await page.getByRole("checkbox", { name: "Array" }).first().click();
+  await page.getByRole("checkbox", { name: "Unique items" }).click();
+  await page.getByText("array of integer, unique").waitFor();
+  await page.getByRole("checkbox", { name: "Array" }).first().click();
+  await page.getByRole("radio", { name: "string" }).first().click();
+  await page.getByRole("checkbox", { name: "Unique items" }).waitFor({ state: "detached" });
+});
+test("an invalid pattern is refused with the reason", async () => {
+  const f = page.getByLabel("Pattern of Value (empty for none)");
+  await f.fill("^[0-9");
+  await page.getByText("Own primitives (2)").click();
+  await page.getByText("not a valid regular expression").waitFor();
+  await page.getByRole("button", { name: "Revert" }).click();
+});
+test("a valid pattern shows in the value table", async () => {
+  const f = page.getByLabel("Pattern of Value (empty for none)");
+  await f.fill("^[A-Z0-9]+$");
+  await page.getByText("Own primitives (2)").click();
+  await page.getByText("matches ^[A-Z0-9]+$").waitFor();
+  await f.fill("");
+  await page.getByText("Own primitives (2)").click();
+  await page.getByText("matches ^[A-Z0-9]+$").waitFor({ state: "detached" });
+});
+test("add a Unit option", async () => {
+  await page.getByLabel("New Unit", { exact: true }).fill("Digits");
+  await page.getByLabel("Title", { exact: true }).last().fill("Digits only");
+  await page.getByRole("button", { name: "Add", exact: true }).last().click();
+  await page.getByText("Own Unit options (1)").waitFor();
+});
+test("constrain Value when Unit is Digits", async () => {
+  await page.getByText("+ Constraint").click();
+  const form = page.getByLabel("New constraint");
+  await form.getByText('When Unit is Digits, require').waitFor();
+  await form.getByRole("button", { name: "Add constraint" }).click();
+  await form.getByText("Choose a format or enter a pattern.").waitFor();
+  await form.getByLabel("Pattern").fill("^[0-9]+$");
+  await shot("p-form");
+  await form.getByRole("button", { name: "Add constraint" }).click();
+  await page.getByText("Value matches ^[0-9]+$").waitFor();
+  await form.waitFor({ state: "detached" });
+});
+test("Value with a pattern of its own can no longer be constrained per option", async () => {
+  await page.getByLabel("Pattern of Value (empty for none)").fill("^[0-9A-Z]+$");
+  await page.getByText("Own primitives (2)").click();
+  await page.getByText(/option_props_agree|has a format or pattern, so option/).first().waitFor();
+  await shot("p-refused");
+  await page.getByRole("button", { name: "Revert" }).click();
+});
+test("remove the constraint, undo brings it back", async () => {
+  await page.getByText("Value matches ^[0-9]+$").waitFor();
+  await page.getByText("Remove", { exact: true }).nth(1).click();
+  await page.getByText("Value matches ^[0-9]+$").waitFor({ state: "detached" });
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await page.getByText("Value matches ^[0-9]+$").waitFor();
+});
+test("the change log says it", async () => {
+  await page.getByText(/^Changes \(\d+\)$/).click();
+  await page.getByText("Change log").waitFor();
+  expect(await page.locator("text=/^• /").allTextContents()).toEqual(["• Adds TestCodeItemType item type"]);
+  await page.getByRole("button", { name: "Close" }).click();
+});
+test("example follows the constraint", async () => {
+  await page.getByText("Example", { exact: true }).click();
+  await page.getByText('"Digits"').first().waitFor();
+  await shot("p-example");
+});
+
+test("no page errors", () => {
+  expect(errors).toEqual([]);
+});

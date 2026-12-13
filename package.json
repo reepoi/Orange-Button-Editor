@@ -8,9 +8,11 @@
     "dev": "npm run core && squint compile && vite",
     "build": "npm run core && squint compile && vite build",
     "preview": "vite preview",
-    "test": "npm --prefix core test && squint compile && node out/elm_fixtures.mjs && elm-test --compiler node_modules/.bin/elm"
+    "test": "npm --prefix core test && squint compile && node out/elm_fixtures.mjs && elm-test --compiler node_modules/.bin/elm",
+    "test:e2e": "npm run build && playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "elm": "^0.19.3-0",
     "elm-test": "^0.19.3-0",
     "squint-cljs": "^0.16.217",

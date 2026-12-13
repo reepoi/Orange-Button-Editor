@@ -18,7 +18,11 @@ npm ci && npm --prefix core ci
 npm run dev      # builds the core and the bridge, then serves the app with Vite
 npm run build    # the static site, in dist/
 npm test         # the core's tests, then the Elm tests
+npm run test:e2e # builds the app, then drives it in headless Chromium (Playwright)
 ```
+
+The browser tests in `e2e/` use the app as a person would: each file runs its steps in
+order on one page. Playwright needs its Chromium once: `npx playwright install chromium`.
 
 Edits travel from Elm to the core as JSON. `core/test/fixtures/edits.json` holds one of
 each kind: the core tests apply them, and the Elm tests check that `Edit.encode` produces
