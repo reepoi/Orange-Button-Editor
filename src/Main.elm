@@ -2471,7 +2471,15 @@ exportButtons model =
 topBar : Model -> Element Msg
 topBar model =
     row [ width fill, paddingXY 16 10, spacing 16, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
-        ([ link [ Font.bold, Font.color orange ] { url = "/", label = text "Orange Button Taxonomy Editor" } ]
+        ([ link [ Font.bold, Font.color orange ]
+            { url = "/"
+            , label =
+                row [ spacing 8 ]
+                    [ image [ width (px 22), height (px 22) ] { src = "/ob.ico", description = "" }
+                    , text "Orange Button Taxonomy Editor"
+                    ]
+            }
+         ]
             ++ [ el [ width fill ] none ]
             ++ (case currentWorkspace model of
                     Just ws ->
