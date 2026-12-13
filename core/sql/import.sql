@@ -45,12 +45,14 @@ FROM temp.raw_schema r
 WHERE r.kind IS NOT NULL;
 
 -- Metadata lives in the inline part for objects and arrays, at the top level otherwise
-INSERT INTO schema (name, kind, description, usage_tips)
+INSERT INTO schema (name, kind, description, usage_tips, deprecated)
 SELECT name, kind,
   coalesce(CASE WHEN kind IN ('object', 'array') THEN own ->> '$.description'
                 ELSE top ->> '$.description' END, ''),
   coalesce(CASE WHEN kind IN ('object', 'array') THEN own ->> '$."x-ob-usage-tips"'
-                ELSE top ->> '$."x-ob-usage-tips"' END, '')
+                ELSE top ->> '$."x-ob-usage-tips"' END, ''),
+  -- deprecated: false is the same as no key, and export leaves it out
+  json_type(CASE WHEN kind IN ('object', 'array') THEN own ELSE top END, '$.deprecated') IS 'true'
 FROM part
 ORDER BY name;
 

@@ -2,6 +2,7 @@
 
 ## What a diff is {#idea}
 
+<!-- at core/src/taxonomy/diff.cljs from "(ns taxonomy.diff" until ";; Each database" -->
 @code core/src/taxonomy/diff.cljs:1-7
 
 The diff turns one taxonomy (the base) into another (the target) as a list
@@ -94,7 +95,8 @@ description of Mass".
 @code core/src/taxonomy/changelog.cljs::clause
 
 Names are sorted and listed as "A, B and C"; one name takes the singular
-noun. A new schema's own references, primitives and options are part of its
+noun. Deprecations get their own sentence, "Deprecates A and B", even for a
+new schema. A new schema's own references, primitives and options are part of its
 "Adds" sentence, not listed again.
 
 @code core/src/taxonomy/changelog.cljs::relation-words
@@ -119,6 +121,6 @@ Dropping random edits with their dependents leaves a diff that applies, or is
 refused by a rule with a reason.
 
 <!-- at core/test/taxonomy/diff_test.cljs from "(test \"the change log" until "\u0000" -->
-@code core/test/taxonomy/diff_test.cljs:116-146
+@code core/test/taxonomy/diff_test.cljs:116-149
 
 The change log's sentences, for a known diff.

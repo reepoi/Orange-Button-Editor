@@ -71,7 +71,7 @@
 (def ^:private text (fc/oneof (fc/string #js {:maxLength 12}) (fc/constantFrom "" "a: b" "'q'")))
 
 (def intent
-  (fc/record #js {:op (fc/constantFrom "create" "rename" "delete" "describe" "tips" "add-ref"
+  (fc/record #js {:op (fc/constantFrom "create" "rename" "delete" "describe" "tips" "deprecate" "add-ref"
                                        "remove-ref" "upsert-prop" "remove-prop" "upsert-option"
                                        "remove-option" "upsert-option-prop" "remove-option-prop")
                   :a (fc/nat) :b (fc/nat) :c (fc/nat)
@@ -98,6 +98,7 @@
       "delete" (when-let [id (pick (ids "") a)] {:tag "DeleteSchema" :id id})
       "describe" (when-let [id (pick (ids "") a)] {:tag "SetDescription" :id id :text text})
       "tips" (when-let [id (pick (ids "") a)] {:tag "SetUsageTips" :id id :text text})
+      "deprecate" (when-let [id (pick (ids "") a)] {:tag "SetDeprecated" :id id :deprecated flag})
       "add-ref" (when-let [t (pick (rows "SELECT * FROM allowed_reference ORDER BY 1, 2, 3") a)]
                   (let [parent (pick (ids (str "WHERE kind = '" (:parent_kind t) "'")) b)
                         child (pick (ids (str "WHERE kind = '" (:child_kind t) "'")) c)]

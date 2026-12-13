@@ -2,7 +2,8 @@
 
 ## Edits are data {#shapes}
 
-@code core/src/taxonomy/edit.cljs:1-27
+<!-- at core/src/taxonomy/edit.cljs from "(ns taxonomy.edit" until "(defn- fail!" -->
+@code core/src/taxonomy/edit.cljs:1-28
 
 An edit is the JSON form of one Elm `Edit` value, tagged by constructor. The
 namespace docstring lists every shape. Nothing builds SQL from strings: each

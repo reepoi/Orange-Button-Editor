@@ -2426,8 +2426,18 @@ listRow ws p r =
             )
         , mouseOver [ Background.color (rgb255 248 248 248) ]
         ]
-        [ badge r.kind
-        , el [ width fill, clip ] (text r.name)
+        [ -- a slot as wide as the widest badge ("item type"), so the names line up
+          el [ width (px 52) ] (badge r.kind)
+        , el
+            ([ width fill, clip ]
+                ++ (if r.deprecated then
+                        [ Font.strike, Font.color grey, htmlAttribute (Html.Attributes.title "deprecated") ]
+
+                    else
+                        []
+                   )
+            )
+            (text r.name)
         , if List.member r.name ws.changed then
             el [ Font.color orange, Font.size 10, htmlAttribute (Html.Attributes.title "changed") ] (text "●")
 
@@ -2514,6 +2524,11 @@ headerView model ws header =
         [ row [ spacing 10, width fill ]
             [ el [ Font.size 24, Font.bold ] (text header.name)
             , badge header.kind
+            , if header.deprecated then
+                deprecatedTag
+
+              else
+                none
             , if model.editing then
                 row [ alignRight, spacing 8 ] [ button [] OpenRename "Rename…", button [] OpenDelete "Delete…" ]
 
@@ -2524,6 +2539,12 @@ headerView model ws header =
             column [ width fill, spacing 12 ]
                 [ textField model True "Description" FDescription
                 , textField model True "Usage tips" FUsageTips
+                , Input.checkbox [ Font.size 14 ]
+                    { onChange = \b -> ApplyEdit AfterPlain (Edit.SetDeprecated header.name b)
+                    , icon = Input.defaultCheckbox
+                    , checked = header.deprecated
+                    , label = Input.labelRight [] (text "Deprecated")
+                    }
                 ]
 
           else
@@ -2567,6 +2588,12 @@ headerView model ws header =
                     )
             )
         ]
+
+
+deprecatedTag : Element msg
+deprecatedTag =
+    el [ Font.size 11, paddingXY 5 2, Border.width 1, Border.rounded 3, Border.color grey, Font.color grey ]
+        (text "deprecated")
 
 
 red : Color
@@ -3829,6 +3856,13 @@ describeEdit e =
 
         "SetUsageTips" ->
             "Usage tips of " ++ str "id" ++ ": " ++ quote (str "text")
+
+        "SetDeprecated" ->
+            if D.decodeValue (D.field "deprecated" D.bool) e == Ok True then
+                "Deprecate " ++ str "id"
+
+            else
+                "No longer deprecate " ++ str "id"
 
         "AddReference" ->
             reference "Add"

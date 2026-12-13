@@ -30,6 +30,39 @@
           (doseq [n (js/Object.keys before)]
             (assert/deepEqual (sort (h/refs-in (aget after n))) (sort (h/refs-in (aget before n))) n)))))
 
+(defn- own-part
+  "Where a schema keeps its metadata: the inline allOf part of an object or array, else itself"
+  [body]
+  (or (some #(when-not (aget % "$ref") %) (aget body "allOf")) body))
+
+(test "deprecated: true stays beside the description for every kind, and deprecated: false is left out"
+      ^:async (fn []
+        (let [doc (import/parse h/master-text)
+              schemas (.. doc -components -schemas)
+              set! (fn [name part value] (aset (part (aget schemas name)) "deprecated" value))
+              deprecated ["AccountRole" "Device" "Devices" "MassItemType" "StringItemType"]]
+          ;; an element, an object, an array, an item type that composes another, and one that
+          ;; does not; false on an element and on an object
+          (doseq [n deprecated] (set! n own-part true))
+          (set! "Mass" own-part false)
+          (set! "Site" own-part false)
+          (let [{:keys [db]} (js-await (import/import-yaml (yaml/dump doc)))
+                out (export/export-yaml db)
+                exported (.. (import/parse out) -components -schemas)]
+            (assert/deepEqual (vec (.selectValues db "SELECT name FROM schema WHERE deprecated = 1 ORDER BY name"))
+                              deprecated)
+            (assert/equal (.selectValue db "SELECT count(*) FROM unmodelled") 0)
+            (doseq [n deprecated]
+              (let [part (own-part (aget exported n))]
+                (assert/equal (aget part "deprecated") true n)
+                ;; right after the description
+                (let [ks (js/Object.keys part)]
+                  (assert/equal (aget ks (inc (.indexOf ks "description"))) "deprecated" n))))
+            (assert/equal (.-length (or (.match out (js/RegExp. "deprecated: true" "g")) #js [])) 5)
+            (assert/equal (.-length (or (.match out (js/RegExp. "deprecated: false" "g")) #js [])) 0)
+            (assert/equal (js-await (h/round-trip out)) out)
+            (.close db)))))
+
 (test "property: export(import(x)) = x for canonical files sampled from the taxonomy"
       ^:async (fn []
         (js-await

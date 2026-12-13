@@ -9,7 +9,9 @@ CREATE TABLE schema (
   name        TEXT NOT NULL UNIQUE,
   kind        TEXT NOT NULL CHECK (kind IN ('array', 'object', 'element', 'item_type')),
   description TEXT NOT NULL DEFAULT '',  -- always exported, even when empty
-  usage_tips  TEXT NOT NULL DEFAULT ''   -- x-ob-usage-tips; always exported, even when empty
+  usage_tips  TEXT NOT NULL DEFAULT '',  -- x-ob-usage-tips; always exported, even when empty
+  deprecated  INTEGER NOT NULL DEFAULT 0 CHECK (deprecated IN (0, 1))
+                                        -- exported as deprecated: true, and left out when 0
 );
 
 -- Which schemas a schema contains: one row per $ref

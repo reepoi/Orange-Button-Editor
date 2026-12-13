@@ -5,6 +5,7 @@
     {tag: 'CreateSchema', name, kind, references: [{relation, child}]}
     {tag: 'RenameSchema', id, name}            {tag: 'DeleteSchema', id}
     {tag: 'SetDescription', id, text}          {tag: 'SetUsageTips', id, text}
+    {tag: 'SetDeprecated', id, deprecated}
     {tag: 'AddReference', parent, relation, child}
     {tag: 'RemoveReference', parent, relation, child}
     {tag: 'UpsertItemTypeProperty', id, property: {prop, json_type, is_array, format,
@@ -88,7 +89,7 @@
     (compound
      (concat
       [{:tag "CreateSchema" :id id :name (:name s) :kind (:kind s)
-        :description (:description s) :usage_tips (:usage_tips s)
+        :description (:description s) :usage_tips (:usage_tips s) :deprecated (= 1 (:deprecated s))
         :references (mapv (fn [r] {:relation (:relation r) :child (:child_id r)}) own)
         :unmodelled (mapv (fn [u] {:json_path (:json_path u) :value (:value u)})
                           (db/rows conn "SELECT json_path, value FROM unmodelled WHERE schema_id = ?
@@ -106,8 +107,10 @@
 
 (defn- create! [conn e]
   (let [id (:id e)]
-    (db/run! conn "INSERT INTO schema (id, name, kind, description, usage_tips) VALUES (?, ?, ?, ?, ?)"
-             [id (:name e) (:kind e) (or (:description e) "") (or (:usage_tips e) "")])
+    (db/run! conn "INSERT INTO schema (id, name, kind, description, usage_tips, deprecated)
+                   VALUES (?, ?, ?, ?, ?, ?)"
+             [id (:name e) (:kind e) (or (:description e) "") (or (:usage_tips e) "")
+              (if (:deprecated e) 1 0)])
     (let [id (or id (.selectValue conn "SELECT last_insert_rowid()"))]
       (doseq [r (:references e)]
         (db/run! conn "INSERT INTO schema_reference (parent_id, child_id, relation) VALUES (?, ?, ?)"
@@ -120,6 +123,11 @@
   (let [old (aget (schema-row conn (:id e)) column)]
     (db/run! conn (str "UPDATE schema SET " column " = ? WHERE id = ?") [(:text e) (:id e)])
     [(assoc e :text old) e [(:id e)]]))
+
+(defn- set-deprecated! [conn e]
+  (let [old (= 1 (:deprecated (schema-row conn (:id e))))]
+    (db/run! conn "UPDATE schema SET deprecated = ? WHERE id = ?" [(if (:deprecated e) 1 0) (:id e)])
+    [(assoc e :deprecated old) e [(:id e)]]))
 
 (defn- reference! [conn e add?]
   (let [bind [(:parent e) (:relation e) (:child e)]
@@ -248,6 +256,7 @@
     "DeleteSchema" (delete! conn e)
     "SetDescription" (set-text! conn e "description")
     "SetUsageTips" (set-text! conn e "usage_tips")
+    "SetDeprecated" (set-deprecated! conn e)
     "AddReference" (reference! conn e true)
     "RemoveReference" (reference! conn e false)
     "UpsertItemTypeProperty" (upsert-property! conn e)

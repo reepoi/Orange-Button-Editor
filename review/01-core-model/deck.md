@@ -8,12 +8,14 @@ Every entry in `components.schemas` is one row of `schema`, with one of four
 kinds: element, object, array or item type. The kind is fixed for life (a
 trigger refuses changing it); the diff turns a kind change into a delete and
 a create. Description and usage tips are never NULL: export always writes
-them.
+them. `deprecated` is 0 or 1; export writes `deprecated: true` right after the
+description, where the kind keeps its metadata, and leaves the key out when
+it is 0, so no schema says `deprecated: false`.
 
 ## Every $ref is a reference row {#references}
 
 <!-- at core/sql/schema.sql from "-- Which schemas a schema contains" until "-- Item types the ordering" -->
-@code core/sql/schema.sql:15-46
+@code core/sql/schema.sql:17-48
 
 One table holds every reference, whatever its shape in YAML (`allOf`, object
 members, `items`, `items.oneOf`...), as `(parent, relation, child)`. "Used by",
@@ -23,7 +25,7 @@ the triples a reference may have; a trigger and a check enforce it.
 ## Item types: primitives, options, constraints {#item-types}
 
 <!-- at core/sql/schema.sql from "-- Item types: the primitives" until "-- Escape hatch" -->
-@code core/sql/schema.sql:60-103
+@code core/sql/schema.sql:62-105
 
 An item type declares primitives (`Value`, `Unit`, `Decimals`, ...), each with
 a JSON type, an optional format or pattern, array and required flags
@@ -84,7 +86,7 @@ Classifying a schema's kind is the interesting part: an item type's own
 inline part.
 
 <!-- at core/sql/import.sql from "-- References, by name first" until "-- lineage in one pass" -->
-@code core/sql/import.sql:57-90
+@code core/sql/import.sql:59-92
 
 References are loaded by name, then resolved to ids. Triggers are created
 after the bulk load, so the load does not pay for them row by row.
@@ -174,7 +176,7 @@ during import's later statements and every edit.
 The master file imports with no hard problems and exports byte for byte.
 
 <!-- at core/test/taxonomy/roundtrip_test.cljs from "(test \"property: the export does not depend" until "(test \"property: any description" -->
-@code core/test/taxonomy/roundtrip_test.cljs:64-82
+@code core/test/taxonomy/roundtrip_test.cljs:97-115
 
 Properties sample canonical files from the taxonomy, shuffle the order of
 everything in a file, and put arbitrary text in descriptions, and the round

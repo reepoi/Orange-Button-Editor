@@ -65,12 +65,17 @@ type alias ListRow =
     { name : String
     , kind : String
     , description : String
+    , deprecated : Bool
     }
 
 
 listRowDecoder : Decoder ListRow
 listRowDecoder =
-    D.map3 ListRow (D.field "name" D.string) (D.field "kind" D.string) (D.field "description" D.string)
+    D.map4 ListRow
+        (D.field "name" D.string)
+        (D.field "kind" D.string)
+        (D.field "description" D.string)
+        (flag "deprecated")
 
 
 pageSize : Int
@@ -82,7 +87,7 @@ pageSize =
 the list reloads as many rows as it had, so it does not jump back to the top. -}
 pageSql : String -> Int -> String
 pageSql where_ limit =
-    "SELECT s.name, s.kind, s.description FROM schema s WHERE (" ++ where_ ++ ") AND s.name > ? ORDER BY s.name LIMIT " ++ String.fromInt limit
+    "SELECT s.name, s.kind, s.description, s.deprecated FROM schema s WHERE (" ++ where_ ++ ") AND s.name > ? ORDER BY s.name LIMIT " ++ String.fromInt limit
 
 
 {-| Schemas a schema of the given kind may refer to through the relation, whose names contain
@@ -120,21 +125,23 @@ type alias Header =
     , kind : String
     , description : String
     , usageTips : String
+    , deprecated : Bool
     }
 
 
 headerSql : String
 headerSql =
-    "SELECT name, kind, description, usage_tips FROM schema WHERE name = ?"
+    "SELECT name, kind, description, usage_tips, deprecated FROM schema WHERE name = ?"
 
 
 headerDecoder : Decoder Header
 headerDecoder =
-    D.map4 Header
+    D.map5 Header
         (D.field "name" D.string)
         (D.field "kind" D.string)
         (D.field "description" D.string)
         (D.field "usage_tips" D.string)
+        (flag "deprecated")
 
 
 {-| A schema this one refers to, through its own references or one it inherits (via names

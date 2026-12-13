@@ -2,6 +2,7 @@
 
 ## What it makes {#idea}
 
+<!-- at core/src/taxonomy/example.cljs from "(ns taxonomy.example" until ";; Seeded randomness" -->
 @code core/src/taxonomy/example.cljs:1-10
 
 The Example tab shows a random instance of a schema: every member of an

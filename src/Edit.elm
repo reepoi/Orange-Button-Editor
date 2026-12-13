@@ -65,6 +65,7 @@ type Edit
     | DeleteSchema SchemaName
     | SetDescription SchemaName String
     | SetUsageTips SchemaName String
+    | SetDeprecated SchemaName Bool
     | AddReference { parent : SchemaName, relation : Relation, child : SchemaName }
     | RemoveReference { parent : SchemaName, relation : Relation, child : SchemaName }
     | UpsertItemTypeProperty SchemaName Property
@@ -156,6 +157,9 @@ encode edit =
 
         SetUsageTips id text ->
             tagged "SetUsageTips" [ ( "id", E.string id ), ( "text", E.string text ) ]
+
+        SetDeprecated id deprecated ->
+            tagged "SetDeprecated" [ ( "id", E.string id ), ( "deprecated", E.bool deprecated ) ]
 
         AddReference r ->
             tagged "AddReference" (reference r)

@@ -95,4 +95,9 @@
               [(clause "Updates" "descriptions of"
                        (for [e (by-tag "SetDescription") :when (not (new? (:id e)))] (:id e)))
                (clause "Updates" "usage tips of"
-                       (for [e (by-tag "SetUsageTips") :when (not (new? (:id e)))] (:id e)))])))))
+                       (for [e (by-tag "SetUsageTips") :when (not (new? (:id e)))] (:id e)))
+               ;; a deprecation is worth a sentence even for a new schema
+               (clause "Deprecates" nil
+                       (for [e (by-tag "SetDeprecated") :when (:deprecated e)] (:id e)))
+               (clause "No longer deprecates" nil
+                       (for [e (by-tag "SetDeprecated") :when (not (:deprecated e))] (:id e)))])))))

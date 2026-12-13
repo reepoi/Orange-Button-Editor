@@ -41,6 +41,8 @@
    "edit": {"tag": "SetDescription", "id": "FixtureCount", "text": "How many there are"}},
   {"name": "set usage tips",
    "edit": {"tag": "SetUsageTips", "id": "FixtureCount", "text": "Count whole items only."}},
+  {"name": "deprecate",
+   "edit": {"tag": "SetDeprecated", "id": "FixtureCount", "deprecated": true}},
   {"name": "add a member",
    "edit": {"tag": "AddReference", "parent": "Device", "relation": "properties", "child": "FixtureCount"}},
   {"name": "remove a member",

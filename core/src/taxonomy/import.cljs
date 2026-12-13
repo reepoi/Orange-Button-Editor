@@ -26,23 +26,23 @@
 (def ^:private ref-list ["allOf" "allOf/[]" "allOf/[]/$ref"])
 
 (def ^:private known-paths
-  {"element" (set (concat ["description" "x-ob-usage-tips" "examples"] ref-list))
-   "item_type" (set (concat ["description" "x-ob-usage-tips" "examples"] ref-list
+  {"element" (set (concat ["description" "deprecated" "x-ob-usage-tips" "examples"] ref-list))
+   "item_type" (set (concat ["description" "deprecated" "x-ob-usage-tips" "examples"] ref-list
                             item-type-part
                             (map #(str "allOf/[]/" %) item-type-part)))
    "object" (set (concat ref-list
-                         (for [k ["type" "description" "x-ob-usage-tips" "properties"
+                         (for [k ["type" "description" "deprecated" "x-ob-usage-tips" "properties"
                                   "properties/*" "properties/*/$ref"]]
                            (str "allOf/[]/" k))))
    "array" (set (concat ref-list
-                        (for [k (concat ["type" "description" "x-ob-usage-tips" "items" "items/$ref"]
+                        (for [k (concat ["type" "description" "deprecated" "x-ob-usage-tips" "items" "items/$ref"]
                                         (for [r ["allOf" "oneOf" "anyOf"] s ["" "/[]" "/[]/$ref"]]
                                           (str "items/" r s)))]
                           (str "allOf/[]/" k))))})
 
 (def ^:private leaves
   "Keys whose values are read whole, so the sweep does not look inside them"
-  #{"description" "x-ob-usage-tips" "examples" "type" "format" "pattern" "uniqueItems"
+  #{"description" "deprecated" "x-ob-usage-tips" "examples" "type" "format" "pattern" "uniqueItems"
     "const" "title" "$ref"})
 
 (defn- path-key [k]

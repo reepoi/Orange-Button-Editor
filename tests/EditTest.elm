@@ -50,6 +50,7 @@ expected =
       )
     , ( "set a description", SetDescription "FixtureCount" "How many there are" )
     , ( "set usage tips", SetUsageTips "FixtureCount" "Count whole items only." )
+    , ( "deprecate", SetDeprecated "FixtureCount" True )
     , ( "add a member", AddReference { parent = "Device", relation = Properties, child = "FixtureCount" } )
     , ( "remove a member", RemoveReference { parent = "Device", relation = Properties, child = "FixtureCount" } )
     , ( "rename a schema", RenameSchema "FixtureCount" "FixtureTally" )

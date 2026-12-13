@@ -133,6 +133,8 @@
           (ok! {:tag "SetDescription" :id (id "PowerACMax") :text "Changed"})
           (ok! {:tag "SetDescription" :id (id "Mass") :text "Changed"})
           (ok! {:tag "DeleteSchema" :id (id "Albedo")})
+          (ok! {:tag "SetDeprecated" :id (id "Devices") :deprecated true})
+          (ok! {:tag "SetDeprecated" :id (id "NewProgramName") :deprecated true})
           (let [[base edits kind-of] (js-await (diff-texts h/master-text (export/export-yaml db)))]
             (assert/deepEqual (changelog/change-log edits kind-of)
                               ["Adds NewProgramName and NewStartDateTime elements"
@@ -141,6 +143,7 @@
                                "Device: adds members NewProgramName and NewStartDateTime; removes member Comments"
                                "MassItemType: removes unit Gt"
                                "MassUnitItemType: removes unit Gt"
-                               "Updates descriptions of Mass and PowerACMax"])
+                               "Updates descriptions of Mass and PowerACMax"
+                               "Deprecates Devices and NewProgramName"])
             (.close base))
           (.close db))))

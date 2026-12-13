@@ -31,7 +31,7 @@ filter =
         , Fuzz.map InDeep name
         , Fuzz.map Contains name
         , Fuzz.map ContainsDeep name
-        , Fuzz.oneOfValues [ Root, Unused, Problems, Changed ]
+        , Fuzz.oneOfValues [ Root, Unused, Deprecated, Problems, Changed ]
         ]
 
 

@@ -79,7 +79,8 @@ rows as it had, so it does not jump back to the top.
 
 @code src/Main.elm::listRow
 
-A row shows the kind and the name, an orange dot when the schema changed
+A row shows the kind (its badge in a fixed-width slot, so every name starts
+in the same column) and the name, struck through and grey when deprecated, an orange dot when the schema changed
 since the file was opened (deck 07), and a red `!` when it breaks a hard
 rule. Warnings show only on the schema's own page.
 

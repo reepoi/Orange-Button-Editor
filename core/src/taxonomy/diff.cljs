@@ -13,7 +13,7 @@
 (defn- by-key [rs key-fn] (into {} (for [r rs] [(key-fn r) r])))
 
 (defn- snapshot [conn]
-  {:schemas (by-key (rows conn "SELECT name, kind, description, usage_tips FROM schema") #(:name %))
+  {:schemas (by-key (rows conn "SELECT name, kind, description, usage_tips, deprecated FROM schema") #(:name %))
    :refs (by-key (rows conn "SELECT p.name AS parent, r.relation, c.name AS child
                              FROM schema_reference r
                              JOIN schema p ON p.id = r.parent_id JOIN schema c ON c.id = r.child_id")
@@ -56,7 +56,7 @@
         own (fn [k field] (sort (for [[_ r] (get snap k) :when (= name (get r field))]
                                   (js/JSON.stringify (assoc r field "@self")))))]
     (js/JSON.stringify
-     [(:kind s) (:description s) (:usage_tips s)
+     [(:kind s) (:description s) (:usage_tips s) (:deprecated s)
       (sort (for [[_ r] (:refs snap) :when (= name (:parent r))]
               (str (:relation r) " " (if (= name (:child r)) "@self" (:child r)))))
       (own :props :schema) (own :options :schema) (own :option-props :schema)])))
@@ -152,6 +152,11 @@
             [column tag] [[:description "SetDescription"] [:usage_tips "SetUsageTips"]]
             :when (not= (get t column) (if b (get b column) ""))]
         {:tag tag :id n :text (get t column)})
+      (for [n (sort (keys (:schemas target)))
+            :let [t (get-in target [:schemas n])
+                  b (get-in base-live [:schemas n])]
+            :when (not= (:deprecated t) (if b (:deprecated b) 0))]
+        {:tag "SetDeprecated" :id n :deprecated (= 1 (:deprecated t))})
       (for [p props-] {:tag "RemoveItemTypeProperty" :id (:schema p) :prop (:prop p)})
       (map property-edit props+)
       (for [q oprops-

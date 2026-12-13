@@ -79,23 +79,25 @@
 
 (defn- schema-body [s refs props options option-props]
   (let [desc ["description" (:description s)]
+        ;; only when true: a schema that is not deprecated has no deprecated key
+        deprecated ["deprecated" (when (= 1 (:deprecated s)) true)]
         tips ["x-ob-usage-tips" (:usage_tips s)]
         refs-named (fn [relation] (for [r refs :when (= relation (:relation r))] (ref (:child r))))]
     (case (:kind s)
       "element"
-      (object desc ["allOf" (vec (refs-named "allOf"))] tips)
+      (object desc deprecated ["allOf" (vec (refs-named "allOf"))] tips)
 
       "item_type"
       (let [part (item-type-part props options option-props)
             composes (vec (refs-named "allOf"))]
         (if (seq composes)
           ;; its own part has no type, which marks it as an item type's part
-          (object desc ["allOf" (conj composes (apply object part))] tips)
-          (apply object (concat [desc ["type" "object"]] part [tips]))))
+          (object desc deprecated ["allOf" (conj composes (apply object part))] tips)
+          (apply object (concat [desc deprecated ["type" "object"]] part [tips]))))
 
       "object"
       (object ["allOf" (conj (vec (refs-named "allOf"))
-                             (object ["type" "object"] desc
+                             (object ["type" "object"] desc deprecated
                                      ["properties" (apply object (for [r refs
                                                                        :when (= "properties" (:relation r))]
                                                                    [(:child r) (ref (:child r))]))]
@@ -106,7 +108,7 @@
             items (if (= "items" relation)
                     (ref (:child (first refs)))
                     (object [relation (vec (refs-named relation))]))]
-        (object ["allOf" [(object ["type" "array"] desc ["items" items] tips)]])))))
+        (object ["allOf" [(object ["type" "array"] desc deprecated ["items" items] tips)]])))))
 
 (defn- path-segments
   "The segments of a json_path written by the import sweep, e.g. $.allOf[1].\"x-ob-a\""

@@ -132,10 +132,33 @@ test("delete asks, then removes", async () => {
   await page.getByRole("button", { name: "Delete", exact: true }).click();
   await page.waitForURL(u => !u.toString().includes("s="));
 });
+test("deprecate a schema: marked in the header and the list, and found by the deprecated filter", async () => {
+  await page.locator("#search").fill("Gadget");
+  await page.locator("#schema-list").getByText("Gadget", { exact: true }).click();
+  await page.getByText("Gadget", { exact: true }).nth(1).waitFor();
+  if (await page.getByRole("button", { name: "Edit" }).isVisible()) await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByRole("checkbox", { name: "Deprecated" }).click();
+  await page.getByText("deprecated", { exact: true }).waitFor();
+  const name = page.locator("#schema-list").getByText("Gadget", { exact: true });
+  // elm-ui puts the strike on an element around the text
+  const struck = e => { for (let n = e; n; n = n.parentElement) if (getComputedStyle(n).textDecorationLine.includes("line-through")) return true; return false; };
+  await expect.poll(() => name.evaluate(struck)).toBe(true);
+  await page.locator("#search").fill("deprecated ");
+  await page.getByText(/^1 schema$/).waitFor();
+  await page.locator("#schema-list").getByText("Gadget", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Remove deprecated" }).click();
+});
+
 test("export after edits", async () => {
   const [dl] = await Promise.all([page.waitForEvent("download"), page.getByText("Export YAML").click()]);
   const y = fs.readFileSync(await dl.path(), "utf8");
   if (!y.includes("\n    Gadget:") || !y.includes("\n    TestPower:") || y.includes("TestSmallPowerItemType")) throw new Error("export lacks the edits");
+  // only Gadget is deprecated, beside its description; no schema says deprecated: false
+  const from = y.indexOf("\n    Gadget:");
+  const gadget = y.slice(from, from + 1 + y.slice(from + 1).search(/\n    [A-Za-z]/));
+  expect(gadget).toMatch(/\n        description: .*\n        deprecated: true\n/);
+  expect(y.match(/deprecated: true/g)).toHaveLength(1);
+  expect(y).not.toContain("deprecated: false");
 });
 
 test("no page errors", () => {
