@@ -24,7 +24,7 @@ The bridge fetches the bundled file, or takes the text Elm read from disk.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:1741-1764
+@code src/Main.elm:1863-1886
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.
@@ -180,7 +180,8 @@ generator (deck 04). The seed is not shown: it is in the URL.
 
 @code src/Main.elm::update.Deliver
 
-Copy and Download ask for the whole example and the bridge delivers it
+Copy (in the corner of the code box, deck 11) and Download ask for the whole
+example and the bridge delivers it
 itself, so megabytes of JSON never cross the ports.
 
 @code bridge/bridge.cljs::download!
@@ -190,6 +191,18 @@ A download is a link to a Blob, clicked.
 @code src/Main.elm::jsonLines
 
 The JSON view.
+
+## OpenAPI {#openapi}
+
+@code src/Main.elm::update.OpenDefinitionLevel
+
+The OpenAPI tab shows the schema's resolved definition (deck 11) the same way:
+two levels deep, Open level for one more.
+
+@code src/Main.elm::update.DeliverDefinition
+
+Copy (in the corner of the code box) and Download ask the bridge for all of
+it, as for examples.
 
 ## Export {#export}
 

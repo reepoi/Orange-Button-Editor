@@ -12,7 +12,9 @@ const errors = [];
 const count = () => page.getByText(/^[0-9,]+ schemas?$/).textContent();
 
 test.beforeAll(async ({ browser, baseURL }) => {
-  page = await browser.newPage({ baseURL, viewport: { width: 1400, height: 900 }, acceptDownloads: true });
+  const context = await browser.newContext({ baseURL, viewport: { width: 1400, height: 900 }, acceptDownloads: true });
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: baseURL });
+  page = await context.newPage();
   page.setDefaultTimeout(8000);
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
@@ -77,11 +79,93 @@ test("a URL names the schema, tab and seed, and the seed gives the same example"
 
 test("Open level, after Download, opens one more level", async () => {
   await page.goto("/bundled?s=Portfolio&tab=example&seed=7");
-  const buttons = page.getByRole("button", { name: /^(Shuffle|Copy|Download|Open level \d+)$/ });
+  const buttons = page.getByRole("button", { name: /^(Shuffle|Download|Open level \d+)$/ });
   await page.getByRole("button", { name: "Open level 3" }).waitFor();
-  expect(await buttons.allInnerTexts()).toEqual(["Shuffle", "Copy", "Download", "Open level 3"]);
+  expect(await buttons.allInnerTexts()).toEqual(["Shuffle", "Download", "Open level 3"]);
   await page.getByRole("button", { name: "Open level 3" }).click();
   await page.getByRole("button", { name: "Open level 4" }).waitFor();
+});
+
+test("the OpenAPI tab resolves every $ref and allOf, and its comments say where parts come from", async () => {
+  await page.goto("/bundled?s=Devices");
+  await page.getByText("OpenAPI", { exact: true }).click();
+  await page.waitForURL(/tab=openapi/);
+  const yaml = page.locator("#definition");
+  await yaml.getByText("items:", { exact: false }).first().waitFor();
+  const lines = () => yaml.evaluate(e => [...e.children].map(l => l.textContent));
+  let text = await lines();
+  // the schema's name is the top-level key, as in components.schemas
+  expect(text.slice(0, 3)).toEqual(["Devices:", "type: array", "items:  # Device"]);
+  expect(text).toContain("Value:  # from StringItemType");
+  expect(text).toContain("Components:  # open level 3 to see it");
+  // highlighted: keywords, schema names and primitives as keys, strings, comments; lines keep their indent
+  const colour = async (line, words) =>
+    yaml.locator("> div").nth(line).locator("span", { hasText: words }).first()
+      .evaluate(e => getComputedStyle(e).color);
+  expect(await colour(0, /^Devices$/)).toBe("rgb(21, 101, 192)");
+  expect(await colour(1, /^type$/)).toBe("rgb(17, 99, 41)");
+  expect(await colour(1, /^array$/)).toBe("rgb(10, 48, 105)");
+  expect(await colour(2, /# Device$/)).toBe("rgb(110, 119, 129)");
+  expect(await yaml.locator("> div").nth(3).evaluate(e => e.style.paddingLeft)).toBe("8ch");
+  const component = yaml.locator("> div", { hasText: /^Components:/ });
+  expect(await component.locator("span").first().evaluate(e => getComputedStyle(e).color)).toBe("rgb(21, 101, 192)");
+  const value = yaml.locator("> div", { hasText: /^Value:  # from StringItemType/ }).first();
+  expect(await value.locator("span").first().evaluate(e => getComputedStyle(e).color)).toBe("rgb(120, 60, 0)");
+  await page.getByRole("button", { name: "Open level 3" }).click();
+  await page.getByRole("button", { name: "Open level 4" }).waitFor();
+  text = await lines();
+  expect(text).not.toContain("Components:  # open level 3 to see it");
+  // Download gives the whole of it, with the comments
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByText("Download").click()]);
+  expect(download.suggestedFilename()).toBe("Devices-openapi.yaml");
+  const whole = fs.readFileSync(await download.path(), "utf8");
+  expect(whole).toMatch(/^Devices:\n  type: array\n  items:  # Device\n/);
+  expect(whole).not.toContain("to see it");
+});
+
+test("in the OpenAPI tab a closed $ref opens in place, alone, and a member's key drills into it", async () => {
+  await page.goto("/bundled?s=Devices&tab=openapi");
+  const yaml = page.locator("#definition");
+  const lines = () => yaml.evaluate(e => [...e.children].map(l => l.textContent));
+  await yaml.getByText("Comments:  # open level 3 to see it").waitFor();
+  // the $ref under Comments
+  const commentsAt = (await lines()).indexOf("Comments:  # open level 3 to see it");
+  await yaml.locator("> div").nth(commentsAt + 1).locator(".link").click();
+  await yaml.getByText("items:  # open level 4 to see it").waitFor();
+  const text = await lines();
+  expect(text.slice(commentsAt, commentsAt + 4)).toEqual(
+    ["Comments:", "type: array", "items:  # open level 4 to see it", "$ref: '#/components/schemas/Comment'"]);
+  // only that one: its neighbours stay closed, and the level button is unchanged
+  expect(text).toContain("Components:  # open level 3 to see it");
+  await page.getByRole("button", { name: "Open level 3" }).waitFor();
+  // a member's key drills into it, as a member of its object, and the tab stays open
+  await yaml.locator(".link", { hasText: /^DeviceID$/ }).click();
+  await page.waitForURL(/s=DeviceID/);
+  expect(page.url()).toContain("q=in%3ADevice");
+  expect(page.url()).toContain("tab=openapi");
+  await expect.poll(async () => (await lines()).slice(0, 3)).toEqual(
+    ["DeviceID:", "description: The identifier of an individual piece of equipment", "type: object"]);
+});
+
+test("code sits in a box that scrolls inside itself, with a copy button that stays in its corner", async () => {
+  for (const [tab, box, start] of [["openapi", "#definition-box", "Devices:\n  type: array\n  items:  # Device\n"],
+                                   ["example", "#example-box", "[\n  {\n"]]) {
+    await page.goto(`/bundled?s=Devices&tab=${tab}&seed=3`);
+    const scroller = page.locator(box);
+    await scroller.locator("text=/Device|items/").first().waitFor();
+    const size = await scroller.evaluate(e => ({ scroll: e.scrollHeight, client: e.clientHeight }));
+    expect(size.scroll).toBeGreaterThan(size.client);
+    expect(size.client).toBeLessThanOrEqual(0.7 * 900 + 1);
+    const copy = page.getByRole("button", { name: "Copy" });
+    const before = await copy.boundingBox();
+    await scroller.evaluate(e => e.scrollTo(0, 2000));
+    expect(await scroller.evaluate(e => e.scrollTop)).toBeGreaterThan(0);
+    expect(await copy.boundingBox()).toEqual(before);
+    await copy.click();
+    await page.getByText(/^Copied the whole/).waitFor();
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied.startsWith(start)).toBe(true);
+  }
 });
 
 test("an item type's value card", async () => {

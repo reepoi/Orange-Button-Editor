@@ -30,6 +30,7 @@ type Tab
     = Details
     | UsedBy
     | Example
+    | OpenApi
 
 
 type alias Params =
@@ -53,7 +54,7 @@ dbName source =
 
 tabs : List ( String, Tab )
 tabs =
-    [ ( "details", Details ), ( "used-by", UsedBy ), ( "example", Example ) ]
+    [ ( "details", Details ), ( "used-by", UsedBy ), ( "example", Example ), ( "openapi", OpenApi ) ]
 
 
 params : Query.Parser Params

@@ -23,6 +23,15 @@ test.afterAll(async () => {
   await page?.context().close();
 });
 
+test("Edit opens the Details tab", async () => {
+  await page.getByText("Example", { exact: true }).click();
+  await page.waitForURL(/tab=example/);
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.waitForURL(u => !u.toString().includes("tab="));
+  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("button", { name: "Done" }).click();
+});
+
 test("edit description, applied on blur", async () => {
   await page.getByRole("button", { name: "Edit" }).click();
   const d = page.getByLabel("Description");

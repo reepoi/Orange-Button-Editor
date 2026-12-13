@@ -6,6 +6,8 @@
             ["../core/out/taxonomy/export.mjs" :as export]
             ["../core/out/taxonomy/edit.mjs" :as edit]
             ["../core/out/taxonomy/example.mjs" :as example]
+            ["../core/out/taxonomy/model.mjs" :as model]
+            ["../core/out/taxonomy/resolve.mjs" :as resolve]
             ["../core/out/taxonomy/checks.mjs" :as checks]
             ["../core/out/taxonomy/diff.mjs" :as diff]
             ["../core/out/taxonomy/changelog.mjs" :as changelog]
@@ -14,7 +16,8 @@
 (def ^:private workspaces
   "db name -> {:conn :text :base :model}: the workspace's database, the text it was opened
   from, that text imported again as the base its changes are measured against (made on first
-  use), and example generation's read of the taxonomy, kept until the next edit"
+  use), and the taxonomy read into maps for examples and resolved definitions, kept until the
+  next edit"
   (js/Map.))
 
 (defn- workspace [db]
@@ -33,9 +36,9 @@
         out)
       (finally (.finalize stmt)))))
 
-(defn- example-model [w]
+(defn- taxonomy-model [w]
   (or (:model w)
-      (let [m (example/model (:conn w))]
+      (let [m (model/model (:conn w))]
         (aset w "model" m)
         m)))
 
@@ -136,7 +139,7 @@
     (js/setTimeout #(js/URL.revokeObjectURL url) 1000)))
 
 (defn- changed!
-  "After an edit, undo or redo: the example model no longer matches"
+  "After an edit, undo or redo: the taxonomy model no longer matches"
   [w result]
   (aset w "model" nil)
   result)
@@ -177,7 +180,7 @@
                      {:tag "Exported" :id id :yaml yaml}))
         ;; depth null is the whole example, which Copy and Download deliver here, since it
         ;; can be a few megabytes
-        "Example" (let [r (example/generate-in (example-model (workspace db)) (.-schema req) (.-seed req) (.-depth req))
+        "Example" (let [r (example/generate-in (taxonomy-model (workspace db)) (.-schema req) (.-seed req) (.-depth req))
                         deliver (.-deliver req)]
                     (if deliver
                       (let [text (js/JSON.stringify (:value r) nil 2)]
@@ -186,6 +189,16 @@
                           (download! text (str (.-schema req) "-example.json") "application/json"))
                         {:tag "Delivered" :id id})
                       {:tag "Example" :id id :value (:value r) :collapsed (:collapsed r)}))
+        ;; the same for the resolved definition: depth null is all of it, for Copy and Download
+        "Definition" (let [r (resolve/resolved-in (taxonomy-model (workspace db)) (.-schema req) (.-depth req)
+                                                  (or (.-open req) []))
+                           deliver (.-deliver req)]
+                       (if deliver
+                         (do (if (= "copy" deliver)
+                               (js-await (.writeText js/navigator.clipboard (:yaml r)))
+                               (download! (:yaml r) (str (.-schema req) "-openapi.yaml") "application/yaml"))
+                             {:tag "Delivered" :id id})
+                         {:tag "Definition" :id id :lines (:lines r) :closed (:closed r)}))
         {:tag "Failed" :id id :error (str "Unknown request " (.-tag req)) :problems []})
       (catch :default e
         {:tag "Failed" :id id :error (or (.-message e) (str e)) :problems []}))))

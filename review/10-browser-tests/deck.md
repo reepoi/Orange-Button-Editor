@@ -21,7 +21,7 @@ page and records page errors; the last test asserts there were none.
 ## Finding things as a person would {#locators}
 
 <!-- at e2e/edit.spec.mjs from "test(\"new element is created" until "test(\"new item type narrows" -->
-@code e2e/edit.spec.mjs:92-100
+@code e2e/edit.spec.mjs:101-109
 
 Steps find controls by role and label: the dialog is `getByRole("dialog")`,
 the picker's input is labelled "Schema", the pills' close buttons are
@@ -46,7 +46,7 @@ Most steps wait for what they expect (`waitFor`, `expect.poll`).
 The search box's value is polled until it matches.
 
 <!-- at e2e/edit.spec.mjs from "test(\"picker offers only allowed kinds" until "test(\"remove the member" -->
-@code e2e/edit.spec.mjs:45-53
+@code e2e/edit.spec.mjs:54-62
 
 Two steps in `edit` still sleep 300 ms before reading: here, for the picker's
 suggestions, and before checking a retitled option. They could wait for the
@@ -58,7 +58,7 @@ text instead.
 
 @code e2e/browse.spec.mjs
 
-`browse`: opening, searching, tabs, drilling, paging, export, a local file
+`browse`: opening, searching, tabs (the OpenAPI tab's comments, colours and levels, and the code box, too), drilling, paging, export, a local file
 and a full example (deck 05).
 
 @code e2e/edit.spec.mjs

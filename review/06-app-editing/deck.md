@@ -63,7 +63,8 @@ The bridge turns SQLite's few common errors into plain sentences first.
 @code src/Main.elm::update.ToggleEditing
 
 Reading is the default; the Edit button turns on the editing controls on the
-same page, so nothing moves when you start editing.
+same page, so nothing moves when you start editing. Editing happens in
+Details, so Edit opens that tab.
 
 @code src/Main.elm::headerView
 

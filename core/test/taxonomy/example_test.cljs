@@ -9,7 +9,8 @@
             [taxonomy.import :as import]
             [taxonomy.export :as export]
             [taxonomy.edit :as edit]
-            [taxonomy.example :as example]))
+            [taxonomy.example :as example]
+            [taxonomy.model :as model]))
 
 (defn validator
   "A function checking an instance against a named schema of the exported taxonomy, with
@@ -29,7 +30,7 @@
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
               valid? (validator db)
-              mdl (example/model db)]
+              mdl (model/model db)]
           (doseq [n (names db)]
             (let [{:keys [value collapsed]} (example/generate-in mdl n 1 nil)]
               (assert/deepEqual collapsed [] n)
@@ -42,7 +43,7 @@
               patterns {"DUNS" #"^[0-9]{9}$" "LEI" #"^[0-9A-Za-z]{20}$"
                         "UUID" #"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"}
               seen (js/Set.)
-              mdl (example/model db)]
+              mdl (model/model db)]
           (doseq [seed (range 300)]
             (let [v (:value (example/generate-in mdl "ProdID" seed 1))
                   r (get patterns (.-Unit v))]
@@ -56,7 +57,7 @@
                                                                ["NumberItemType" "EnergyItemType"
                                                                 "TimeIntervalItemType"])}))))
           (doseq [seed (range 50)
-                  :let [mdl (example/model db)]]
+                  :let [mdl (model/model db)]]
             (let [v (:value (example/generate-in mdl "TestPeriodEnergy" seed nil))]
               (assert/ok (< (js/Date.parse (.-StartTime v)) (js/Date.parse (.-EndTime v))) (js/JSON.stringify v))))
           (.close db))))
@@ -76,7 +77,7 @@
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
               objects (vec (.selectValues db "SELECT name FROM schema WHERE kind IN ('object', 'array') ORDER BY name"))
-              mdl (example/model db)]
+              mdl (model/model db)]
           (js-await
            (fc/assert
             (fc/property
@@ -100,7 +101,7 @@
                (doseq [i intents]
                  (when-let [e (h/realize db i)] (edit/apply! db e)))
                (let [valid? (validator db)
-                     mdl (example/model db)]
+                     mdl (model/model db)]
                  (doseq [n (names db)]
                    (let [v (:value (example/generate-in mdl n seed nil))]
                      (assert/equal (valid? n v) nil

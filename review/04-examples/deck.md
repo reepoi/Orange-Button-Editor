@@ -3,7 +3,7 @@
 ## What it makes {#idea}
 
 <!-- at core/src/taxonomy/example.cljs from "(ns taxonomy.example" until ";; Seeded randomness" -->
-@code core/src/taxonomy/example.cljs:1-10
+@code core/src/taxonomy/example.cljs:1-11
 
 The Example tab shows a random instance of a schema: every member of an
 object, every primitive of an element, values that follow types, formats,
@@ -35,11 +35,12 @@ A node's generator, from the seed and its path.
 
 ## Read once, draw many {#model}
 
-@code core/src/taxonomy/example.cljs::model
+@code core/src/taxonomy/model.cljs::model
 
-`model` reads the taxonomy into maps once.
+`model` reads the taxonomy into maps once. It lives in its own namespace,
+since the resolved definition (deck 11) walks the same maps.
 
-@code bridge/bridge.cljs::example-model
+@code bridge/bridge.cljs::taxonomy-model
 
 The bridge keeps it per workspace.
 
@@ -51,11 +52,13 @@ It drops it after any edit (`changed!`), so Shuffle does not query SQLite.
 
 ## Primitives over the lineage {#primitives}
 
-@code core/src/taxonomy/example.cljs::primitives
+@code core/src/taxonomy/model.cljs::primitives
 
 An element's value is the union of its item types' primitives. Each prop has
 one declaration (the rules make the lineage agree), and each enumerated field
-takes the options in effect: the narrowest set in the lineage.
+takes the options in effect: the narrowest set in the lineage. It also notes
+which item types declare each prop and which one owns the options, for the
+resolved definition's comments.
 
 ## Units before values {#units-first}
 
@@ -65,7 +68,7 @@ Enumerated fields are drawn first, Unit before Value, because a unit can
 constrain the value: Unit `LEI` requires Value to match `^[0-9A-Za-z]{20}$`.
 A period's EndTime comes after its StartTime.
 
-@code core/src/taxonomy/example.cljs::option-constraints
+@code core/src/taxonomy/model.cljs::option-constraints
 
 A unit is drawn only if some Value option meets its constraint, so the
 example never paints itself into a corner.
@@ -90,22 +93,23 @@ An object or array inside itself is left out (no member is required, so this
 stays valid) and the example stays finite. Below the depth limit a node comes
 back closed, listed in `collapsed`, for the UI to open.
 
-@code core/src/taxonomy/example.cljs::members
+@code core/src/taxonomy/model.cljs::members
 
-An object has all its members, own and inherited.
+An object has all its members, own and inherited; each comes with the schema
+that lists it.
 
 # Tests
 
 ## Valid, stable, and robust {#tests}
 
 <!-- at core/test/taxonomy/example_test.cljs from "(test \"a full example of every schema" until "(test \"identifiers follow" -->
-@code core/test/taxonomy/example_test.cljs:28-37
+@code core/test/taxonomy/example_test.cljs:29-38
 
 A full example of every schema validates against the exported file with a
 JSON Schema validator.
 
 <!-- at core/test/taxonomy/example_test.cljs from "(test \"property: opening fewer levels" until "(test \"property: examples are valid" -->
-@code core/test/taxonomy/example_test.cljs:75-90
+@code core/test/taxonomy/example_test.cljs:76-91
 
 Properties check that opening fewer levels shows the same values and that a
 seed always gives the same example. Another (not shown) checks that examples

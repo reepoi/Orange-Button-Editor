@@ -18,6 +18,7 @@ import Element.Font as Font
 import Element.Input as Input
 import File exposing (File)
 import File.Select
+import Html
 import Html.Attributes
 import Html.Events
 import Json.Decode as D
@@ -82,6 +83,7 @@ type Purpose
     | POptions
     | PUsers String
     | PExample
+    | PDefinition
     | PDeliver String
     | PApply After
     | PChanges
@@ -233,6 +235,31 @@ type alias ExampleState =
     }
 
 
+{-| The OpenAPI tab: the selected schema's resolved definition, as lines of code and
+comment, opened depth objects and arrays deep and one more at each opened path; closed
+counts what is left below
+-}
+type alias DefinitionState =
+    { for : Maybe ( String, Int )
+    , depth : Int
+    , opened : List (List String)
+    , lines : List DefinitionLine
+    , closed : Int
+    , error : Maybe String
+    }
+
+
+type alias DefinitionLine =
+    { code : String, comment : String, link : Maybe LineLink }
+
+
+{-| A member's key drills into it as a member of its object; a closed $ref opens in place
+-}
+type LineLink
+    = DrillIn String
+    | OpenAt (List String)
+
+
 type alias Model =
     { key : Nav.Key
     , route : Route
@@ -251,6 +278,7 @@ type alias Model =
     , detail : Detail
     , usedBy : UsedByState
     , example : ExampleState
+    , definition : DefinitionState
     , editing : Bool
     , drafts : Dict String Draft
     , picker : Maybe Picker
@@ -282,6 +310,11 @@ emptyExample =
     { for = Nothing, depth = 2, value = Nothing, collapsed = Dict.empty, error = Nothing }
 
 
+emptyDefinition : DefinitionState
+emptyDefinition =
+    { for = Nothing, depth = 2, opened = [], lines = [], closed = 0, error = Nothing }
+
+
 defaultParams : Params
 defaultParams =
     { q = "", selected = Nothing, tab = Details, seed = 1, changes = False }
@@ -307,6 +340,7 @@ init _ url key =
         , detail = emptyDetail
         , usedBy = emptyUsedBy
         , example = emptyExample
+        , definition = emptyDefinition
         , editing = False
         , drafts = Dict.empty
         , picker = Nothing
@@ -440,7 +474,7 @@ loadDetail : String -> Maybe String -> Model -> ( Model, Cmd Msg )
 loadDetail db selected model =
     let
         cleared =
-            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, constraintForm = Nothing }
+            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing }
                 |> dropPending
                     (\p ->
                         case p of
@@ -460,6 +494,9 @@ loadDetail db selected model =
                                 True
 
                             PExample ->
+                                True
+
+                            PDefinition ->
                                 True
 
                             _ ->
@@ -487,6 +524,13 @@ loadTab db p model =
 
             else
                 loadExample db name p.seed model
+
+        ( OpenApi, Just name ) ->
+            if model.definition.for == Just ( name, model.definition.depth ) then
+                ( model, Cmd.none )
+
+            else
+                loadDefinition db name model
 
         ( UsedBy, Just name ) ->
             if model.usedBy.root == Just name then
@@ -516,6 +560,22 @@ loadExample db name seed model =
         (dropPending ((==) PExample) { model | example = { example | for = Just ( name, seed, example.depth ), error = Nothing } })
 
 
+loadDefinition : String -> String -> Model -> ( Model, Cmd Msg )
+loadDefinition db name model =
+    let
+        definition =
+            model.definition
+    in
+    send PDefinition
+        [ ( "tag", E.string "Definition" )
+        , ( "db", E.string db )
+        , ( "schema", E.string name )
+        , ( "depth", E.int definition.depth )
+        , ( "open", E.list (E.list E.string) definition.opened )
+        ]
+        (dropPending ((==) PDefinition) { model | definition = { definition | for = Just ( name, definition.depth ), error = Nothing } })
+
+
 {-| After a change: everything on screen again, in place. The list reloads as many rows as
 it showed and the panels keep their content until the new rows arrive, so nothing jumps and
 focus stays where it was. -}
@@ -533,15 +593,19 @@ refresh model =
                 example =
                     model.example
 
+                definition =
+                    model.definition
+
                 usedBy =
                     model.usedBy
 
                 cleared =
-                    dropPending (\x -> List.member x [ PListPage, PListCount, PHeader, PReferences, PPrimitives, POptions, PExample ]) model
+                    dropPending (\x -> List.member x [ PListPage, PListCount, PHeader, PReferences, PPrimitives, POptions, PExample, PDefinition ]) model
             in
             ( { cleared
                 | list = { list | compiled = compiled, loading = True, error = Nothing }
                 , example = { example | for = Nothing }
+                , definition = { definition | for = Nothing }
                 , usedBy = { usedBy | root = Nothing, users = Dict.empty, open = Set.empty }
               }
             , Cmd.none
@@ -836,6 +900,9 @@ type Msg
     | SetTab Tab
     | ToggleUsers String
     | OpenLevel
+    | OpenDefinitionLevel
+    | OpenDefinitionAt (List String)
+    | DeliverDefinition String
     | FocusSearch
     | Ignored
     | Shuffle
@@ -1046,6 +1113,45 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
+        OpenDefinitionLevel ->
+            case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
+                ( Just db, Just name ) ->
+                    let
+                        definition =
+                            model.definition
+                    in
+                    loadDefinition db name { model | definition = { definition | depth = definition.depth + 1 } }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        OpenDefinitionAt path ->
+            case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
+                ( Just db, Just name ) ->
+                    let
+                        definition =
+                            model.definition
+                    in
+                    loadDefinition db name { model | definition = { definition | opened = path :: definition.opened } }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        DeliverDefinition how ->
+            case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
+                ( Just db, Just name ) ->
+                    send (PDeliver ("definition-" ++ how))
+                        [ ( "tag", E.string "Definition" )
+                        , ( "db", E.string db )
+                        , ( "schema", E.string name )
+                        , ( "depth", E.null )
+                        , ( "deliver", E.string how )
+                        ]
+                        { model | status = Just "Resolving the whole definition…" }
+
+                _ ->
+                    ( model, Cmd.none )
+
         Shuffle ->
             ( model, Random.generate NewSeed (Random.int 2 999999) )
 
@@ -1087,7 +1193,16 @@ update msg model =
             ( { model | error = Nothing }, Cmd.none )
 
         ToggleEditing ->
-            ( { model | editing = not model.editing, picker = Nothing }, Cmd.none )
+            let
+                toggled =
+                    { model | editing = not model.editing, picker = Nothing }
+            in
+            if toggled.editing then
+                -- editing happens in Details, so Edit opens it, as a tab click would
+                setParams False (\p -> { p | tab = Details }) toggled
+
+            else
+                ( toggled, Cmd.none )
 
         DraftChanged field text ->
             ( { model | drafts = Dict.insert (fieldKey field) { text = text, error = Nothing } model.drafts }, Cmd.none )
@@ -1727,6 +1842,13 @@ respond purpose tag value model =
                 in
                 ( { model | example = { example | error = Just err } }, Cmd.none )
 
+            PDefinition ->
+                let
+                    definition =
+                        model.definition
+                in
+                ( { model | definition = { definition | error = Just err } }, Cmd.none )
+
             PApply after ->
                 ( rejected after (capitalize err) model, Cmd.none )
 
@@ -1924,11 +2046,41 @@ respond purpose tag value model =
                 , Cmd.none
                 )
 
+            PDefinition ->
+                let
+                    definition =
+                        model.definition
+
+                    lineLink =
+                        D.oneOf
+                            [ D.map DrillIn (D.field "in" D.string)
+                            , D.map OpenAt (D.field "open" (D.list D.string))
+                            ]
+
+                    codeAndComment =
+                        D.map3 DefinitionLine (D.index 0 D.string) (D.index 1 D.string) (D.index 2 (D.nullable lineLink))
+                in
+                ( { model
+                    | definition =
+                        { definition
+                            | lines = D.decodeValue (D.field "lines" (D.list codeAndComment)) value |> Result.withDefault []
+                            , closed = D.decodeValue (D.field "closed" D.int) value |> Result.withDefault 0
+                        }
+                  }
+                , Cmd.none
+                )
+
             PDeliver how ->
                 ( { model
                     | status =
                         Just
                             (case how of
+                                "definition-copy" ->
+                                    "Copied the whole resolved definition."
+
+                                "definition-download" ->
+                                    "Downloaded the whole resolved definition."
+
                                 "copy" ->
                                     "Copied the whole example."
 
@@ -2493,6 +2645,9 @@ rightPanel model ws p =
 
                     Example ->
                         exampleView model header.name
+
+                    OpenApi ->
+                        definitionView model
                 ]
         )
 
@@ -2687,7 +2842,7 @@ tabBar editing current =
                     ]
                     (text label)
             )
-            [ ( Details, "Details" ), ( UsedBy, "Used by" ), ( Example, "Example" ) ]
+            [ ( Details, "Details" ), ( UsedBy, "Used by" ), ( Example, "Example" ), ( OpenApi, "OpenAPI" ) ]
             ++ [ el [ alignRight, paddingXY 0 4 ]
                     (button
                         (if editing then
@@ -3586,7 +3741,6 @@ exampleView model name =
     column [ width fill, spacing 12 ]
         [ wrappedRow [ spacing 10 ]
             [ button [] Shuffle "Shuffle"
-            , button [] (Deliver "copy") "Copy"
             , button [] (Deliver "download") "Download"
             , if Dict.isEmpty example.collapsed then
                 none
@@ -3599,12 +3753,327 @@ exampleView model name =
                 paragraph [ Font.color (rgb255 180 30 30) ] [ text err ]
 
             ( Nothing, Just value ) ->
-                column [ Font.family [ Font.monospace ], Font.size 13, spacing 2, width fill ]
-                    (jsonLines example.collapsed 0 [] Nothing ( name, False ) value True)
+                codeBox "example" (Deliver "copy") "Copy the whole example" <|
+                    column [ Font.family [ Font.monospace ], Font.size 13, spacing 2 ]
+                        (jsonLines example.collapsed 0 [] Nothing ( name, False ) value True)
 
             ( Nothing, Nothing ) ->
                 el [ Font.color grey ] (text "Generating…")
         ]
+
+
+-- YAML
+
+
+definitionView : Model -> Element Msg
+definitionView model =
+    let
+        definition =
+            model.definition
+    in
+    column [ width fill, spacing 12 ]
+        [ wrappedRow [ spacing 10 ]
+            [ button [] (DeliverDefinition "download") "Download"
+            , if definition.closed == 0 then
+                none
+
+              else
+                button [] OpenDefinitionLevel ("Open level " ++ String.fromInt (definition.depth + 1))
+            ]
+        , paragraph [ Font.size 12, Font.color grey ]
+            [ text "Every $ref and allOf resolved. A comment says where a part comes from when it is not the schema's own." ]
+        , case ( definition.error, definition.lines ) of
+            ( Just err, _ ) ->
+                paragraph [ Font.color (rgb255 180 30 30) ] [ text err ]
+
+            ( Nothing, [] ) ->
+                el [ Font.color grey ] (text "Resolving…")
+
+            ( Nothing, lines ) ->
+                codeBox "definition" (DeliverDefinition "copy") "Copy the whole definition" <|
+                    -- plain HTML: thousands of lines, each wrapping under its own indent
+                    html
+                        (Html.div
+                            [ Html.Attributes.id "definition"
+                            , Html.Attributes.style "font-family" "monospace"
+                            , Html.Attributes.style "font-size" "13px"
+                            , Html.Attributes.style "line-height" "1.45"
+                            , Html.Attributes.style "color" (cssColor ink)
+                            ]
+                            (yamlLines lines)
+                        )
+        ]
+
+
+
+-- Code boxes
+
+
+{-| A box like the ones GitHub renders for code blocks: a grey panel that scrolls inside
+itself, with a copy button in its corner, which stays there while the code scrolls -}
+codeBox : String -> Msg -> String -> Element Msg -> Element Msg
+codeBox id copy copyTitle content =
+    el
+        [ width fill
+        , Background.color (rgb255 246 248 250)
+        , Border.rounded 6
+        , Border.width 1
+        , Border.color (rgb255 208 215 222)
+        , inFront (el [ alignRight, alignTop, padding 8 ] (copyButton copy copyTitle))
+        ]
+        (el
+            [ width fill
+            , paddingEach { top = 16, bottom = 16, left = 16, right = 48 }
+            , htmlAttribute (Html.Attributes.id (id ++ "-box"))
+            , htmlAttribute (Html.Attributes.style "max-height" "70vh")
+            , htmlAttribute (Html.Attributes.style "overflow" "auto")
+            ]
+            content
+        )
+
+
+copyButton : Msg -> String -> Element Msg
+copyButton msg title =
+    Input.button
+        [ width (px 30)
+        , height (px 30)
+        , Border.rounded 6
+        , Border.width 1
+        , Border.color (rgb255 208 215 222)
+        , Background.color (rgb255 246 248 250)
+        , mouseOver [ Background.color (rgb255 234 238 242) ]
+        , htmlAttribute (Html.Attributes.title title)
+        , htmlAttribute (Html.Attributes.attribute "aria-label" "Copy")
+        ]
+        { onPress = Just msg, label = el [ centerX, centerY ] copyIcon }
+
+
+{-| Two overlapping pages, drawn with borders -}
+copyIcon : Element msg
+copyIcon =
+    let
+        page =
+            el [ width (px 9), height (px 10), Border.width 1, Border.rounded 2, Border.color (rgb255 89 99 110) ] none
+    in
+    el
+        [ width (px 14)
+        , height (px 15)
+        , inFront page
+        , inFront (el [ moveRight 4, moveDown 4, Background.color (rgb255 246 248 250), Border.rounded 2 ] page)
+        ]
+        none
+
+
+
+-- Syntax colours, shared by the JSON and YAML views
+
+
+ink : Color
+ink =
+    rgb255 31 35 40
+
+
+schemaKeyColor : Color
+schemaKeyColor =
+    rgb255 21 101 192
+
+
+primitiveKeyColor : Color
+primitiveKeyColor =
+    rgb255 120 60 0
+
+
+keywordColor : Color
+keywordColor =
+    rgb255 17 99 41
+
+
+stringColor : Color
+stringColor =
+    rgb255 10 48 105
+
+
+literalColor : Color
+literalColor =
+    rgb255 123 31 162
+
+
+commentColor : Color
+commentColor =
+    rgb255 110 119 129
+
+
+cssColor : Color -> String
+cssColor c =
+    let
+        rgba =
+            toRgb c
+
+        channel x =
+            String.fromInt (round (x * 255))
+    in
+    "rgb(" ++ channel rgba.red ++ ", " ++ channel rgba.green ++ ", " ++ channel rgba.blue ++ ")"
+
+
+openApiKeywords : List String
+openApiKeywords =
+    [ "$ref", "type", "description", "deprecated", "properties", "items", "required", "oneOf", "anyOf", "allOf", "const", "title", "format", "pattern", "uniqueItems", "x-ob-usage-tips" ]
+
+
+{-| The YAML lines, highlighted. A block scalar's lines (deeper than the key whose value
+ends in | or >) are all string. -}
+yamlLines : List DefinitionLine -> List (Html.Html Msg)
+yamlLines lines =
+    let
+        step { code, comment, link } ( block, acc ) =
+            let
+                body =
+                    String.trimLeft code
+
+                indent =
+                    String.length code - String.length body
+
+                inBlock =
+                    case block of
+                        Just i ->
+                            indent > i || body == ""
+
+                        Nothing ->
+                            False
+
+                opensBlock =
+                    List.any (\h -> String.endsWith (": " ++ h) body || String.endsWith ("- " ++ h) body) [ "|", "|-", "|+", ">", ">-", ">+" ]
+            in
+            ( if inBlock then
+                block
+
+              else if opensBlock then
+                Just indent
+
+              else
+                Nothing
+            , yamlLine indent
+                (if inBlock then
+                    [ span stringColor body ]
+
+                 else
+                    yamlTokens link body
+                )
+                comment
+                :: acc
+            )
+    in
+    List.foldl step ( Nothing, [] ) lines |> Tuple.second |> List.reverse
+
+
+span : Color -> String -> Html.Html msg
+span color s =
+    Html.span [ Html.Attributes.style "color" (cssColor color) ] [ Html.text s ]
+
+
+{-| One line: its indent becomes a hanging indent, so a long description wraps under itself -}
+yamlLine : Int -> List (Html.Html Msg) -> String -> Html.Html Msg
+yamlLine indent tokens comment =
+    let
+        ch n =
+            String.fromInt n ++ "ch"
+    in
+    Html.div
+        [ Html.Attributes.style "padding-left" (ch (indent + 4))
+        , Html.Attributes.style "text-indent" (ch -4)
+        , Html.Attributes.style "white-space" "pre-wrap"
+        , Html.Attributes.style "overflow-wrap" "anywhere"
+        ]
+        (tokens
+            ++ [ if comment == "" then
+                    Html.text ""
+
+                 else
+                    Html.span [ Html.Attributes.class "comment", Html.Attributes.style "color" (cssColor commentColor), Html.Attributes.style "font-style" "italic" ] [ Html.text comment ]
+               ]
+        )
+
+
+{-| A line without its indent: an item's dash, a key, a value. Keys are OpenAPI keywords,
+primitives or schema names; the writer quotes any value with ": " in it, so the first ": "
+ends the key. A member's key drills into it, as in the Example tab, and a closed $ref
+opens that one schema in place. -}
+yamlTokens : Maybe LineLink -> String -> List (Html.Html Msg)
+yamlTokens link body =
+    if String.startsWith "- " body then
+        Html.text "- " :: yamlTokens link (String.dropLeft 2 body)
+
+    else if String.startsWith "'" body || String.startsWith "\"" body then
+        [ yamlValue body ]
+
+    else
+        case String.indexes ": " body of
+            i :: _ ->
+                let
+                    value =
+                        String.dropLeft (i + 2) body
+                in
+                yamlKey link (String.left i body)
+                    ++ [ Html.text ": "
+                       , case link of
+                            Just (OpenAt path) ->
+                                clickable orange (OpenDefinitionAt path) "Open this schema here" value
+
+                            _ ->
+                                yamlValue value
+                       ]
+
+            [] ->
+                if String.endsWith ":" body then
+                    yamlKey link (String.dropRight 1 body) ++ [ Html.text ":" ]
+
+                else
+                    [ yamlValue body ]
+
+
+yamlKey : Maybe LineLink -> String -> List (Html.Html Msg)
+yamlKey link k =
+    case link of
+        Just (DrillIn parent) ->
+            [ clickable schemaKeyColor (Drill ("in:" ++ parent) k) ("Open " ++ k) k ]
+
+        _ ->
+            [ span
+                (if List.member k openApiKeywords then
+                    keywordColor
+
+                 else if List.member k primitiveNames then
+                    primitiveKeyColor
+
+                 else
+                    schemaKeyColor
+                )
+                k
+            ]
+
+
+clickable : Color -> Msg -> String -> String -> Html.Html Msg
+clickable color msg title s =
+    Html.span
+        [ Html.Attributes.style "color" (cssColor color)
+        , Html.Attributes.style "cursor" "pointer"
+        , Html.Attributes.class "link"
+        , Html.Attributes.title title
+        , Html.Events.onClick msg
+        ]
+        [ Html.text s ]
+
+
+yamlValue : String -> Html.Html msg
+yamlValue v =
+    if List.member v [ "true", "false", "null" ] || String.toFloat v /= Nothing then
+        span literalColor v
+
+    else if List.member v [ "{}", "[]", "|", "|-", "|+", ">", ">-", ">+" ] then
+        Html.text v
+
+    else
+        span stringColor v
 
 
 primitiveNames : List String
@@ -3636,12 +4105,12 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
 
                 Just k ->
                     [ if List.member k primitiveNames then
-                        el [ Font.color (rgb255 120 60 0) ] (text ("\"" ++ k ++ "\""))
+                        el [ Font.color primitiveKeyColor ] (text ("\"" ++ k ++ "\""))
 
                       else
                         el
                             [ pointer
-                            , Font.color (rgb255 21 101 192)
+                            , Font.color schemaKeyColor
                             , mouseOver [ Font.color orange ]
                             , Events.onClick
                                 (Drill
@@ -3706,26 +4175,27 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
                     ]
 
                 Nothing ->
-                    [ lineOf (keyPart ++ [ text ("null" ++ comma) ]) ]
+                    [ lineOf (keyPart ++ [ el [ Font.color literalColor ] (text "null"), text comma ]) ]
 
         T.JString s ->
-            [ lineOf (keyPart ++ [ el [ Font.color (rgb255 46 125 50) ] (text (E.encode 0 (E.string s) ++ comma)) ]) ]
+            [ lineOf (keyPart ++ [ el [ Font.color stringColor ] (text (E.encode 0 (E.string s) ++ comma)) ]) ]
 
         T.JNumber f ->
-            [ lineOf (keyPart ++ [ el [ Font.color (rgb255 123 31 162) ] (text (String.fromFloat f ++ comma)) ]) ]
+            [ lineOf (keyPart ++ [ el [ Font.color literalColor ] (text (String.fromFloat f ++ comma)) ]) ]
 
         T.JBool b ->
             [ lineOf
                 (keyPart
-                    ++ [ text
-                            ((if b then
-                                "true"
+                    ++ [ el [ Font.color literalColor ]
+                            (text
+                                (if b then
+                                    "true"
 
-                              else
-                                "false"
-                             )
-                                ++ comma
+                                 else
+                                    "false"
+                                )
                             )
+                       , text comma
                        ]
                 )
             ]

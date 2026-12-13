@@ -7,7 +7,8 @@
   a level shows exactly what Copy and Download would. Nodes below the depth limit come back
   as null and are listed in :collapsed with their path and schema."
   (:require ["randexp$default" :as RandExp]
-            [taxonomy.db :as db]))
+            [taxonomy.db :as db]
+            [taxonomy.model :as model :refer [rows-of]]))
 
 ;; Seeded randomness
 
@@ -78,69 +79,6 @@
     (= "boolean" json_type) (< (rnd) 0.5)
     :else nil))
 
-;; The taxonomy, read once per call into maps, since a full example visits thousands of nodes
-
-(defn- group [rows key-fn]
-  (let [m (js/Map.)]
-    (doseq [r rows]
-      (let [k (key-fn r)]
-        (when-not (.has m k) (.set m k #js []))
-        (.push (.get m k) r)))
-    m))
-
-(defn model
-  "The taxonomy as maps, read once; reuse it for many examples of an unchanged database"
-  [conn]
-  {:schemas (let [m (js/Map.)]
-              (doseq [s (db/rows conn "SELECT id, name, kind FROM schema")] (.set m (:name s) s))
-              m)
-   :refs (group (db/rows conn "SELECT p.name AS parent, r.relation, c.name AS child, c.kind
-                               FROM schema_reference r JOIN schema p ON p.id = r.parent_id
-                               JOIN schema c ON c.id = r.child_id ORDER BY c.name")
-                #(:parent %))
-   :lineage (group (db/rows conn "SELECT s.name, a.name AS ancestor FROM lineage l
-                                  JOIN schema s ON s.id = l.id JOIN schema a ON a.id = l.ancestor_id
-                                  ORDER BY a.name")
-                   #(:name %))
-   :props (group (db/rows conn "SELECT s.name AS schema, p.* FROM item_type_property p
-                                JOIN schema s ON s.id = p.item_type_id ORDER BY p.prop")
-                 #(:schema %))
-   :options (group (db/rows conn "SELECT s.name AS schema, o.field, o.const FROM enum_option o
-                                  JOIN schema s ON s.id = o.schema_id ORDER BY o.const")
-                   #(str (:schema %) " " (:field %)))
-   :option-props (group (db/rows conn "SELECT s.name AS schema, q.* FROM enum_option_prop q
-                                       JOIN schema s ON s.id = q.schema_id")
-                        #(str (:schema %) " " (:field %) " " (:const %)))})
-
-(defn- rows-of [m k] (or (.get m k) #js []))
-
-(defn- ancestors-of [mdl name] (mapv #(:ancestor %) (rows-of (:lineage mdl) name)))
-
-(defn- primitives
-  "The primitives of an element or item type over its lineage: each prop's declaration (one
-  per prop, since the rules make the lineage agree, keeping any format or pattern), and the
-  options in effect for each enumerated field (the narrowest set, i.e. their intersection)"
-  [mdl name]
-  (let [lineage (ancestors-of mdl name)
-        decls (js/Map.)]
-    (doseq [a lineage p (rows-of (:props mdl) a)]
-      (let [old (.get decls (:prop p))]
-        (.set decls (:prop p)
-              (if old
-                (assoc old :format (or (:format old) (:format p)) :pattern (or (:pattern old) (:pattern p))
-                       :required (max (:required old) (:required p))
-                       :unique_items (max (:unique_items old) (:unique_items p)))
-                p))))
-    {:decls decls
-     :options (into {} (for [field ["Unit" "Value"]
-                             :let [sets (keep (fn [a] (let [os (rows-of (:options mdl) (str a " " field))]
-                                                         (when (seq os) [a (mapv #(:const %) os)])))
-                                              lineage)]
-                             :when (seq sets)]
-                         [field (let [[owner consts] (first (sort-by #(count (second %)) sets))]
-                                  {:owner owner
-                                   :consts (filterv (fn [c] (every? (fn [[_ cs]] (some #(= c %) cs)) sets)) consts)})]))}))
-
 (defn- satisfies?
   "Whether a const's value meets a constraint {:format :pattern}"
   [c {:keys [format pattern]}]
@@ -148,20 +86,12 @@
     (and (or (nil? format) (db/format-ok? format v))
          (or (nil? pattern) (and (string? v) (.test (js/RegExp. pattern "u") v))))))
 
-(defn- option-constraints
-  "{prop {:format :pattern}} that choosing an option puts on the other primitives, from any
-  item type in the lineage that has the option"
-  [mdl name field c]
-  (into {} (for [a (ancestors-of mdl name)
-                 q (rows-of (:option-props mdl) (str a " " field " " c))]
-             [(:prop q) {:format (:format q) :pattern (:pattern q)}])))
-
 (defn- primitive-instance
   "An element's or item type's value: every primitive it declares. Enumerated fields are
   drawn first, Unit before Value, so an option's constraints (a unit's pattern for Value)
   apply to what follows; a unit is drawn only if some Value option meets its constraint."
   [mdl name rnd]
-  (let [{:keys [decls options]} (primitives mdl name)
+  (let [{:keys [decls options]} (model/primitives mdl name)
         out #js {}
         extra (js/Map.)
         consts-of (fn [field] (:consts (get options field)))
@@ -177,7 +107,7 @@
                                                        (let [others (consts-of prop)]
                                                          (or (empty? others)
                                                              (some #(satisfies? % constraint) others))))
-                                                     (option-constraints mdl name field c)))
+                                                     (model/option-constraints mdl name field c)))
                                            consts)]
                            (if (seq ok) ok consts))]
             :when (and p (seq consts))]
@@ -193,7 +123,7 @@
           (aset out field (mapv #(js/JSON.parse %) picked)))
         (let [c (pick rnd consts)]
           (aset out field (js/JSON.parse c))
-          (doseq [[prop constraint] (option-constraints mdl name field c)]
+          (doseq [[prop constraint] (model/option-constraints mdl name field c)]
             (.set extra prop constraint)))))
     ;; the rest, by name
     (doseq [prop (sort (js/Array.from (.keys decls)))
@@ -216,14 +146,6 @@
                                                     (js/Number (.slice offset 4 6)))))))]
         (aset out "EndTime" (date-time-text shifted offset))))
     out))
-
-(defn- members
-  "An object's members, its own and inherited, by name"
-  [mdl name]
-  (sort (distinct (for [a (ancestors-of mdl name)
-                        r (rows-of (:refs mdl) a)
-                        :when (= "properties" (:relation r))]
-                    (:child r)))))
 
 (def ^:private omit
   "Marks a node left out of the example"
@@ -250,7 +172,7 @@
       (= "object" kind)
       (let [out #js {}
             on-path (conj on-path name)]
-        (doseq [m (members mdl name)]
+        (doseq [[m] (model/members mdl name)]
           (let [v (instance mdl seed m (conj path m) (dec depth) on-path collapsed)]
             (when-not (identical? v omit) (aset out m v))))
         out)
@@ -293,4 +215,4 @@
   objects and arrays deep it opens (nil for all of it); collapsed lists the nodes left
   closed as {:path :schema}."
   [conn schema-name seed depth]
-  (generate-in (model conn) schema-name seed depth))
+  (generate-in (model/model conn) schema-name seed depth))
