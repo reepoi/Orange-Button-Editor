@@ -18,13 +18,17 @@ and moving through it shows each slide's code beside it.
 | `09-search` | the search language, pills and completions |
 | `10-browser-tests` | the Playwright tests |
 
-Clojure (squint) code is anchored by name (`path::name`). Elm, SQL and JavaScript have no
-SlopScoop query here, so those slides use line anchors, written from a comment that names
-the code (`<!-- at src/Main.elm searchBox -->`; see `build.mjs` for the forms). After the
-code changes:
+Most anchors name their code (`src/Main.elm::update.SearchKey`,
+`bridge/bridge.cljs::revert!`), so they follow it as it moves. This needs the treesitter
+parsers for Clojure, Elm, SQL and JavaScript (`:TSInstall clojure elm sql javascript`).
+
+Excerpts that are not one named thing, such as a run of SQL statements, part of a test file,
+or one of two `case` branches on the same constructor, are line ranges. Each sits under a
+comment that names the code (`<!-- at core/sql/checks.sql from "-- check: x" until "-- check: y" -->`;
+see `build.mjs` for the forms). After the code changes:
 
 ```sh
-node review/build.mjs            # move the line anchors to where their code is now
-node review/build.mjs --check    # only report anchors that are out of date
+node review/build.mjs            # move the line ranges to where their code is now
+node review/build.mjs --check    # only report line ranges that are out of date
 nvim --headless -u NONE -l review/check.lua path/to/slopscoop.nvim   # resolve every anchor
 ```

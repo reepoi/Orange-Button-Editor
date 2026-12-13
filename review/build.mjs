@@ -111,7 +111,8 @@ for (const dir of fs.readdirSync(path.join(root, "review")).sort()) {
       failed++;
       continue;
     }
-    if (lines[i + 1]?.startsWith("@code ")) {
+    // Only a line range for the same file is ours to replace; a named anchor after the comment stays.
+    if (/^@code \S+:\d+(-\d+)?$/.test(lines[i + 1] ?? "") && lines[i + 1].startsWith(code.split(":")[0] + ":")) {
       if (lines[i + 1] !== code) stale++;
       i++;
     } else stale++;

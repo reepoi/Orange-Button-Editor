@@ -2,127 +2,140 @@
 
 ## Words and filters {#language}
 
+@code src/Search.elm::Filter
+
 A search is words. A word like `kind:element`, `in:Device` or `changed` is a
 filter; any other word is free text, matched against names and descriptions.
-`parse` reads a search into filters, and `toText` writes one back, so the URL
-can hold the text form.
 
-<!-- at src/Search.elm Filter -->
-@code src/Search.elm:31-41
-<!-- at src/Search.elm parse -->
-@code src/Search.elm:50-52
-<!-- at src/Search.elm token -->
-@code src/Search.elm:55-104
-<!-- at src/Search.elm toText -->
-@code src/Search.elm:107-139
+@code src/Search.elm::parse
+
+`parse` reads a search into filters, skipping empty words.
+
+@code src/Search.elm::token
+
+One word: a known key before a colon, a flag, or free text.
+
+@code src/Search.elm::toText
+
+`toText` writes a filter back, so the URL can hold the text form.
 
 ## Filters are SQL {#sql}
 
-Each filter is one condition over `schema s`. `in:X` lists what X refers to,
-its inherited members included (through lineage); `contains:X` lists the
-schemas that refer to X. `in*:` and `contains*:` follow references all the
-way down or up with a recursive query.
+@code src/Search.elm::clause
 
-<!-- at src/Search.elm clause -->
-@code src/Search.elm:367-405
-<!-- at src/Search.elm contained -->
-@code src/Search.elm:346-350
+Each filter is one condition over `schema s`. `contains:X` lists the schemas
+that refer to X. `in*:` and `contains*:` follow references all the way down
+or up with a recursive query.
+
+@code src/Search.elm::contained
+
+`in:X` lists what X refers to, its inherited members included: the
+references of every schema in X's lineage.
 
 # Pills
 
 ## The search box's state {#box}
 
-The box holds the finished filters as pills and the text being typed. The
-URL keeps the text form (`toQuery`); a URL from elsewhere (a link, drilling,
-Back) refills the box with `fromQuery`. Filters combine with AND, so the box
-can always put pills first and text after.
+@code src/Search.elm::Box
 
-<!-- at src/Search.elm Box -->
-@code src/Search.elm:156-161
-<!-- at src/Search.elm fromQuery -->
-@code src/Search.elm:164-173
-<!-- at src/Search.elm toQuery -->
-@code src/Search.elm:176-180
-<!-- at src/Main.elm sync -->
-@code src/Main.elm:702-781
+The box holds the finished filters as pills and the text being typed.
+Filters combine with AND, so the box can always put pills first and text
+after.
+
+@code src/Search.elm::toQuery
+
+The URL keeps the text form.
+
+@code src/Search.elm::fromQuery
+
+A URL from elsewhere (a link, drilling, Back) refills the box.
+
+@code src/Main.elm::sync
+
+`sync` refills it only when the URL's search differs from the box's, so the
+URL updates the box itself makes leave the typing alone.
 
 ## Typing makes pills {#typing}
 
-When the input changes, every filter followed by a space becomes a pill;
-free text and the word still being typed stay text. Backspace in an empty
-box takes the last pill back as text, to edit it.
+@code src/Search.elm::typed
 
-<!-- at src/Search.elm typed -->
-@code src/Search.elm:183-211
-<!-- at src/Search.elm backspace -->
-@code src/Search.elm:214-222
-<!-- at src/Main.elm searchUpdated -->
-@code src/Main.elm:637-657
+When the input changes, every filter followed by a space becomes a pill;
+free text and the word still being typed stay text.
+
+@code src/Search.elm::backspace
+
+Backspace in an empty box takes the last pill back as text, to edit it.
+
+@code src/Main.elm::searchUpdated
+
+After either, the app updates the URL and asks for completions.
 
 ## Keeping the focus {#focus}
 
-Two details of the view keep the cursor in the box when a pill appears:
-the pills have their own container, always present, and the input always has
-a placeholder (empty beside pills). Otherwise elm-ui builds a different DOM,
-the input is replaced, and the focus is lost mid-typing.
+@code src/Main.elm::searchBox
 
-<!-- at src/Main.elm searchBox -->
-@code src/Main.elm:2128-2239
+Two details of the view keep the cursor in the box when a pill appears: the
+pills have their own container, always present, and the input always has a
+placeholder (empty beside pills). Otherwise elm-ui builds a different DOM,
+the input is replaced, and the focus is lost mid-typing.
 
 # Completions
 
 ## What is offered {#completion}
 
-The word being typed decides: a few letters offer the filter keys and flags,
-with what each does; `kind:` offers the kinds; `in:`, `contains:` and their
-deep forms offer schema names, which need a query.
+@code src/Search.elm::completion
 
-<!-- at src/Search.elm completion -->
-@code src/Search.elm:262-295
-<!-- at src/Search.elm keys -->
-@code src/Search.elm:248-259
-<!-- at src/Taxonomy.elm namesSql -->
-@code src/Taxonomy.elm:100-103
+The word being typed decides: a few letters offer the filter keys and flags;
+`kind:` offers the kinds; `in:`, `contains:` and their deep forms offer schema
+names, which need a query.
+
+@code src/Search.elm::keys
+
+The keys and flags, with what each does.
+
+@code src/Taxonomy.elm::namesSql
+
+The names query, eight at most.
 
 ## Choosing one {#accept}
 
-Arrow keys move, Enter or Tab take one, Escape closes the list, and a click
-works too (on mousedown, with the default prevented, so the input keeps the
-focus). Taking a key like `in:` waits for its value; anything else finishes
-the pill.
+@code src/Main.elm::update.SearchKey
 
-<!-- at src/Search.elm accept -->
-@code src/Search.elm:298-313
-<!-- at src/Main.elm update/SearchKey -->
-@code src/Main.elm:918-948
-<!-- at src/Main.elm update/AcceptCompletion -->
-@code src/Main.elm:950-951
+Arrow keys move, Enter or Tab take one, Escape closes the list.
+
+@code src/Main.elm::update.AcceptCompletion
+
+A click works too (on mousedown, with the default prevented, so the input
+keeps the focus).
+
+@code src/Search.elm::accept
+
+Taking a key like `in:` waits for its value; anything else finishes the pill.
 
 ## Never a stale name {#stale}
+
+@code src/Main.elm::visibleCompletions
 
 Names arrive from a query, and an answer for an earlier word can still be on
 screen while the newer one runs. The list shows only completions that still
 fit the word, so Enter can never take a name for something you are no longer
 typing.
 
-<!-- at src/Main.elm visibleCompletions -->
-@code src/Main.elm:660-672
-
 # Tests
 
 ## Properties {#properties}
+
+@code tests/SearchTest.elm
 
 `SearchTest` generates random filters and boxes: a filter reads back from
 its text, a box reads back from its query, typing a filter and a space makes
 it a pill, and Backspace undoes that. These found that an empty search read
 as one empty word.
 
-@code tests/SearchTest.elm
-
 ## In the browser {#browser}
+
+@code e2e/search.spec.mjs
 
 `search.spec.mjs` types pills, completes with the keyboard and the mouse,
 checks the focus stays, edits a pill with Backspace, and checks that a URL
 becomes pills and that drilling adds one.
-
-@code e2e/search.spec.mjs
