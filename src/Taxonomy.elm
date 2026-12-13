@@ -15,6 +15,7 @@ module Taxonomy exposing
     , jsonDecoder
     , listRowDecoder
     , optionDecoder
+    , namesSql
     , optionsSql
     , showConstraints
     , pageSize
@@ -94,6 +95,15 @@ JOIN allowed_reference a ON a.child_kind = s.kind AND a.parent_kind = ? AND a.re
 WHERE s.name LIKE ? ESCAPE '\\' AND s.name <> ?
 ORDER BY s.name NOT LIKE ? ESCAPE '\\', s.name
 LIMIT 12"""
+
+
+{-| Schema names for the search box's completions: names starting with the text first -}
+namesSql : String
+namesSql =
+    """SELECT s.name, s.kind FROM schema s
+WHERE s.name LIKE ? ESCAPE '\\'
+ORDER BY s.name NOT LIKE ? ESCAPE '\\', s.name
+LIMIT 8"""
 
 
 countSql : String -> String

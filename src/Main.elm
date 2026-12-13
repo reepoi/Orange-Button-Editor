@@ -104,6 +104,7 @@ type After
 type SuggestFor
     = ForPicker
     | ForNew
+    | ForSearch String
 
 
 {-| A field being edited. Its text is kept until the edit is applied; a rejected edit keeps
@@ -239,7 +240,9 @@ type alias Model =
     , nextLocal : Int
     , status : Maybe String
     , error : Maybe String
-    , searchText : String
+    , searchBox : Search.Box
+    , completions : List ( String, String )
+    , completionIndex : Int
     , showSql : Bool
     , trail : List Crumb
     , list : ListState
@@ -293,7 +296,9 @@ init _ url key =
         , nextLocal = 1
         , status = Nothing
         , error = Nothing
-        , searchText = ""
+        , searchBox = { pills = [], input = "" }
+        , completions = []
+        , completionIndex = 0
         , showSql = False
         , trail = []
         , list = emptyList
@@ -629,6 +634,54 @@ suggest for parentKind relation self text model =
             ( model, Cmd.none )
 
 
+{-| The search box changed: the URL takes the query, and the word being typed gets its
+completions -}
+searchUpdated : Search.Box -> Model -> ( Model, Cmd Msg )
+searchUpdated box model =
+    let
+        m =
+            { model | searchBox = box, trail = [], completionIndex = 0 } |> dropPending isSearchSuggest
+    in
+    setParams False (\p -> { p | q = Search.toQuery box }) m
+        |> andThen
+            (\m2 ->
+                case ( Search.completion (Search.currentWord box.input), currentDb m2 ) of
+                    ( Search.Offer found, _ ) ->
+                        ( { m2 | completions = found }, Cmd.none )
+
+                    ( Search.Names prefix text, Just db ) ->
+                        query (PSuggest (ForSearch prefix)) db T.namesSql [ Search.like text, Search.likePrefix text ] m2
+
+                    _ ->
+                        ( { m2 | completions = [] }, Cmd.none )
+            )
+
+
+{-| The completions that still fit the word being typed: an answer for an earlier word
+shows only while it still fits, until the answer for this one arrives -}
+visibleCompletions : Model -> List ( String, String )
+visibleCompletions model =
+    let
+        word =
+            String.toLower (Search.currentWord model.searchBox.input)
+    in
+    if word == "" then
+        []
+
+    else
+        List.filter (\( chosen, _ ) -> String.contains word (String.toLower chosen)) model.completions
+
+
+isSearchSuggest : Purpose -> Bool
+isSearchSuggest p =
+    case p of
+        PSuggest (ForSearch _) ->
+            True
+
+        _ ->
+            False
+
+
 {-| The relation new references of a kind use, when it has one choice -}
 childRelation : String -> Maybe Relation
 childRelation kind =
@@ -693,7 +746,15 @@ sync old model =
                     |> andThen
                         (\m ->
                             if Maybe.map .q oldP /= Just p.q then
-                                loadList db p.q { m | searchText = p.q }
+                                loadList db
+                                    p.q
+                                    (-- the box's own edits are already in the URL; others (drilling, back) refill it
+                                     if Search.toQuery m.searchBox == p.q then
+                                        m
+
+                                     else
+                                        { m | searchBox = Search.fromQuery p.q, completions = [] }
+                                    )
 
                             else
                                 ( m, Cmd.none )
@@ -757,6 +818,10 @@ type Msg
     | FilePicked File
     | FileRead String String
     | SearchChanged String
+    | SearchKey String
+    | AcceptCompletion String
+    | RemovePill Int
+    | CloseCompletions
     | ToggleSql
     | ListScrolled Scroll
     | Select String
@@ -847,8 +912,49 @@ update msg model =
                 (E.object [ ( "kind", E.string "text" ), ( "text", E.string text ) ])
                 { model | nextLocal = model.nextLocal + 1 }
 
-        SearchChanged text ->
-            setParams False (\p -> { p | q = text }) { model | searchText = text, trail = [] }
+        SearchChanged input ->
+            searchUpdated (Search.typed model.searchBox.pills input) model
+
+        SearchKey key ->
+            let
+                n =
+                    List.length (visibleCompletions model)
+            in
+            case key of
+                "ArrowDown" ->
+                    ( { model | completionIndex = modBy (max 1 n) (model.completionIndex + 1) }, Cmd.none )
+
+                "ArrowUp" ->
+                    ( { model | completionIndex = modBy (max 1 n) (model.completionIndex - 1) }, Cmd.none )
+
+                "Escape" ->
+                    ( { model | completions = [] }, Cmd.none )
+
+                "Backspace" ->
+                    case Search.backspace model.searchBox of
+                        Just box ->
+                            searchUpdated box model
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+                _ ->
+                    -- Enter and Tab take the highlighted completion
+                    case List.drop model.completionIndex (visibleCompletions model) |> List.head of
+                        Just ( chosen, _ ) ->
+                            update (AcceptCompletion chosen) model
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+        AcceptCompletion chosen ->
+            searchUpdated (Search.typed model.searchBox.pills (Search.accept model.searchBox.input chosen)) model
+
+        RemovePill i ->
+            searchUpdated (Search.remove i model.searchBox) model
+
+        CloseCompletions ->
+            ( { model | completions = [] } |> dropPending isSearchSuggest, Cmd.none )
 
         ToggleSql ->
             ( { model | showSql = not model.showSql }, Cmd.none )
@@ -1700,6 +1806,9 @@ respond purpose tag value model =
                     ( ForPicker, Just picker, _ ) ->
                         ( { model | picker = Just { picker | suggestions = found } }, Cmd.none )
 
+                    ( ForSearch prefix, _, _ ) ->
+                        ( { model | completions = List.map (\( n, k ) -> ( prefix ++ n, kindLabel k )) found, completionIndex = 0 }, Cmd.none )
+
                     ( ForNew, _, Just (NewDialog d) ) ->
                         ( { model | dialog = Just (NewDialog { d | suggestions = List.filter (\( n, _ ) -> not (List.member n d.children)) found }) }, Cmd.none )
 
@@ -2016,6 +2125,120 @@ workspaceView model ws p =
 -- Left panel
 
 
+{-| Filters as pills before the input; a list of completions under it while a word is
+being typed. The keys the list needs are kept from the input; so is Backspace when it
+takes back a pill. -}
+searchBox : Model -> Element Msg
+searchBox model =
+    let
+        box =
+            model.searchBox
+
+        shown =
+            visibleCompletions model
+
+        open =
+            not (List.isEmpty shown)
+
+        keys =
+            Html.Events.preventDefaultOn "keydown"
+                (D.field "key" D.string
+                    |> D.andThen
+                        (\k ->
+                            if open && List.member k [ "ArrowDown", "ArrowUp", "Enter", "Tab" ] then
+                                D.succeed ( SearchKey k, True )
+
+                            else if k == "Escape" then
+                                D.succeed ( SearchKey k, False )
+
+                            else if k == "Backspace" && box.input == "" && not (List.isEmpty box.pills) then
+                                D.succeed ( SearchKey k, True )
+
+                            else
+                                D.fail "typing"
+                        )
+                )
+
+        pill i f =
+            row [ spacing 4, paddingXY 8 3, Background.color (rgb255 253 235 218), Border.rounded 12, Font.size 13 ]
+                [ el [ Font.family [ Font.monospace ] ] (text (Search.toText f))
+                , Input.button [ Font.color grey, mouseOver [ Font.color red ], htmlAttribute (Html.Attributes.attribute "aria-label" ("Remove " ++ Search.toText f)) ]
+                    { onPress = Just (RemovePill i), label = text "×" }
+                ]
+
+        option i ( chosen, note ) =
+            row
+                ([ width fill
+                 , spacing 10
+                 , paddingXY 10 5
+                 , pointer
+                 , htmlAttribute (Html.Attributes.attribute "role" "option")
+                 , htmlAttribute (Html.Attributes.attribute "aria-selected" (if i == model.completionIndex then "true" else "false"))
+                 , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( AcceptCompletion chosen, True )))
+                 ]
+                    ++ (if i == model.completionIndex then
+                            [ Background.color (rgb255 253 235 218) ]
+
+                        else
+                            []
+                       )
+                )
+                [ el [ Font.family [ Font.monospace ], Font.size 13 ] (text chosen)
+                , el [ alignRight, Font.color grey, Font.size 12 ] (text note)
+                ]
+
+        list =
+            if open then
+                column
+                    [ width fill
+                    , moveDown 2
+                    , Background.color (rgb 1 1 1)
+                    , Border.width 1
+                    , Border.color line
+                    , Border.rounded 4
+                    , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 6, color = rgba 0 0 0 0.15 }
+                    , htmlAttribute (Html.Attributes.attribute "role" "listbox")
+                    , htmlAttribute (Html.Attributes.attribute "aria-label" "Completions")
+                    ]
+                    (List.indexedMap option shown)
+
+            else
+                none
+    in
+    -- the pills have their own container, so adding one does not move the input in the DOM,
+    -- which would replace it and lose the focus
+    row [ width fill, padding 4, Border.width 1, Border.color line, Border.rounded 4, below list ]
+        [ wrappedRow [ spacing 6 ] (List.indexedMap pill box.pills)
+        , Input.text
+                    [ width (fill |> minimum 120)
+                    , paddingXY 6 4
+                    , Border.width 0
+                    , htmlAttribute (Html.Attributes.id "search")
+                    , htmlAttribute keys
+                    , htmlAttribute (Html.Attributes.attribute "autocomplete" "off")
+                    , Events.onLoseFocus CloseCompletions
+                    ]
+                    { onChange = SearchChanged
+                    , text = box.input
+                    , placeholder =
+                        -- always one, empty beside pills: elm-ui builds a different DOM without
+                        -- it, which would replace the input and lose the focus
+                        Just
+                            (Input.placeholder []
+                                (text
+                                    (if List.isEmpty box.pills then
+                                        "Search, or kind:element in:Device contains:Value…"
+
+                                     else
+                                        ""
+                                    )
+                                )
+                            )
+                    , label = Input.labelHidden "Search"
+                    }
+        ]
+
+
 leftPanel : Model -> Workspace -> Params -> Element Msg
 leftPanel model ws p =
     column
@@ -2026,12 +2249,7 @@ leftPanel model ws p =
         , Border.color line
         ]
         [ column [ width fill, padding 12, spacing 8 ]
-            [ Input.text [ paddingXY 10 8, htmlAttribute (Html.Attributes.id "search") ]
-                { onChange = SearchChanged
-                , text = model.searchText
-                , placeholder = Just (Input.placeholder [] (text "Search, or kind:element in:Device contains:Value…"))
-                , label = Input.labelHidden "Search"
-                }
+            [ searchBox model
             , crumbs model
             , row [ width fill, Font.color grey, Font.size 12 ]
                 [ text
