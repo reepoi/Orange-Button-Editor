@@ -24,6 +24,7 @@ module Taxonomy exposing
     , referenceDecoder
     , referencesSql
     , showConst
+    , suggestSql
     , userDecoder
     , usersSql
     )
@@ -74,10 +75,23 @@ pageSize =
     100
 
 
-{-| One page of the list by keyset: the rows after the last one loaded -}
-pageSql : String -> String
-pageSql where_ =
-    "SELECT s.name, s.kind, s.description FROM schema s WHERE (" ++ where_ ++ ") AND s.name > ? ORDER BY s.name LIMIT " ++ String.fromInt pageSize
+{-| Rows of the list by keyset: the given number after the last one loaded. After an edit,
+the list reloads as many rows as it had, so it does not jump back to the top. -}
+pageSql : String -> Int -> String
+pageSql where_ limit =
+    "SELECT s.name, s.kind, s.description FROM schema s WHERE (" ++ where_ ++ ") AND s.name > ? ORDER BY s.name LIMIT " ++ String.fromInt limit
+
+
+{-| Schemas a schema of the given kind may refer to through the relation, whose names contain
+the text; those starting with it first. Parameters: parent kind, relation, the contains
+pattern, the parent's own name, the starts-with pattern. -}
+suggestSql : String
+suggestSql =
+    """SELECT s.name, s.kind FROM schema s
+JOIN allowed_reference a ON a.child_kind = s.kind AND a.parent_kind = ? AND a.relation = ?
+WHERE s.name LIKE ? ESCAPE '\\' AND s.name <> ?
+ORDER BY s.name NOT LIKE ? ESCAPE '\\', s.name
+LIMIT 12"""
 
 
 countSql : String -> String

@@ -6,6 +6,7 @@
             ["../core/out/taxonomy/export.mjs" :as export]
             ["../core/out/taxonomy/edit.mjs" :as edit]
             ["../core/out/taxonomy/example.mjs" :as example]
+            ["../core/out/taxonomy/checks.mjs" :as checks]
             ["../Master-OB-OpenAPI.yaml?url$default" :as bundled-url]))
 
 (def ^:private workspaces
@@ -40,10 +41,35 @@
     "text" (.-text source)
     "bundled" (js-await (.text (js-await (js/fetch bundled-url))))))
 
-(defn- edit-result [id result]
+(defn- history
+  "How many edits can be undone and redone"
+  [conn]
+  {:undo (.selectValue conn "SELECT count(*) FROM edit_log WHERE undone = 0")
+   :redo (.selectValue conn "SELECT count(*) FROM edit_log WHERE undone = 1")})
+
+(defn unsaved?
+  "Whether any workspace has edits in effect, for the warning before the page unloads"
+  []
+  (some (fn [w] (pos? (.selectValue (:conn w) "SELECT count(*) FROM edit_log WHERE undone = 0")))
+        (js/Array.from (.values workspaces))))
+
+(defn- friendly
+  "SQLite's messages for the few errors people meet often, said plainly"
+  [message]
+  (cond
+    (.includes message "UNIQUE constraint failed: schema.name") "A schema with that name already exists."
+    (.includes message "UNIQUE constraint failed") "That is already there."
+    :else (.replace message #"^SQLITE_\w+: sqlite3 result code \d+: " "")))
+
+(defn- edit-result
+  "The answer to an edit, undo or redo. After a change it carries every problem in the
+  workspace, which a full check finds in tens of milliseconds, so the list's markers stay
+  current."
+  [id conn result]
   (cond (nil? result) {:tag "Nothing" :id id}
-        (:ok result) {:tag "Applied" :id id :warnings (:warnings result)}
-        :else {:tag "Failed" :id id :error (:error result) :problems (:problems result)}))
+        (:ok result) {:tag "Applied" :id id :warnings (:warnings result)
+                      :problems (checks/run conn nil) :history (history conn)}
+        :else {:tag "Failed" :id id :error (friendly (:error result)) :problems (:problems result)}))
 
 (defn- download! [text filename type]
   (let [url (js/URL.createObjectURL (js/Blob. #js [text] #js {:type type}))
@@ -76,9 +102,9 @@
                     {:tag "Closed" :id id})
         "Query" {:tag "Rows" :id id
                  :rows (select (:conn (workspace db)) (.-sql req) (or (.-params req) #js []))}
-        "Apply" (let [w (workspace db)] (edit-result id (changed! w (edit/apply! (:conn w) (.-edit req)))))
-        "Undo" (let [w (workspace db)] (edit-result id (changed! w (edit/undo! (:conn w)))))
-        "Redo" (let [w (workspace db)] (edit-result id (changed! w (edit/redo! (:conn w)))))
+        "Apply" (let [w (workspace db)] (edit-result id (:conn w) (changed! w (edit/apply! (:conn w) (.-edit req)))))
+        "Undo" (let [w (workspace db)] (edit-result id (:conn w) (changed! w (edit/undo! (:conn w)))))
+        "Redo" (let [w (workspace db)] (edit-result id (:conn w) (changed! w (edit/redo! (:conn w)))))
         "Export" (let [yaml (export/export-yaml (:conn (workspace db)))]
                    (if (= "download" (.-deliver req))
                      (do (download! yaml (or (.-filename req) "Master-OB-OpenAPI.yaml") "application/yaml")

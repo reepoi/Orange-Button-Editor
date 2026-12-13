@@ -1,4 +1,4 @@
-module Search exposing (Compiled, Filter(..), compile, parse)
+module Search exposing (Compiled, Filter(..), compile, like, likePrefix, parse)
 
 {-| The search language of the left panel (design doc, Workspace UI, Left panel). Free text
 matches names and descriptions; filters narrow further. Each search compiles to the WHERE
@@ -80,10 +80,21 @@ token word =
                     Text word
 
 
+escapeLike : String -> String
+escapeLike text =
+    text |> String.replace "\\" "\\\\" |> String.replace "%" "\\%" |> String.replace "_" "\\_"
+
+
 {-| A LIKE pattern matching the text anywhere, with LIKE's own characters escaped -}
 like : String -> E.Value
 like text =
-    E.string ("%" ++ (text |> String.replace "\\" "\\\\" |> String.replace "%" "\\%" |> String.replace "_" "\\_") ++ "%")
+    E.string ("%" ++ escapeLike text ++ "%")
+
+
+{-| A LIKE pattern matching text that starts with this -}
+likePrefix : String -> E.Value
+likePrefix text =
+    E.string (escapeLike text ++ "%")
 
 
 kindName : String -> String

@@ -7,10 +7,12 @@
     "core": "npm --prefix core run build",
     "dev": "npm run core && squint compile && vite",
     "build": "npm run core && squint compile && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "npm --prefix core test && squint compile && node out/elm_fixtures.mjs && elm-test --compiler node_modules/.bin/elm"
   },
   "devDependencies": {
     "elm": "^0.19.3-0",
+    "elm-test": "^0.19.3-0",
     "squint-cljs": "^0.16.217",
     "vite": "^8.4.2",
     "vite-plugin-elm": "^4.0.0"

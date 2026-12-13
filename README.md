@@ -17,7 +17,12 @@ WebAssembly. Vite bundles them.
 npm ci && npm --prefix core ci
 npm run dev      # builds the core and the bridge, then serves the app with Vite
 npm run build    # the static site, in dist/
+npm test         # the core's tests, then the Elm tests
 ```
+
+Edits travel from Elm to the core as JSON. `core/test/fixtures/edits.json` holds one of
+each kind: the core tests apply them, and the Elm tests check that `Edit.encode` produces
+them exactly.
 
 While working on the bridge, run `npx squint watch` next to `npm run dev`.
 

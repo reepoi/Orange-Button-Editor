@@ -1,13 +1,14 @@
 module Main exposing (main)
 
 {-| The editor: workspaces, each with a list of schemas on the left and the selected
-schema on the right (design doc, Workspace UI). This first version reads; editing comes
-next.
+schema on the right (design doc, Workspace UI). The Edit toggle turns the detail
+view's fields into inputs in the same layout (design doc, Workspace UI, Editing).
 -}
 
 import Browser
 import Browser.Navigation as Nav
 import Dict exposing (Dict)
+import Edit exposing (Edit, Relation(..))
 import Element exposing (..)
 import Element.Background as Background
 import Element.Border as Border
@@ -50,6 +51,8 @@ type alias Workspace =
     { source : Source
     , title : String
     , problems : Dict String (List T.Problem)
+    , undo : Int
+    , redo : Int
     }
 
 
@@ -60,6 +63,7 @@ type Purpose
     = POpen Source String
     | PListCount
     | PListPage
+    | PListRefresh
     | PHeader
     | PReferences
     | PPrimitives
@@ -67,6 +71,93 @@ type Purpose
     | PUsers String
     | PExample
     | PDeliver String
+    | PApply After
+    | PSuggest SuggestFor
+    | PDialogUsers
+
+
+{-| What to do once an edit is applied, or where to show why it was not -}
+type After
+    = AfterDraft String
+    | AfterNewOption String
+    | AfterRename String
+    | AfterDelete
+    | AfterCreate String
+    | AfterPicker
+    | AfterPlain
+
+
+type SuggestFor
+    = ForPicker
+    | ForNew
+
+
+{-| A field being edited. Its text is kept until the edit is applied; a rejected edit keeps
+it, with the error, until the user fixes or reverts it. -}
+type alias Draft =
+    { text : String
+    , error : Maybe String
+    }
+
+
+type Field
+    = FDescription
+    | FUsageTips
+    | FOptionTitle String String
+    | FOptionDescription String String
+    | FNewConst String
+    | FNewTitle String
+    | FNewDescription String
+
+
+fieldKey : Field -> String
+fieldKey field =
+    case field of
+        FDescription ->
+            "description"
+
+        FUsageTips ->
+            "usage_tips"
+
+        FOptionTitle f c ->
+            "option-title " ++ f ++ " " ++ c
+
+        FOptionDescription f c ->
+            "option-description " ++ f ++ " " ++ c
+
+        FNewConst f ->
+            "new-const " ++ f
+
+        FNewTitle f ->
+            "new-title " ++ f
+
+        FNewDescription f ->
+            "new-description " ++ f
+
+
+{-| Choosing a schema to refer to: only kinds allowed_reference permits are offered -}
+type alias Picker =
+    { relation : Relation
+    , text : String
+    , suggestions : List ( String, String )
+    , error : Maybe String
+    }
+
+
+type Dialog
+    = RenameDialog { name : String, text : String, users : Maybe (List T.User), error : Maybe String }
+    | DeleteDialog { name : String, users : Maybe (List T.User), error : Maybe String }
+    | NewDialog NewSchema
+
+
+type alias NewSchema =
+    { kind : String
+    , name : String
+    , children : List String
+    , query : String
+    , suggestions : List ( String, String )
+    , error : Maybe String
+    }
 
 
 type alias Crumb =
@@ -126,6 +217,10 @@ type alias Model =
     , detail : Detail
     , usedBy : UsedByState
     , example : ExampleState
+    , editing : Bool
+    , drafts : Dict String Draft
+    , picker : Maybe Picker
+    , dialog : Maybe Dialog
     }
 
 
@@ -172,6 +267,10 @@ init _ url key =
         , detail = emptyDetail
         , usedBy = emptyUsedBy
         , example = emptyExample
+        , editing = False
+        , drafts = Dict.empty
+        , picker = Nothing
+        , dialog = Nothing
         }
 
 
@@ -270,7 +369,7 @@ loadList db q model =
     in
     ( { cleared | list = { emptyList | loading = True, compiled = compiled } }, Cmd.none )
         |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
-        |> andThen (query PListPage db (T.pageSql compiled.where_) (compiled.params ++ [ E.string "" ]))
+        |> andThen (query PListPage db (T.pageSql compiled.where_ T.pageSize) (compiled.params ++ [ E.string "" ]))
 
 
 loadMore : Model -> ( Model, Cmd Msg )
@@ -285,7 +384,7 @@ loadMore model =
                     list =
                         model.list
                 in
-                query PListPage db (T.pageSql list.compiled.where_) (list.compiled.params ++ [ E.string last.name ])
+                query PListPage db (T.pageSql list.compiled.where_ T.pageSize) (list.compiled.params ++ [ E.string last.name ])
                     { model | list = { list | loading = True } }
 
         _ ->
@@ -370,6 +469,106 @@ loadExample db name seed model =
         , ( "depth", E.int example.depth )
         ]
         (dropPending ((==) PExample) { model | example = { example | for = Just ( name, seed, example.depth ), error = Nothing } })
+
+
+{-| After a change: everything on screen again, in place. The list reloads as many rows as
+it showed and the panels keep their content until the new rows arrive, so nothing jumps and
+focus stays where it was. -}
+refresh : Model -> ( Model, Cmd Msg )
+refresh model =
+    case ( currentDb model, currentParams model ) of
+        ( Just db, Just p ) ->
+            let
+                list =
+                    model.list
+
+                problemNames =
+                    Dict.get db model.workspaces |> Maybe.map (.problems >> Dict.keys) |> Maybe.withDefault []
+
+                compiled =
+                    Search.compile problemNames (Search.parse p.q)
+
+                example =
+                    model.example
+
+                usedBy =
+                    model.usedBy
+
+                cleared =
+                    dropPending (\x -> List.member x [ PListPage, PListCount, PHeader, PReferences, PPrimitives, POptions, PExample ]) model
+            in
+            ( { cleared
+                | list = { list | compiled = compiled, loading = True, error = Nothing }
+                , example = { example | for = Nothing }
+                , usedBy = { usedBy | root = Nothing, users = Dict.empty, open = Set.empty }
+              }
+            , Cmd.none
+            )
+                |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
+                |> andThen (query PListRefresh db (T.pageSql compiled.where_ (max T.pageSize (List.length list.rows))) (compiled.params ++ [ E.string "" ]))
+                |> andThen
+                    (\m ->
+                        case p.selected of
+                            Just name ->
+                                ( m, Cmd.none )
+                                    |> andThen (query PHeader db T.headerSql [ E.string name ])
+                                    |> andThen (query PReferences db T.referencesSql [ E.string name ])
+                                    |> andThen (query PPrimitives db T.primitivesSql [ E.string name ])
+                                    |> andThen (query POptions db T.optionsSql [ E.string name ])
+
+                            Nothing ->
+                                ( m, Cmd.none )
+                    )
+                |> andThen (loadTab db p)
+
+        _ ->
+            ( model, Cmd.none )
+
+
+applyEdit : After -> Edit -> Model -> ( Model, Cmd Msg )
+applyEdit after edit model =
+    case currentDb model of
+        Just db ->
+            send (PApply after) [ ( "tag", E.string "Apply" ), ( "db", E.string db ), ( "edit", Edit.encode edit ) ] model
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+suggest : SuggestFor -> String -> Relation -> String -> String -> Model -> ( Model, Cmd Msg )
+suggest for parentKind relation self text model =
+    case currentDb model of
+        Just db ->
+            query (PSuggest for)
+                db
+                T.suggestSql
+                [ E.string parentKind
+                , E.string (Edit.relationToString relation)
+                , Search.like text
+                , E.string self
+                , Search.likePrefix text
+                ]
+                (dropPending ((==) (PSuggest for)) model)
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| The relation new references of a kind use, when it has one choice -}
+childRelation : String -> Maybe Relation
+childRelation kind =
+    case kind of
+        "element" ->
+            Just AllOf
+
+        "item_type" ->
+            Just AllOf
+
+        "array" ->
+            Just Items
+
+        _ ->
+            Nothing
 
 
 {-| Brings the loaded data in line with the route, loading only what changed -}
@@ -488,6 +687,27 @@ type Msg
     | Deliver String
     | ExportYaml
     | DismissError
+    | ToggleEditing
+    | DraftChanged Field String
+    | CommitDraft Field
+    | RevertDraft Field
+    | ApplyEdit After Edit
+    | AddFreeOption String String
+    | Undo
+    | Redo
+    | OpenPicker Relation
+    | PickerText String
+    | ClosePicker
+    | OpenRename
+    | OpenDelete
+    | OpenNew
+    | DialogText String
+    | NewKind String
+    | NewQuery String
+    | NewAddChild String
+    | NewRemoveChild String
+    | ConfirmDialog
+    | CloseDialog
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -652,6 +872,296 @@ update msg model =
         DismissError ->
             ( { model | error = Nothing }, Cmd.none )
 
+        ToggleEditing ->
+            ( { model | editing = not model.editing, picker = Nothing }, Cmd.none )
+
+        DraftChanged field text ->
+            ( { model | drafts = Dict.insert (fieldKey field) { text = text, error = Nothing } model.drafts }, Cmd.none )
+
+        CommitDraft field ->
+            case Dict.get (fieldKey field) model.drafts of
+                Just draft ->
+                    case fieldEdit model field draft.text of
+                        Just ( current, edit ) ->
+                            if draft.text == current then
+                                ( { model | drafts = Dict.remove (fieldKey field) model.drafts }, Cmd.none )
+
+                            else
+                                applyEdit (AfterDraft (fieldKey field)) edit model
+
+                        Nothing ->
+                            ( model, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        RevertDraft field ->
+            ( { model | drafts = Dict.remove (fieldKey field) model.drafts }, Cmd.none )
+
+        ApplyEdit after edit ->
+            applyEdit after edit model
+
+        AddFreeOption field jsonType ->
+            let
+                textOf f =
+                    Dict.get (fieldKey f) model.drafts |> Maybe.map .text |> Maybe.withDefault ""
+
+                constText =
+                    String.trim (textOf (FNewConst field))
+            in
+            case ( parseConst jsonType constText, model.detail.header ) of
+                ( Ok const, Just header ) ->
+                    applyEdit (AfterNewOption field)
+                        (Edit.UpsertEnumOption header.name
+                            { field = field, const = const, title = textOf (FNewTitle field), description = textOf (FNewDescription field) }
+                        )
+                        model
+
+                ( Err why, _ ) ->
+                    ( { model | drafts = Dict.insert (fieldKey (FNewConst field)) { text = constText, error = Just why } model.drafts }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        Undo ->
+            history "Undo" model
+
+        Redo ->
+            history "Redo" model
+
+        OpenPicker relation ->
+            case model.detail.header of
+                Just header ->
+                    suggest ForPicker header.kind relation header.name "" { model | picker = Just { relation = relation, text = "", suggestions = [], error = Nothing } }
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        PickerText text ->
+            case ( model.picker, model.detail.header ) of
+                ( Just picker, Just header ) ->
+                    suggest ForPicker header.kind picker.relation header.name text { model | picker = Just { picker | text = text, error = Nothing } }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        ClosePicker ->
+            ( { model | picker = Nothing }, Cmd.none )
+
+        OpenRename ->
+            openDialog (\h -> RenameDialog { name = h.name, text = h.name, users = Nothing, error = Nothing }) model
+
+        OpenDelete ->
+            openDialog (\h -> DeleteDialog { name = h.name, users = Nothing, error = Nothing }) model
+
+        OpenNew ->
+            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], error = Nothing }) }, Cmd.none )
+                |> andThen (newSuggestions "")
+
+        DialogText text ->
+            case model.dialog of
+                Just (RenameDialog d) ->
+                    ( { model | dialog = Just (RenameDialog { d | text = text, error = Nothing }) }, Cmd.none )
+
+                Just (NewDialog d) ->
+                    ( { model | dialog = Just (NewDialog { d | name = text, error = Nothing }) }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        NewKind kind ->
+            case model.dialog of
+                Just (NewDialog d) ->
+                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], error = Nothing }) }, Cmd.none )
+                        |> andThen (newSuggestions "")
+
+                _ ->
+                    ( model, Cmd.none )
+
+        NewQuery text ->
+            case model.dialog of
+                Just (NewDialog d) ->
+                    ( { model | dialog = Just (NewDialog { d | query = text }) }, Cmd.none ) |> andThen (newSuggestions text)
+
+                _ ->
+                    ( model, Cmd.none )
+
+        NewAddChild name ->
+            case model.dialog of
+                Just (NewDialog d) ->
+                    ( { model
+                        | dialog =
+                            Just
+                                (NewDialog
+                                    { d
+                                        | children =
+                                            if d.kind == "array" then
+                                                [ name ]
+
+                                            else if List.member name d.children then
+                                                d.children
+
+                                            else
+                                                d.children ++ [ name ]
+                                        , query = ""
+                                        , error = Nothing
+                                    }
+                                )
+                      }
+                    , Cmd.none
+                    )
+                        |> andThen (newSuggestions "")
+
+                _ ->
+                    ( model, Cmd.none )
+
+        NewRemoveChild name ->
+            case model.dialog of
+                Just (NewDialog d) ->
+                    ( { model | dialog = Just (NewDialog { d | children = List.filter ((/=) name) d.children }) }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        ConfirmDialog ->
+            case model.dialog of
+                Just (RenameDialog d) ->
+                    if d.text == d.name then
+                        ( { model | dialog = Nothing }, Cmd.none )
+
+                    else
+                        applyEdit (AfterRename d.text) (Edit.RenameSchema d.name (String.trim d.text)) model
+
+                Just (DeleteDialog d) ->
+                    applyEdit AfterDelete (Edit.DeleteSchema d.name) model
+
+                Just (NewDialog d) ->
+                    let
+                        references =
+                            case childRelation d.kind of
+                                Just relation ->
+                                    List.map (\c -> ( relation, c )) d.children
+
+                                Nothing ->
+                                    []
+                    in
+                    applyEdit (AfterCreate (String.trim d.name)) (Edit.CreateSchema { name = String.trim d.name, kind = d.kind, references = references }) model
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        CloseDialog ->
+            ( { model | dialog = Nothing }, Cmd.none )
+
+
+history : String -> Model -> ( Model, Cmd Msg )
+history tag model =
+    case currentDb model of
+        Just db ->
+            send (PApply AfterPlain) [ ( "tag", E.string tag ), ( "db", E.string db ) ] model
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+openDialog : (T.Header -> Dialog) -> Model -> ( Model, Cmd Msg )
+openDialog make model =
+    case ( model.detail.header, currentDb model ) of
+        ( Just header, Just db ) ->
+            query PDialogUsers db T.usersSql [ E.string header.name ] { model | dialog = Just (make header) }
+
+        _ ->
+            ( model, Cmd.none )
+
+
+newSuggestions : String -> Model -> ( Model, Cmd Msg )
+newSuggestions text model =
+    case model.dialog of
+        Just (NewDialog d) ->
+            case childRelation d.kind of
+                Just relation ->
+                    suggest ForNew d.kind relation "" text model
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        _ ->
+            ( model, Cmd.none )
+
+
+{-| A free-entry option's const, typed as its primitive is -}
+parseConst : String -> String -> Result String E.Value
+parseConst jsonType text =
+    if text == "" then
+        Err "Enter a value."
+
+    else
+        case jsonType of
+            "number" ->
+                String.toFloat text |> Maybe.map E.float |> Result.fromMaybe "Enter a number."
+
+            "integer" ->
+                String.toInt text |> Maybe.map E.int |> Result.fromMaybe "Enter a whole number."
+
+            "boolean" ->
+                case text of
+                    "true" ->
+                        Ok (E.bool True)
+
+                    "false" ->
+                        Ok (E.bool False)
+
+                    _ ->
+                        Err "Enter true or false."
+
+            _ ->
+                Ok (E.string text)
+
+
+constValue : String -> E.Value
+constValue c =
+    D.decodeString D.value c |> Result.withDefault (E.string c)
+
+
+{-| The value a field shows when no draft is open, and the edit that sets it to the text -}
+fieldEdit : Model -> Field -> String -> Maybe ( String, Edit )
+fieldEdit model field text =
+    let
+        ownOption name f c =
+            model.detail.options |> List.filter (\o -> o.source == name && o.field == f && o.const == c) |> List.head
+    in
+    model.detail.header
+        |> Maybe.andThen
+            (\h ->
+                case field of
+                    FDescription ->
+                        Just ( h.description, Edit.SetDescription h.name text )
+
+                    FUsageTips ->
+                        Just ( h.usageTips, Edit.SetUsageTips h.name text )
+
+                    FOptionTitle f c ->
+                        ownOption h.name f c
+                            |> Maybe.map (\o -> ( o.title, Edit.UpsertEnumOption h.name { field = f, const = constValue c, title = text, description = o.description } ))
+
+                    FOptionDescription f c ->
+                        ownOption h.name f c
+                            |> Maybe.map (\o -> ( o.description, Edit.UpsertEnumOption h.name { field = f, const = constValue c, title = o.title, description = text } ))
+
+                    _ ->
+                        Nothing
+            )
+
+
+fieldValue : Model -> Field -> String
+fieldValue model field =
+    case Dict.get (fieldKey field) model.drafts of
+        Just d ->
+            d.text
+
+        Nothing ->
+            fieldEdit model field "" |> Maybe.map Tuple.first |> Maybe.withDefault ""
+
 
 takeWhile : (a -> Bool) -> List a -> List a
 takeWhile keep xs =
@@ -665,6 +1175,147 @@ takeWhile keep xs =
 
         [] ->
             []
+
+
+capitalize : String -> String
+capitalize s =
+    String.toUpper (String.left 1 s) ++ String.dropLeft 1 s
+
+
+{-| Where a rejected edit's reason shows: under its field, in its dialog or picker, or at
+the top. Nothing was applied, so there is nothing to undo. -}
+rejected : After -> String -> Model -> Model
+rejected after err model =
+    let
+        withDialogError d =
+            case d of
+                RenameDialog r ->
+                    RenameDialog { r | error = Just err }
+
+                DeleteDialog r ->
+                    DeleteDialog { r | error = Just err }
+
+                NewDialog r ->
+                    NewDialog { r | error = Just err }
+    in
+    case after of
+        AfterDraft key ->
+            { model | drafts = Dict.update key (Maybe.map (\d -> { d | error = Just err })) model.drafts }
+
+        AfterNewOption field ->
+            { model
+                | drafts =
+                    Dict.update (fieldKey (FNewConst field))
+                        (\d -> Just { text = Maybe.withDefault "" (Maybe.map .text d), error = Just err })
+                        model.drafts
+            }
+
+        AfterPicker ->
+            { model | picker = Maybe.map (\p -> { p | error = Just err }) model.picker }
+
+        AfterPlain ->
+            { model | error = Just err }
+
+        _ ->
+            case model.dialog of
+                Just d ->
+                    { model | dialog = Just (withDialogError d) }
+
+                Nothing ->
+                    { model | error = Just err }
+
+
+{-| An edit, undo or redo went in: the workspace's problems and history are current again,
+and what is on screen is reloaded -}
+applied : After -> D.Value -> Model -> ( Model, Cmd Msg )
+applied after value model =
+    let
+        problems =
+            D.decodeValue (D.field "problems" (D.list T.problemDecoder)) value |> Result.withDefault []
+
+        counts =
+            D.decodeValue (D.field "history" (D.map2 Tuple.pair (D.field "undo" D.int) (D.field "redo" D.int))) value
+                |> Result.withDefault ( 0, 0 )
+
+        updated =
+            case currentDb model of
+                Just db ->
+                    { model
+                        | workspaces =
+                            Dict.update db
+                                (Maybe.map (\ws -> { ws | problems = problemsByName problems, undo = Tuple.first counts, redo = Tuple.second counts }))
+                                model.workspaces
+                    }
+
+                Nothing ->
+                    model
+
+        go change m =
+            ( m, Nav.replaceUrl m.key (Route.toString (InWorkspace (currentSource m) (change (currentParamsOr m)))) )
+    in
+    case after of
+        AfterDraft key ->
+            refresh { updated | drafts = Dict.remove key updated.drafts }
+
+        AfterNewOption field ->
+            refresh { updated | drafts = List.foldl (\f -> Dict.remove (fieldKey f)) updated.drafts [ FNewConst field, FNewTitle field, FNewDescription field ] }
+
+        AfterRename name ->
+            go (\p -> { p | selected = Just name }) { updated | dialog = Nothing } |> andThen refreshList
+
+        AfterDelete ->
+            go (\p -> { p | selected = Nothing }) { updated | dialog = Nothing } |> andThen refreshList
+
+        AfterCreate name ->
+            ( { updated | dialog = Nothing }
+            , Nav.pushUrl updated.key (Route.toString (InWorkspace (currentSource updated) (currentParamsOr updated |> (\p -> { p | selected = Just name, tab = Details }))))
+            )
+                |> andThen refreshList
+
+        AfterPicker ->
+            refresh { updated | picker = Nothing }
+
+        AfterPlain ->
+            refresh updated
+
+
+refreshList : Model -> ( Model, Cmd Msg )
+refreshList model =
+    case ( currentDb model, currentParams model ) of
+        ( Just db, Just p ) ->
+            let
+                list =
+                    model.list
+
+                compiled =
+                    list.compiled
+            in
+            ( dropPending (\x -> x == PListPage || x == PListCount || x == PListRefresh) model, Cmd.none )
+                |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
+                |> andThen (query PListRefresh db (T.pageSql compiled.where_ (max T.pageSize (List.length list.rows))) (compiled.params ++ [ E.string "" ]))
+
+        _ ->
+            ( model, Cmd.none )
+
+
+currentSource : Model -> Source
+currentSource model =
+    case model.route of
+        InWorkspace source _ ->
+            source
+
+        _ ->
+            Bundled
+
+
+currentParamsOr : Model -> Params
+currentParamsOr model =
+    currentParams model |> Maybe.withDefault defaultParams
+
+
+problemsByName : List T.Problem -> Dict String (List T.Problem)
+problemsByName problems =
+    List.foldr (\p -> Dict.update p.name (\v -> Just (p :: Maybe.withDefault [] v))) Dict.empty problems
 
 
 searchLabel : String -> String
@@ -683,7 +1334,10 @@ rowsOf decoder value =
 
 respond : Purpose -> String -> D.Value -> Model -> ( Model, Cmd Msg )
 respond purpose tag value model =
-    if tag == "Failed" then
+    if tag == "Nothing" then
+        ( model, Cmd.none )
+
+    else if tag == "Failed" then
         let
             err =
                 D.decodeValue (D.field "error" D.string) value |> Result.withDefault "The request failed"
@@ -713,6 +1367,9 @@ respond purpose tag value model =
                 in
                 ( { model | example = { example | error = Just err } }, Cmd.none )
 
+            PApply after ->
+                ( rejected after (capitalize err) model, Cmd.none )
+
             _ ->
                 ( { model | status = Nothing, error = Just err }, Cmd.none )
 
@@ -723,13 +1380,13 @@ respond purpose tag value model =
                     problems =
                         D.decodeValue (D.field "problems" (D.list T.problemDecoder)) value |> Result.withDefault []
 
-                    byName =
-                        List.foldr (\p -> Dict.update p.name (\v -> Just (p :: Maybe.withDefault [] v))) Dict.empty problems
-
                     opened =
                         { model
                             | status = Nothing
-                            , workspaces = Dict.insert (Route.dbName source) { source = source, title = title, problems = byName } model.workspaces
+                            , workspaces =
+                                Dict.insert (Route.dbName source)
+                                    { source = source, title = title, problems = problemsByName problems, undo = 0, redo = 0 }
+                                    model.workspaces
                         }
                 in
                 case model.route of
@@ -756,6 +1413,46 @@ respond purpose tag value model =
                         model.list
                 in
                 ( { model | list = { list | rows = list.rows ++ rowsOf T.listRowDecoder value, loading = False } }, Cmd.none )
+
+            PListRefresh ->
+                let
+                    list =
+                        model.list
+                in
+                ( { model | list = { list | rows = rowsOf T.listRowDecoder value, loading = False } }, Cmd.none )
+
+            PApply after ->
+                applied after value model
+
+            PSuggest for ->
+                let
+                    found =
+                        rowsOf (D.map2 Tuple.pair (D.field "name" D.string) (D.field "kind" D.string)) value
+                in
+                case ( for, model.picker, model.dialog ) of
+                    ( ForPicker, Just picker, _ ) ->
+                        ( { model | picker = Just { picker | suggestions = found } }, Cmd.none )
+
+                    ( ForNew, _, Just (NewDialog d) ) ->
+                        ( { model | dialog = Just (NewDialog { d | suggestions = List.filter (\( n, _ ) -> not (List.member n d.children)) found }) }, Cmd.none )
+
+                    _ ->
+                        ( model, Cmd.none )
+
+            PDialogUsers ->
+                let
+                    users =
+                        Just (rowsOf T.userDecoder value)
+                in
+                case model.dialog of
+                    Just (RenameDialog d) ->
+                        ( { model | dialog = Just (RenameDialog { d | users = users }) }, Cmd.none )
+
+                    Just (DeleteDialog d) ->
+                        ( { model | dialog = Just (DeleteDialog { d | users = users }) }, Cmd.none )
+
+                    _ ->
+                        ( model, Cmd.none )
 
             PHeader ->
                 let
@@ -917,7 +1614,7 @@ view model =
             Nothing ->
                 "Orange Button Taxonomy Editor"
     , body =
-        [ layout [ height fill, Font.size 14, Font.family [ Font.typeface "system-ui", Font.sansSerif ] ]
+        [ layout [ height fill, Font.size 14, Font.family [ Font.typeface "system-ui", Font.sansSerif ], inFront (dialogView model) ]
             (column [ width fill, height fill, minHeightZero ]
                 [ topBar model
                 , notices model
@@ -972,13 +1669,25 @@ topBar model =
                , button [] PickFile "Open a file…"
                ]
             ++ (case currentWorkspace model of
-                    Just _ ->
-                        [ button [] ExportYaml "Export YAML" ]
+                    Just ws ->
+                        [ historyButton Undo "Undo" ws.undo
+                        , historyButton Redo "Redo" ws.redo
+                        , button [] ExportYaml "Export YAML"
+                        ]
 
                     Nothing ->
                         []
                )
         )
+
+
+historyButton : Msg -> String -> Int -> Element Msg
+historyButton msg label n =
+    if n == 0 then
+        el [ paddingXY 10 5, Border.rounded 4, Border.width 1, Border.color line, Font.color (rgb255 190 190 190) ] (text label)
+
+    else
+        button [] msg (label ++ " (" ++ String.fromInt n ++ ")")
 
 
 notices : Model -> Element Msg
@@ -1058,7 +1767,8 @@ leftPanel model ws p =
                         Nothing ->
                             "…"
                     )
-                , el [ alignRight, pointer, Events.onClick ToggleSql, Font.underline ]
+                , el [ alignRight, paddingXY 10 0 ] (actionLink orange OpenNew "+ New schema")
+                , el [ pointer, Events.onClick ToggleSql, Font.underline ]
                     (text
                         (if model.showSql then
                             "Hide SQL"
@@ -1198,8 +1908,8 @@ rightPanel model ws p =
                 ]
 
             ( Just _, Just header ) ->
-                [ headerView ws header
-                , tabBar p.tab
+                [ headerView model ws header
+                , tabBar model.editing p.tab
                 , case p.tab of
                     Details ->
                         details model header
@@ -1234,20 +1944,37 @@ overview ws =
         ]
 
 
-headerView : Workspace -> T.Header -> Element Msg
-headerView ws header =
+headerView : Model -> Workspace -> T.Header -> Element Msg
+headerView model ws header =
     column [ width fill, spacing 10 ]
-        [ row [ spacing 10 ] [ el [ Font.size 24, Font.bold ] (text header.name), badge header.kind ]
-        , if header.description == "" then
-            el [ Font.color grey, Font.italic ] (text "No description.")
+        [ row [ spacing 10, width fill ]
+            [ el [ Font.size 24, Font.bold ] (text header.name)
+            , badge header.kind
+            , if model.editing then
+                row [ alignRight, spacing 8 ] [ button [] OpenRename "Rename…", button [] OpenDelete "Delete…" ]
+
+              else
+                none
+            ]
+        , if model.editing then
+            column [ width fill, spacing 12 ]
+                [ textField model True "Description" FDescription
+                , textField model True "Usage tips" FUsageTips
+                ]
 
           else
-            paragraph [] [ text header.description ]
-        , if header.usageTips == "" then
-            none
+            column [ width fill, spacing 10 ]
+                [ if header.description == "" then
+                    el [ Font.color grey, Font.italic ] (text "No description.")
 
-          else
-            paragraph [ Font.color grey ] [ el [ Font.bold ] (text "Usage tips: "), text header.usageTips ]
+                  else
+                    paragraph [] [ text header.description ]
+                , if header.usageTips == "" then
+                    none
+
+                  else
+                    paragraph [ Font.color grey ] [ el [ Font.bold ] (text "Usage tips: "), text header.usageTips ]
+                ]
         , column [ spacing 4 ]
             (Dict.get header.name ws.problems
                 |> Maybe.withDefault []
@@ -1257,7 +1984,7 @@ headerView ws header =
                             [ Font.size 12
                             , Font.color
                                 (if x.severity == "hard" then
-                                    rgb255 180 30 30
+                                    red
 
                                  else
                                     rgb255 150 110 20
@@ -1278,8 +2005,70 @@ headerView ws header =
         ]
 
 
-tabBar : Tab -> Element Msg
-tabBar current =
+red : Color
+red =
+    rgb255 180 30 30
+
+
+onKey : String -> Msg -> Attribute Msg
+onKey key msg =
+    htmlAttribute
+        (Html.Events.on "keydown"
+            (D.field "key" D.string
+                |> D.andThen
+                    (\k ->
+                        if k == key then
+                            D.succeed msg
+
+                        else
+                            D.fail "another key"
+                    )
+            )
+        )
+
+
+{-| An input whose edit applies when it loses focus. A rejected edit keeps the text,
+outlined, with the reason under it and a Revert button; Escape reverts too. -}
+textField : Model -> Bool -> String -> Field -> Element Msg
+textField model multiline label field =
+    let
+        err =
+            Dict.get (fieldKey field) model.drafts |> Maybe.andThen .error
+
+        attrs =
+            [ width fill, paddingXY 8 6, Events.onLoseFocus (CommitDraft field), onKey "Escape" (RevertDraft field) ]
+                ++ (case err of
+                        Just _ ->
+                            [ Border.color red, Border.width 2 ]
+
+                        Nothing ->
+                            []
+                   )
+
+        labelEl =
+            if label == "" then
+                Input.labelHidden "value"
+
+            else
+                Input.labelAbove [ Font.color grey, Font.size 12 ] (text label)
+    in
+    column [ width fill, spacing 4 ]
+        [ if multiline then
+            Input.multiline attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = Nothing, label = labelEl, spellcheck = True }
+
+          else
+            Input.text attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = Nothing, label = labelEl }
+        , case err of
+            Just e ->
+                row [ spacing 8, Font.size 12, width fill ] [ paragraph [ Font.color red ] [ text e ], button [] (RevertDraft field) "Revert" ]
+
+            Nothing ->
+                none
+        ]
+
+
+tabBar : Bool -> Tab -> Element Msg
+tabBar editing current =
     row [ spacing 4, width fill, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
         (List.map
             (\( tab, label ) ->
@@ -1299,11 +2088,32 @@ tabBar current =
                         , right = 0
                         }
                     , Border.color orange
-                    , Font.bold |> (\b -> if tab == current then b else Font.regular)
+                    , if tab == current then
+                        Font.bold
+
+                      else
+                        Font.regular
                     ]
                     (text label)
             )
             [ ( Details, "Details" ), ( UsedBy, "Used by" ), ( Example, "Example" ) ]
+            ++ [ el [ alignRight, paddingXY 0 4 ]
+                    (button
+                        (if editing then
+                            [ Background.color orange, Font.color (rgb 1 1 1), Border.color orange ]
+
+                         else
+                            []
+                        )
+                        ToggleEditing
+                        (if editing then
+                            "Done"
+
+                         else
+                            "Edit"
+                        )
+                    )
+               ]
         )
 
 
@@ -1328,6 +2138,84 @@ firstLine s =
 
     else
         l
+
+
+actionLink : Color -> Msg -> String -> Element Msg
+actionLink color msg label =
+    el [ pointer, Font.size 12, Font.color color, mouseOver [ Font.color orange ], Events.onClick msg ] (text label)
+
+
+{-| Remove for a reference of the schema's own; an inherited one is edited on the schema it
+comes from -}
+referenceAction : T.Header -> T.Reference -> Element Msg
+referenceAction header r =
+    if r.via == header.name then
+        actionLink red
+            (ApplyEdit AfterPlain
+                (Edit.RemoveReference
+                    { parent = header.name
+                    , relation = Edit.relationFromString r.relation |> Maybe.withDefault AllOf
+                    , child = r.name
+                    }
+                )
+            )
+            "Remove"
+
+    else
+        actionLink orange (Drill ("in:" ++ header.name) r.via) ("edit in " ++ r.via)
+
+
+{-| Adding a reference: a link that opens a picker offering only allowed kinds -}
+adder : Model -> T.Header -> Relation -> String -> Element Msg
+adder model header relation label =
+    if not model.editing then
+        none
+
+    else
+        case model.picker of
+            Just picker ->
+                if picker.relation == relation then
+                    pickerView header picker
+
+                else
+                    actionLink orange (OpenPicker relation) ("+ " ++ label)
+
+            Nothing ->
+                actionLink orange (OpenPicker relation) ("+ " ++ label)
+
+
+pickerView : T.Header -> Picker -> Element Msg
+pickerView header picker =
+    column [ spacing 6, width (fill |> maximum 440), padding 10, Border.width 1, Border.color line, Border.rounded 6 ]
+        [ Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), onKey "Escape" ClosePicker ]
+            { onChange = PickerText
+            , text = picker.text
+            , placeholder = Just (Input.placeholder [] (text "Type part of a name"))
+            , label = Input.labelHidden "Schema"
+            }
+        , column [ width fill ]
+            (List.map
+                (\( n, k ) ->
+                    row
+                        [ width fill
+                        , spacing 8
+                        , paddingXY 4 4
+                        , pointer
+                        , mouseOver [ Background.color (rgb255 248 248 248) ]
+                        , Events.onClick (ApplyEdit AfterPicker (Edit.AddReference { parent = header.name, relation = picker.relation, child = n }))
+                        ]
+                        [ badge k, text n ]
+                )
+                picker.suggestions
+            )
+        , case picker.error of
+            Just e ->
+                paragraph [ Font.color red, Font.size 12 ] [ text e ]
+
+            Nothing ->
+                none
+        , button [] ClosePicker "Cancel"
+        ]
 
 
 details : Model -> T.Header -> Element Msg
@@ -1357,6 +2245,11 @@ details model header =
 
                               else
                                 none
+                            , if model.editing then
+                                referenceAction header r
+
+                              else
+                                none
                             ]
                     )
                     rs
@@ -1365,54 +2258,64 @@ details model header =
     column [ width fill, spacing 22 ]
         (case header.kind of
             "element" ->
-                [ valueCard model header.name
-                , section "Item types" [ refList (own "allOf" ++ inherited "allOf") ]
+                [ valueCard model header
+                , section "Item types" [ refList (own "allOf" ++ inherited "allOf"), adder model header AllOf "Add an item type" ]
                 ]
 
             "item_type" ->
-                [ valueCard model header.name
-                , if List.isEmpty (refs |> List.filter (\r -> r.relation == "allOf")) then
+                [ valueCard model header
+                , if List.isEmpty (refs |> List.filter (\r -> r.relation == "allOf")) && not model.editing then
                     none
 
                   else
-                    section "Composes" [ refList (own "allOf" ++ inherited "allOf") ]
+                    section "Composes" [ refList (own "allOf" ++ inherited "allOf"), adder model header AllOf "Compose an item type" ]
                 ]
 
             "object" ->
-                [ if List.isEmpty (own "allOf" ++ inherited "allOf") then
+                [ if List.isEmpty (own "allOf" ++ inherited "allOf") && not model.editing then
                     none
 
                   else
-                    section "All of" [ refList (own "allOf" ++ inherited "allOf") ]
+                    section "All of" [ refList (own "allOf" ++ inherited "allOf"), adder model header AllOf "Inherit from an object" ]
                 , section ("Members (" ++ String.fromInt (List.length (own "properties" ++ inherited "properties")) ++ ")")
-                    [ membersTable header.name (List.sortBy .name (own "properties" ++ inherited "properties")) ]
+                    [ membersTable model header (List.sortBy .name (own "properties" ++ inherited "properties"))
+                    , adder model header Properties "Add a member"
+                    ]
                 ]
 
             _ ->
+                let
+                    used =
+                        [ "items", "allOf", "oneOf", "anyOf" ] |> List.filter (\r -> not (List.isEmpty (own r)))
+
+                    addRelation =
+                        used |> List.head |> Maybe.andThen Edit.relationFromString |> Maybe.withDefault Items
+                in
                 [ column [ spacing 16 ]
                     (List.map
                         (\relation ->
-                            if List.isEmpty (own relation) then
-                                none
+                            section
+                                (if relation == "items" then
+                                    "Array of"
 
-                            else
-                                section
-                                    (if relation == "items" then
-                                        "Array of"
-
-                                     else
-                                        "Array of " ++ relationLabel relation
-                                    )
-                                    [ refList (own relation) ]
+                                 else
+                                    "Array of " ++ relationLabel relation
+                                )
+                                [ refList (own relation) ]
                         )
-                        [ "items", "allOf", "oneOf", "anyOf" ]
+                        used
                     )
+                , adder model header addRelation "Add"
                 ]
         )
 
 
-membersTable : String -> List T.Reference -> Element Msg
-membersTable name members =
+membersTable : Model -> T.Header -> List T.Reference -> Element Msg
+membersTable model header members =
+    let
+        name =
+            header.name
+    in
     table [ width fill, spacingXY 16 8 ]
         { data = members
         , columns =
@@ -1442,14 +2345,246 @@ membersTable name members =
                             ]
               }
             ]
+                ++ (if model.editing then
+                        [ { header = none, width = shrink, view = referenceAction header } ]
+
+                    else
+                        []
+                   )
         }
+
+
+{-| An item type's own options of one field, editable in place. When something in its
+lineage already enumerates the field, new options come from the narrowest inherited set,
+with their titles and descriptions; only then are they compatible. Otherwise any value of
+the field's type can be entered. -}
+optionEditor : Model -> String -> String -> String -> Element Msg
+optionEditor model name field jsonType =
+    let
+        own =
+            List.filter (\o -> o.source == name && o.field == field) model.detail.options
+
+        inherited =
+            model.detail.options
+                |> List.filter (\o -> o.source /= name && o.field == field)
+                |> T.effectiveOptions
+                |> List.head
+                |> Maybe.map Tuple.second
+
+        ownConsts =
+            List.map .const own
+    in
+    column [ width fill, spacing 10 ]
+        [ el [ Font.bold ] (text ("Own " ++ field ++ " options (" ++ String.fromInt (List.length own) ++ ")"))
+        , if List.isEmpty own then
+            el [ Font.color grey, Font.size 12 ] (text "None of its own.")
+
+          else
+            table [ width fill, spacingXY 12 6 ]
+                { data = own
+                , columns =
+                    [ { header = none, width = shrink, view = \o -> el [ centerY, Font.family [ Font.monospace ] ] (text (T.showConst o.const)) }
+                    , { header = none, width = fillPortion 2, view = \o -> textField model False "" (FOptionTitle field o.const) }
+                    , { header = none, width = fillPortion 3, view = \o -> textField model False "" (FOptionDescription field o.const) }
+                    , { header = none
+                      , width = shrink
+                      , view = \o -> el [ centerY ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
+                      }
+                    ]
+                }
+        , case inherited of
+            Just opts ->
+                let
+                    source =
+                        List.head opts |> Maybe.map .source |> Maybe.withDefault ""
+
+                    candidates =
+                        List.filter (\o -> not (List.member o.const ownConsts)) opts
+                in
+                column [ spacing 6, width fill ]
+                    [ el [ Font.color grey, Font.size 12 ] (text ("Add from " ++ source ++ ", the narrowest set it inherits:"))
+                    , wrappedRow [ spacing 6 ]
+                        (List.map
+                            (\o ->
+                                button [ Font.size 12, paddingXY 6 3 ]
+                                    (ApplyEdit AfterPlain (Edit.UpsertEnumOption name { field = field, const = constValue o.const, title = o.title, description = o.description }))
+                                    ("+ " ++ T.showConst o.const)
+                            )
+                            candidates
+                        )
+                    ]
+
+            Nothing ->
+                row [ spacing 8, width fill ]
+                    [ el [ width (fillPortion 1) ] (textField model False "Value" (FNewConst field))
+                    , el [ width (fillPortion 2) ] (textField model False "Title" (FNewTitle field))
+                    , el [ width (fillPortion 3) ] (textField model False "Description" (FNewDescription field))
+                    , el [ alignBottom ] (button [] (AddFreeOption field jsonType) "Add")
+                    ]
+        ]
+
+
+dialogView : Model -> Element Msg
+dialogView model =
+    case model.dialog of
+        Nothing ->
+            none
+
+        Just dialog ->
+            el [ width fill, height fill, Background.color (rgba 0 0 0 0.3) ]
+                (column
+                    [ centerX
+                    , centerY
+                    , width (px 560)
+                    , Background.color (rgb 1 1 1)
+                    , padding 24
+                    , spacing 16
+                    , Border.rounded 8
+                    , onKey "Escape" CloseDialog
+                    , htmlAttribute (Html.Attributes.attribute "role" "dialog")
+                    , htmlAttribute (Html.Attributes.attribute "aria-modal" "true")
+                    ]
+                    (dialogBody model dialog)
+                )
+
+
+usersSummary : String -> Maybe (List T.User) -> String -> Element Msg
+usersSummary name users consequence =
+    case users of
+        Nothing ->
+            el [ Font.color grey ] (text ("Finding the schemas that use " ++ name ++ "…"))
+
+        Just [] ->
+            el [ Font.color grey ] (text ("No schema uses " ++ name ++ "."))
+
+        Just us ->
+            column [ spacing 6, width fill ]
+                [ paragraph []
+                    [ text
+                        (String.fromInt (List.length us)
+                            ++ (if List.length us == 1 then
+                                    " schema uses "
+
+                                else
+                                    " schemas use "
+                               )
+                            ++ name
+                            ++ "; "
+                            ++ consequence
+                        )
+                    ]
+                , column [ spacing 4, height (shrink |> maximum 220), scrollbarY, width fill ]
+                    (List.map (\u -> row [ spacing 8 ] [ badge u.kind, text u.name, el [ Font.color grey, Font.size 12 ] (text (relationLabel u.relation)) ]) us)
+                ]
+
+
+dialogError : Maybe String -> Element Msg
+dialogError err =
+    case err of
+        Just e ->
+            paragraph [ Font.color red ] [ text e ]
+
+        Nothing ->
+            none
+
+
+primaryButton : Msg -> String -> Element Msg
+primaryButton =
+    button [ Background.color orange, Font.color (rgb 1 1 1), Border.color orange ]
+
+
+dialogBody : Model -> Dialog -> List (Element Msg)
+dialogBody model dialog =
+    case dialog of
+        RenameDialog d ->
+            [ el [ Font.size 18, Font.bold ] (text ("Rename " ++ d.name))
+            , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), onKey "Enter" ConfirmDialog ]
+                { onChange = DialogText, text = d.text, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "New name") }
+            , usersSummary d.name d.users "they will refer to the new name."
+            , case model.detail.header of
+                Just h ->
+                    if h.kind == "item_type" then
+                        none
+
+                    else
+                        paragraph [ Font.size 12, Font.color (rgb255 150 110 20) ]
+                            [ text "Property names equal schema names, so every document that uses this one as a key must change too: a breaking change." ]
+
+                Nothing ->
+                    none
+            , dialogError d.error
+            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", primaryButton ConfirmDialog "Rename" ]
+            ]
+
+        DeleteDialog d ->
+            [ el [ Font.size 18, Font.bold ] (text ("Delete " ++ d.name ++ "?"))
+            , usersSummary d.name d.users "their references to it are removed too."
+            , paragraph [ Font.color grey, Font.size 12 ] [ text "Undo brings it back with its references." ]
+            , dialogError d.error
+            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color (rgb 1 1 1), Border.color red ] ConfirmDialog "Delete" ]
+            ]
+
+        NewDialog d ->
+            let
+                childLabel =
+                    case d.kind of
+                        "element" ->
+                            Just "Item types: one basic item type (StringItemType, NumberItemType, …), and any others"
+
+                        "item_type" ->
+                            Just "Composes (optional)"
+
+                        "array" ->
+                            Just "Array of"
+
+                        _ ->
+                            Nothing
+            in
+            [ el [ Font.size 18, Font.bold ] (text "New schema")
+            , Input.radioRow [ spacing 16 ]
+                { onChange = NewKind
+                , selected = Just d.kind
+                , label = Input.labelAbove [ Font.color grey, Font.size 12, paddingXY 0 4 ] (text "Kind")
+                , options = List.map (\k -> Input.option k (text (kindLabel k))) [ "element", "object", "array", "item_type" ]
+                }
+            , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True) ]
+                { onChange = DialogText, text = d.name, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Name") }
+            , case childLabel of
+                Just label ->
+                    column [ spacing 8, width fill ]
+                        [ el [ Font.color grey, Font.size 12 ] (text label)
+                        , wrappedRow [ spacing 6 ]
+                            (List.map
+                                (\c -> row [ spacing 4, paddingXY 6 3, Border.rounded 4, Background.color (rgb255 240 240 240) ] [ text c, actionLink red (NewRemoveChild c) "×" ])
+                                d.children
+                            )
+                        , Input.text [ paddingXY 8 6 ]
+                            { onChange = NewQuery, text = d.query, placeholder = Just (Input.placeholder [] (text "Type part of a name")), label = Input.labelHidden "Find" }
+                        , column [ width fill, height (shrink |> maximum 200), scrollbarY ]
+                            (List.map
+                                (\( n, k ) ->
+                                    row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color (rgb255 248 248 248) ], Events.onClick (NewAddChild n) ]
+                                        [ badge k, text n ]
+                                )
+                                d.suggestions
+                            )
+                        ]
+
+                Nothing ->
+                    none
+            , dialogError d.error
+            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", primaryButton ConfirmDialog "Create" ]
+            ]
 
 
 {-| An element's or item type's value at a glance: its primitives merged over the lineage,
 and the options in effect -}
-valueCard : Model -> String -> Element Msg
-valueCard model name =
+valueCard : Model -> T.Header -> Element Msg
+valueCard model header =
     let
+        name =
+            header.name
+
         prims =
             T.primitives model.detail.primitives
 
@@ -1514,7 +2649,15 @@ valueCard model name =
                   }
                 ]
             }
-        , column [ width fill, spacing 14 ]
+        , if model.editing && header.kind == "item_type" then
+            column [ width fill, spacing 18 ]
+                (prims
+                    |> List.filter (\( p, _ ) -> p.prop == "Unit" || p.prop == "Value")
+                    |> List.map (\( p, _ ) -> optionEditor model name p.prop p.jsonType)
+                )
+
+          else
+            column [ width fill, spacing 14 ]
             (List.map
                 (\( field, opts ) ->
                     let

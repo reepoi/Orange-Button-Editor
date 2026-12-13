@@ -1,2 +1,2 @@
-{:paths ["bridge"]
+{:paths ["bridge" "scripts"]
  :output-dir "out"}

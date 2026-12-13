@@ -6,3 +6,4 @@ elm-stuff
 *.sw?
 .idea
 .vscode
+/tests/Fixtures.elm

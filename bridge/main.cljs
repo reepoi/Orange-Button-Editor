@@ -3,6 +3,9 @@
   (:require ["../src/Main.elm" :refer [Elm]]
             [bridge :as bridge]))
 
+(js/window.addEventListener "beforeunload"
+                            (fn [e] (when (bridge/unsaved?) (.preventDefault e))))
+
 (let [app (.init (.-Main Elm))]
   (.subscribe (.. app -ports -toBridge)
               (fn [req]
