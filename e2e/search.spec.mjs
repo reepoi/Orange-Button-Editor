@@ -110,6 +110,20 @@ test("a URL query becomes pills, and drilling adds one", async () => {
   await shot("s-end");
 });
 
+test("the input follows the last pill, and a click in the box focuses it", async () => {
+  await page.goto("/bundled?q=kind%3Aelement%20contains%3ADevice%20in%3AProject");
+  box = page.locator("#search");
+  const last = page.getByRole("button", { name: "Remove in:Project" });
+  await last.waitFor();
+  const pill = await last.boundingBox();
+  const input = await box.boundingBox();
+  // three short pills leave room on their line: the input is on it, after the last one
+  expect(Math.abs(input.y + input.height / 2 - (pill.y + pill.height / 2))).toBeLessThan(pill.height);
+  expect(input.x).toBeGreaterThan(pill.x);
+  await page.getByText("contains:Device", { exact: true }).click();
+  expect(await box.evaluate(e => e === document.activeElement)).toBe(true);
+});
+
 test("no page errors", () => {
   expect(errors).toEqual([]);
 });

@@ -74,10 +74,15 @@ After either, the app updates the URL and asks for completions.
 
 @code src/Main.elm::searchBox
 
-Two details of the view keep the cursor in the box when a pill appears: the
-pills have their own container, always present, and the input always has a
-placeholder (empty beside pills). Otherwise elm-ui builds a different DOM,
-the input is replaced, and the focus is lost mid-typing.
+The pills and the input share one wrapping row, so the input follows the
+last pill and takes the rest of its line, or starts the next one. A click
+anywhere in the box focuses the input.
+
+Two details keep the cursor in the box when a pill appears. The input comes
+first in the DOM and CSS `order` shows it after the pills, so adding or
+removing a pill never moves it; and it always has a placeholder (empty beside
+pills). Otherwise elm-ui builds a different DOM, the input is replaced, and
+the focus is lost mid-typing.
 
 # Completions
 

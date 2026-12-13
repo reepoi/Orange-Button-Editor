@@ -836,7 +836,8 @@ type Msg
     | SetTab Tab
     | ToggleUsers String
     | OpenLevel
-    | ListScrolledToTop
+    | FocusSearch
+    | Ignored
     | Shuffle
     | NewSeed Int
     | Deliver String
@@ -1022,7 +1023,10 @@ update msg model =
                     _ ->
                         ( opened, Cmd.none )
 
-        ListScrolledToTop ->
+        FocusSearch ->
+            ( model, Task.attempt (\_ -> Ignored) (Dom.focus "search") )
+
+        Ignored ->
             ( model, Cmd.none )
 
         OpenLevel ->
@@ -1776,7 +1780,7 @@ respond purpose tag value model =
                 in
                 if list.replacing then
                     ( { model | list = { list | rows = page, loading = False, replacing = False } }
-                    , Task.attempt (\_ -> ListScrolledToTop) (Dom.setViewportOf "schema-list" 0 0)
+                    , Task.attempt (\_ -> Ignored) (Dom.setViewportOf "schema-list" 0 0)
                     )
 
                 else
@@ -2235,38 +2239,51 @@ searchBox model =
             else
                 none
     in
-    -- the pills have their own container, so adding one does not move the input in the DOM,
-    -- which would replace it and lose the focus
-    row [ width fill, padding 4, Border.width 1, Border.color line, Border.rounded 4, below list ]
-        [ wrappedRow [ spacing 6 ] (List.indexedMap pill box.pills)
-        , Input.text
-                    [ width (fill |> minimum 120)
-                    , paddingXY 6 4
-                    , Border.width 0
-                    , htmlAttribute (Html.Attributes.id "search")
-                    , htmlAttribute keys
-                    , htmlAttribute (Html.Attributes.attribute "autocomplete" "off")
-                    , Events.onLoseFocus CloseCompletions
-                    ]
-                    { onChange = SearchChanged
-                    , text = box.input
-                    , placeholder =
-                        -- always one, empty beside pills: elm-ui builds a different DOM without
-                        -- it, which would replace the input and lose the focus
-                        Just
-                            (Input.placeholder []
-                                (text
-                                    (if List.isEmpty box.pills then
-                                        "Search, or kind:element in:Device contains:Value…"
+    -- One wrapping row, so the input follows the last pill and takes the rest of its line. The
+    -- input comes first in the DOM, so adding or removing a pill never moves it (Elm would
+    -- replace it and lose the focus); CSS order shows it after the pills.
+    wrappedRow
+        [ width fill
+        , spacing 6
+        , padding 4
+        , Border.width 1
+        , Border.color line
+        , Border.rounded 4
+        , below list
+        , pointer
+        , Events.onClick FocusSearch
+        ]
+        (el [ width (fill |> minimum 120), htmlAttribute (Html.Attributes.style "order" "1") ]
+            (Input.text
+                [ width fill
+                , paddingXY 6 4
+                , Border.width 0
+                , htmlAttribute (Html.Attributes.id "search")
+                , htmlAttribute keys
+                , htmlAttribute (Html.Attributes.attribute "autocomplete" "off")
+                , Events.onLoseFocus CloseCompletions
+                ]
+                { onChange = SearchChanged
+                , text = box.input
+                , placeholder =
+                    -- always one, empty beside pills: elm-ui builds a different DOM without
+                    -- it, which would replace the input and lose the focus
+                    Just
+                        (Input.placeholder []
+                            (text
+                                (if List.isEmpty box.pills then
+                                    "Search, or kind:element in:Device contains:Value…"
 
-                                     else
-                                        ""
-                                    )
+                                 else
+                                    ""
                                 )
                             )
-                    , label = Input.labelHidden "Search"
-                    }
-        ]
+                        )
+                , label = Input.labelHidden "Search"
+                }
+            )
+            :: List.indexedMap pill box.pills
+        )
 
 
 leftPanel : Model -> Workspace -> Params -> Element Msg
