@@ -98,7 +98,7 @@ comment and link, which the app shows without parsing YAML.
 ## In the app {#app}
 
 <!-- at bridge/bridge.cljs from ";; the same for the resolved definition" to "{:tag \"Definition\" :id id" -->
-@code bridge/bridge.cljs:192-201
+@code bridge/bridge.cljs:193-202
 
 The bridge answers from the cached model. Depth null is all of it, for Copy
 and Download; Portfolio comes to about 27 MB.

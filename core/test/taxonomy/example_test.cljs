@@ -73,7 +73,7 @@
         (aset (at copy (butlast path)) (last path) (at full path))))
     copy))
 
-(test "property: opening fewer levels shows the same values, and a seed always gives the same example"
+(test "property: opening fewer levels, or one node, shows the same values, and a seed always gives the same example"
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
               objects (vec (.selectValues db "SELECT name FROM schema WHERE kind IN ('object', 'array') ORDER BY name"))
@@ -86,7 +86,18 @@
                (let [full (:value (example/generate-in mdl name seed nil))
                      {:keys [value collapsed]} (example/generate-in mdl name seed depth)]
                  (assert/deepEqual (fill value collapsed full) full)
-                 (assert/deepEqual (:value (example/generate db name seed nil)) full))))
+                 (assert/deepEqual (:value (example/generate db name seed nil)) full)
+                 ;; opening one closed node opens only that one, a level, with the full example's values
+                 (when (seq collapsed)
+                   (let [p (:path (first collapsed))
+                         key (fn [c] (js/JSON.stringify (clj->js (mapv str (:path c)))))
+                         r (example/generate-in mdl name seed depth [(mapv str p)])
+                         now (set (map key (:collapsed r)))]
+                     (assert/deepEqual (fill (:value r) (:collapsed r) full) full)
+                     (assert/ok (not (contains? now (key (first collapsed)))))
+                     (doseq [c (rest collapsed)] (assert/ok (contains? now (key c)) (key c)))))
+                 ;; the assertions decide; fast-check takes a false result as a failure too
+                 true)))
             (clj->js (h/fc-options 100))))
           (.close db))))
 

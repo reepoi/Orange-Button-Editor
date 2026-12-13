@@ -229,6 +229,7 @@ type alias UsedByState =
 type alias ExampleState =
     { for : Maybe ( String, Int, Int )
     , depth : Int
+    , opened : List (List String)
     , value : Maybe T.Json
     , collapsed : Dict (List String) String
     , error : Maybe String
@@ -307,7 +308,7 @@ emptyUsedBy =
 
 emptyExample : ExampleState
 emptyExample =
-    { for = Nothing, depth = 2, value = Nothing, collapsed = Dict.empty, error = Nothing }
+    { for = Nothing, depth = 2, opened = [], value = Nothing, collapsed = Dict.empty, error = Nothing }
 
 
 emptyDefinition : DefinitionState
@@ -556,6 +557,7 @@ loadExample db name seed model =
         , ( "schema", E.string name )
         , ( "seed", E.int seed )
         , ( "depth", E.int example.depth )
+        , ( "open", E.list (E.list E.string) example.opened )
         ]
         (dropPending ((==) PExample) { model | example = { example | for = Just ( name, seed, example.depth ), error = Nothing } })
 
@@ -900,6 +902,7 @@ type Msg
     | SetTab Tab
     | ToggleUsers String
     | OpenLevel
+    | OpenExampleAt (List String)
     | OpenDefinitionLevel
     | OpenDefinitionAt (List String)
     | DeliverDefinition String
@@ -1148,6 +1151,23 @@ update msg model =
                         , ( "deliver", E.string how )
                         ]
                         { model | status = Just "Resolving the whole definition…" }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        OpenExampleAt path ->
+            case ( currentDb model, currentParams model ) of
+                ( Just db, Just p ) ->
+                    case p.selected of
+                        Just name ->
+                            let
+                                example =
+                                    model.example
+                            in
+                            loadExample db name p.seed { model | example = { example | opened = path :: example.opened } }
+
+                        Nothing ->
+                            ( model, Cmd.none )
 
                 _ ->
                     ( model, Cmd.none )
@@ -4168,7 +4188,14 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
                 Just schema ->
                     [ lineOf
                         (keyPart
-                            ++ [ el [ pointer, Font.color orange, Events.onClick OpenLevel ] (text ("{ … " ++ schema ++ " }"))
+                            ++ [ el
+                                [ pointer
+                                , Font.color orange
+                                , mouseOver [ Font.color schemaKeyColor ]
+                                , htmlAttribute (Html.Attributes.title ("Open " ++ schema ++ " here"))
+                                , Events.onClick (OpenExampleAt path)
+                                ]
+                                (text ("{ … " ++ schema ++ " }"))
                                , text comma
                                ]
                         )

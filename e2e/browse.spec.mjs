@@ -168,6 +168,20 @@ test("code sits in a box that scrolls inside itself, with a copy button that sta
   }
 });
 
+test("in the Example tab a click on a closed node opens only that one", async () => {
+  await page.goto("/bundled?s=Devices&tab=example&seed=7");
+  const closed = page.locator("#example-box").getByText(/^\{ … \w+ \}$/);
+  await closed.first().waitFor();
+  const before = await closed.allInnerTexts();
+  expect(before.length).toBeGreaterThan(1);
+  await closed.first().click();
+  // the first is open now, the others are still closed, and the level is unchanged
+  await expect.poll(() => closed.allInnerTexts()).not.toContain(before[0]);
+  const after = await closed.allInnerTexts();
+  for (const other of before.slice(1)) expect(after).toContain(other);
+  await page.getByRole("button", { name: "Open level 3" }).waitFor();
+});
+
 test("an item type's value card", async () => {
   await page.goto("/bundled?s=MassItemType");
   await page.getByText("Unit options", { exact: false }).first().waitFor();

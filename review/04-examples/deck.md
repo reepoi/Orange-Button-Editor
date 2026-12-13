@@ -91,7 +91,8 @@ node's generator so it stays repeatable.
 
 An object or array inside itself is left out (no member is required, so this
 stays valid) and the example stays finite. Below the depth limit a node comes
-back closed, listed in `collapsed`, for the UI to open.
+back closed, listed in `collapsed`, for the UI to open, unless its path is
+among the ones opened by a click: those get one more level.
 
 @code core/src/taxonomy/model.cljs::members
 
@@ -109,8 +110,9 @@ A full example of every schema validates against the exported file with a
 JSON Schema validator.
 
 <!-- at core/test/taxonomy/example_test.cljs from "(test \"property: opening fewer levels" until "(test \"property: examples are valid" -->
-@code core/test/taxonomy/example_test.cljs:76-91
+@code core/test/taxonomy/example_test.cljs:76-102
 
-Properties check that opening fewer levels shows the same values and that a
-seed always gives the same example. Another (not shown) checks that examples
+Properties check that opening fewer levels, or a single node, shows the same
+values, that opening one node leaves the others closed, and that a seed always
+gives the same example. Another (not shown) checks that examples
 stay valid on taxonomies changed by random edits.

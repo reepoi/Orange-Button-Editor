@@ -180,7 +180,8 @@
                      {:tag "Exported" :id id :yaml yaml}))
         ;; depth null is the whole example, which Copy and Download deliver here, since it
         ;; can be a few megabytes
-        "Example" (let [r (example/generate-in (taxonomy-model (workspace db)) (.-schema req) (.-seed req) (.-depth req))
+        "Example" (let [r (example/generate-in (taxonomy-model (workspace db)) (.-schema req) (.-seed req) (.-depth req)
+                                              (or (.-open req) []))
                         deliver (.-deliver req)]
                     (if deliver
                       (let [text (js/JSON.stringify (:value r) nil 2)]

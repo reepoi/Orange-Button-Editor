@@ -151,12 +151,16 @@
   "Marks a node left out of the example"
   #js {})
 
+(defn- path-key [path] (js/JSON.stringify (clj->js (mapv str path))))
+
 (defn- instance
-  [mdl seed name path depth on-path collapsed]
+  [mdl seed name path depth on-path collapsed open]
   (let [s (.get (:schemas mdl) name)
         kind (:kind s)
         rnd (rng-at seed path)
-        nested? (contains? #{"object" "array"} kind)]
+        nested? (contains? #{"object" "array"} kind)
+        ;; a node below the depth that the reader opened gets one more level
+        depth (if (and nested? (<= depth 0) (.has open (path-key path))) 1 depth)]
     (cond
       (contains? #{"element" "item_type"} kind) (primitive-instance mdl name rnd)
 
@@ -173,7 +177,7 @@
       (let [out #js {}
             on-path (conj on-path name)]
         (doseq [[m] (model/members mdl name)]
-          (let [v (instance mdl seed m (conj path m) (dec depth) on-path collapsed)]
+          (let [v (instance mdl seed m (conj path m) (dec depth) on-path collapsed open)]
             (when-not (identical? v omit) (aset out m v))))
         out)
 
@@ -193,22 +197,26 @@
                  ;; every listed schema holds: their members together
                  (let [out #js {}]
                    (doseq [r refs]
-                     (let [v (instance mdl seed (:child r) item-path (dec depth) on-path collapsed)]
+                     (let [v (instance mdl seed (:child r) item-path (dec depth) on-path collapsed open)]
                        (when (and (some? v) (not (identical? v omit))) (js/Object.assign out v))))
                    out)
-                 (instance mdl seed child item-path (dec depth) on-path collapsed)))))
+                 (instance mdl seed child item-path (dec depth) on-path collapsed open)))))
 
       :else nil)))
 
 (defn generate-in
-  "generate, from a model already read"
-  [mdl schema-name seed depth]
-  (let [collapsed #js []]
+  "generate, from a model already read. open lists paths of collapsed nodes to open one
+  level further, as the UI does when one is clicked; since every node has its own
+  generator, that shows what a full example has there."
+  ([mdl schema-name seed depth] (generate-in mdl schema-name seed depth []))
+  ([mdl schema-name seed depth open]
+  (let [collapsed #js []
+        open (js/Set. (map path-key open))]
     (when-not (.get (:schemas mdl) schema-name)
       (throw (js/Error. (str "no schema named " schema-name))))
-    {:value (let [v (instance mdl seed schema-name [] (if (nil? depth) js/Infinity depth) #{} collapsed)]
+    {:value (let [v (instance mdl seed schema-name [] (if (nil? depth) js/Infinity depth) #{} collapsed open)]
             (if (identical? v omit) nil v))
-     :collapsed (vec collapsed)}))
+     :collapsed (vec collapsed)})))
 
 (defn generate
   "{:value :collapsed} for a random instance of the named schema. depth limits how many
