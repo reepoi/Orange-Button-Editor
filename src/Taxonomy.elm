@@ -1,0 +1,346 @@
+module Taxonomy exposing
+    ( Header
+    , Json(..)
+    , ListRow
+    , Option
+    , Primitive
+    , Problem
+    , Reference
+    , User
+    , countSql
+    , effectiveOptions
+    , headerDecoder
+    , headerSql
+    , jsonDecoder
+    , listRowDecoder
+    , optionDecoder
+    , optionsSql
+    , pageSize
+    , pageSql
+    , primitiveDecoder
+    , primitives
+    , primitivesSql
+    , problemDecoder
+    , referenceDecoder
+    , referencesSql
+    , showConst
+    , userDecoder
+    , usersSql
+    )
+
+{-| The rows the views read, their SQL and decoders. SQL lives here, next to the views that
+use it; the bridge only runs read-only statements.
+-}
+
+import Dict exposing (Dict)
+import Json.Decode as D exposing (Decoder)
+
+
+type alias Problem =
+    { rule : String
+    , severity : String
+    , name : String
+    , detail : String
+    }
+
+
+problemDecoder : Decoder Problem
+problemDecoder =
+    D.map4 Problem
+        (D.field "rule" D.string)
+        (D.field "severity" D.string)
+        (D.field "name" D.string)
+        (D.field "detail" D.string)
+
+
+
+-- The list
+
+
+type alias ListRow =
+    { name : String
+    , kind : String
+    , description : String
+    }
+
+
+listRowDecoder : Decoder ListRow
+listRowDecoder =
+    D.map3 ListRow (D.field "name" D.string) (D.field "kind" D.string) (D.field "description" D.string)
+
+
+pageSize : Int
+pageSize =
+    100
+
+
+{-| One page of the list by keyset: the rows after the last one loaded -}
+pageSql : String -> String
+pageSql where_ =
+    "SELECT s.name, s.kind, s.description FROM schema s WHERE (" ++ where_ ++ ") AND s.name > ? ORDER BY s.name LIMIT " ++ String.fromInt pageSize
+
+
+countSql : String -> String
+countSql where_ =
+    "SELECT count(*) AS n FROM schema s WHERE " ++ where_
+
+
+
+-- The selected schema
+
+
+type alias Header =
+    { name : String
+    , kind : String
+    , description : String
+    , usageTips : String
+    }
+
+
+headerSql : String
+headerSql =
+    "SELECT name, kind, description, usage_tips FROM schema WHERE name = ?"
+
+
+headerDecoder : Decoder Header
+headerDecoder =
+    D.map4 Header
+        (D.field "name" D.string)
+        (D.field "kind" D.string)
+        (D.field "description" D.string)
+        (D.field "usage_tips" D.string)
+
+
+{-| A schema this one refers to, through its own references or one it inherits (via names
+the schema the reference belongs to) -}
+type alias Reference =
+    { relation : String
+    , name : String
+    , kind : String
+    , description : String
+    , via : String
+    , itemTypes : String
+    }
+
+
+referencesSql : String
+referencesSql =
+    """SELECT r.relation, c.name, c.kind, c.description, p.name AS via,
+  CASE c.kind WHEN 'element' THEN
+    (SELECT group_concat(x.name, ', ') FROM schema_reference r2 JOIN schema x ON x.id = r2.child_id
+     WHERE r2.parent_id = c.id AND r2.relation = 'allOf')
+  ELSE '' END AS item_types
+FROM lineage l
+JOIN schema p ON p.id = l.ancestor_id
+JOIN schema_reference r ON r.parent_id = p.id
+JOIN schema c ON c.id = r.child_id
+WHERE l.id = (SELECT id FROM schema WHERE name = ?)
+ORDER BY r.relation, c.name"""
+
+
+referenceDecoder : Decoder Reference
+referenceDecoder =
+    D.map6 Reference
+        (D.field "relation" D.string)
+        (D.field "name" D.string)
+        (D.field "kind" D.string)
+        (D.field "description" D.string)
+        (D.field "via" D.string)
+        (D.field "item_types" (D.map (Maybe.withDefault "") (D.nullable D.string)))
+
+
+{-| One declaration of a primitive by an item type in the lineage -}
+type alias Primitive =
+    { source : String
+    , prop : String
+    , jsonType : String
+    , isArray : Bool
+    , format : Maybe String
+    , pattern : Maybe String
+    , required : Bool
+    , uniqueItems : Bool
+    }
+
+
+primitivesSql : String
+primitivesSql =
+    """SELECT a.name AS source, p.prop, p.json_type, p.is_array, p.format, p.pattern, p.required, p.unique_items
+FROM lineage l
+JOIN schema a ON a.id = l.ancestor_id
+JOIN item_type_property p ON p.item_type_id = a.id
+WHERE l.id = (SELECT id FROM schema WHERE name = ?)
+ORDER BY CASE p.prop WHEN 'Value' THEN 0 WHEN 'Unit' THEN 1 WHEN 'Decimals' THEN 2
+  WHEN 'Precision' THEN 3 WHEN 'StartTime' THEN 4 ELSE 5 END, a.name"""
+
+
+flag : String -> Decoder Bool
+flag name =
+    D.field name (D.map (\n -> n /= 0) D.int)
+
+
+primitiveDecoder : Decoder Primitive
+primitiveDecoder =
+    D.map8 Primitive
+        (D.field "source" D.string)
+        (D.field "prop" D.string)
+        (D.field "json_type" D.string)
+        (flag "is_array")
+        (D.field "format" (D.nullable D.string))
+        (D.field "pattern" (D.nullable D.string))
+        (flag "required")
+        (flag "unique_items")
+
+
+{-| The primitives merged over the lineage: one per prop, keeping any format or pattern,
+required if any item type requires it, with every item type that declares it -}
+primitives : List Primitive -> List ( Primitive, List String )
+primitives rows =
+    let
+        merge row acc =
+            case acc of
+                ( p, sources ) :: rest ->
+                    if p.prop == row.prop then
+                        ( { p
+                            | format = orElse p.format row.format
+                            , pattern = orElse p.pattern row.pattern
+                            , required = p.required || row.required
+                            , uniqueItems = p.uniqueItems || row.uniqueItems
+                          }
+                        , sources ++ [ row.source ]
+                        )
+                            :: rest
+
+                    else
+                        ( row, [ row.source ] ) :: acc
+
+                [] ->
+                    [ ( row, [ row.source ] ) ]
+    in
+    List.foldl merge [] rows |> List.reverse
+
+
+orElse : Maybe a -> Maybe a -> Maybe a
+orElse a b =
+    case a of
+        Just _ ->
+            a
+
+        Nothing ->
+            b
+
+
+type alias Option =
+    { source : String
+    , field : String
+    , const : String
+    , title : String
+    , description : String
+    , constraints : String
+    }
+
+
+optionsSql : String
+optionsSql =
+    """SELECT a.name AS source, o.field, o.const, o.title, o.description,
+  (SELECT group_concat(q.prop || ' ' || coalesce('format ' || q.format, 'matches ' || q.pattern), '; ')
+   FROM enum_option_prop q
+   WHERE q.schema_id = o.schema_id AND q.field = o.field AND q.const = o.const) AS constraints
+FROM lineage l
+JOIN schema a ON a.id = l.ancestor_id
+JOIN enum_option o ON o.schema_id = a.id
+WHERE l.id = (SELECT id FROM schema WHERE name = ?)
+ORDER BY o.field DESC, o.const"""
+
+
+optionDecoder : Decoder Option
+optionDecoder =
+    D.map6 Option
+        (D.field "source" D.string)
+        (D.field "field" D.string)
+        (D.field "const" D.string)
+        (D.field "title" D.string)
+        (D.field "description" D.string)
+        (D.field "constraints" (D.map (Maybe.withDefault "") (D.nullable D.string)))
+
+
+{-| The options in effect for each field: the narrowest set in the lineage, which the rules
+guarantee every other set contains -}
+effectiveOptions : List Option -> List ( String, List Option )
+effectiveOptions rows =
+    let
+        bySource : Dict ( String, String ) (List Option)
+        bySource =
+            List.foldr (\o -> Dict.update ( o.field, o.source ) (\v -> Just (o :: Maybe.withDefault [] v))) Dict.empty rows
+
+        fields =
+            rows |> List.map .field |> unique
+    in
+    fields
+        |> List.filterMap
+            (\field ->
+                Dict.toList bySource
+                    |> List.filter (\( ( f, _ ), _ ) -> f == field)
+                    |> List.map Tuple.second
+                    |> List.sortBy List.length
+                    |> List.head
+                    |> Maybe.map (\opts -> ( field, opts ))
+            )
+
+
+unique : List comparable -> List comparable
+unique xs =
+    List.foldl (\x acc -> if List.member x acc then acc else acc ++ [ x ]) [] xs
+
+
+{-| A const as people read it: strings without their JSON quotes -}
+showConst : String -> String
+showConst c =
+    case D.decodeString D.string c of
+        Ok s ->
+            s
+
+        Err _ ->
+            c
+
+
+type alias User =
+    { relation : String
+    , name : String
+    , kind : String
+    }
+
+
+usersSql : String
+usersSql =
+    """SELECT r.relation, p.name, p.kind FROM schema_reference r JOIN schema p ON p.id = r.parent_id
+WHERE r.child_id = (SELECT id FROM schema WHERE name = ?) ORDER BY r.relation, p.name"""
+
+
+userDecoder : Decoder User
+userDecoder =
+    D.map3 User (D.field "relation" D.string) (D.field "name" D.string) (D.field "kind" D.string)
+
+
+
+-- Examples
+
+
+type Json
+    = JObject (List ( String, Json ))
+    | JArray (List Json)
+    | JString String
+    | JNumber Float
+    | JBool Bool
+    | JNull
+
+
+jsonDecoder : Decoder Json
+jsonDecoder =
+    D.oneOf
+        [ D.null JNull
+        , D.map JString D.string
+        , D.map JNumber D.float
+        , D.map JBool D.bool
+        , D.map JArray (D.list (D.lazy (\_ -> jsonDecoder)))
+        , D.map JObject (D.keyValuePairs (D.lazy (\_ -> jsonDecoder)))
+        ]

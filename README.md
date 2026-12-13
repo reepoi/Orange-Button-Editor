@@ -7,6 +7,20 @@ Welcome to the OB Editor project. This document provides instructions for settin
 You can use the editor online at:
 - [OB 2.0 Editor](https://obeditor.oballiance.org)
 
+## Development
+
+The editor is an Elm app (`src/`) with a small bridge written in squint (`bridge/`) to the
+taxonomy core (`core/`, see its README), which holds the taxonomy in SQLite compiled to
+WebAssembly. Vite bundles them.
+
+```bash
+npm ci && npm --prefix core ci
+npm run dev      # builds the core and the bridge, then serves the app with Vite
+npm run build    # the static site, in dist/
+```
+
+While working on the bridge, run `npx squint watch` next to `npm run dev`.
+
 ## Docker Setup
 
 Clone the repo to your local directory

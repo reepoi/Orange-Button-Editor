@@ -1,0 +1,10 @@
+(ns main
+  "Starts the Elm app and connects its ports to the bridge."
+  (:require ["../src/Main.elm" :refer [Elm]]
+            [bridge :as bridge]))
+
+(let [app (.init (.-Main Elm))]
+  (.subscribe (.. app -ports -toBridge)
+              (fn [req]
+                (.then (bridge/handle req)
+                       (fn [res] (.send (.. app -ports -fromBridge) res))))))
