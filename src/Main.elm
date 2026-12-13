@@ -88,6 +88,7 @@ type Purpose
     | PApply After
     | PChanges
     | PSuggest SuggestFor
+    | PSuggestMore SuggestFor
     | PDialogUsers
 
 
@@ -162,8 +163,15 @@ type alias Picker =
     { relation : Relation
     , text : String
     , suggestions : List ( String, String )
+    , next : Maybe SuggestCursor
     , error : Maybe String
     }
+
+
+{-| Where the next page of suggestions starts: the (later, name) the last one ended with.
+Nothing when there are no more, or while the next page loads. -}
+type alias SuggestCursor =
+    ( Int, String )
 
 
 {-| Adding a constraint to one of an item type's own options -}
@@ -189,6 +197,7 @@ type alias NewSchema =
     , children : List String
     , query : String
     , suggestions : List ( String, String )
+    , next : Maybe SuggestCursor
     , error : Maybe String
     }
 
@@ -690,21 +699,111 @@ applyEdit after edit model =
 
 suggest : SuggestFor -> String -> Relation -> String -> String -> Model -> ( Model, Cmd Msg )
 suggest for parentKind relation self text model =
+    suggestPage for parentKind relation self text Nothing model
+
+
+{-| A page of suggestions: the first (a new text, whose answer replaces the list), or the
+one after a cursor (appended as the list scrolls) -}
+suggestPage : SuggestFor -> String -> Relation -> String -> String -> Maybe SuggestCursor -> Model -> ( Model, Cmd Msg )
+suggestPage for parentKind relation self text after model =
     case currentDb model of
         Just db ->
-            query (PSuggest for)
+            let
+                ( later, name ) =
+                    Maybe.withDefault ( -1, "" ) after
+            in
+            query
+                (if after == Nothing then
+                    PSuggest for
+
+                 else
+                    PSuggestMore for
+                )
                 db
                 T.suggestSql
-                [ E.string parentKind
+                [ Search.likePrefix text
+                , E.string parentKind
                 , E.string (Edit.relationToString relation)
                 , Search.like text
                 , E.string self
                 , Search.likePrefix text
+                , E.int later
+                , E.string name
                 ]
-                (dropPending ((==) (PSuggest for)) model)
+                (if after == Nothing then
+                    -- a new text: answers for the old one are no use
+                    dropPending (\p -> p == PSuggest for || p == PSuggestMore for) model
+
+                 else
+                    model
+                )
 
         Nothing ->
             ( model, Cmd.none )
+
+
+{-| A page of suggestions arrived: it replaces the list, or extends it as it scrolls. A full
+page means there may be more, starting after its last row. -}
+suggestionsArrived : SuggestFor -> Bool -> D.Value -> Model -> ( Model, Cmd Msg )
+suggestionsArrived for append value model =
+    let
+        rows =
+            rowsOf (D.map3 (\n k l -> ( n, k, l )) (D.field "name" D.string) (D.field "kind" D.string) (D.field "later" D.int)) value
+
+        found =
+            List.map (\( n, k, _ ) -> ( n, k )) rows
+
+        next =
+            if List.length rows < T.suggestPageSize then
+                Nothing
+
+            else
+                List.reverse rows |> List.head |> Maybe.map (\( n, _, l ) -> ( l, n ))
+
+        extend old new =
+            if append then
+                old ++ new
+
+            else
+                new
+    in
+    case ( for, model.picker, model.dialog ) of
+        ( ForPicker, Just picker, _ ) ->
+            ( { model | picker = Just { picker | suggestions = extend picker.suggestions found, next = next } }, Cmd.none )
+
+        ( ForNew, _, Just (NewDialog d) ) ->
+            ( { model | dialog = Just (NewDialog { d | suggestions = extend d.suggestions (List.filter (\( n, _ ) -> not (List.member n d.children)) found), next = next }) }, Cmd.none )
+
+        _ ->
+            ( model, Cmd.none )
+
+
+{-| The next page when a list of suggestions is scrolled near its end -}
+moreSuggestions : SuggestFor -> Scroll -> Model -> ( Model, Cmd Msg )
+moreSuggestions for s model =
+    if s.top + s.client < s.height - 100 then
+        ( model, Cmd.none )
+
+    else
+        case ( for, model.picker, ( model.dialog, model.detail.header ) ) of
+            ( ForPicker, Just picker, ( _, Just header ) ) ->
+                case picker.next of
+                    Just after ->
+                        suggestPage ForPicker header.kind picker.relation header.name picker.text (Just after) { model | picker = Just { picker | next = Nothing } }
+
+                    Nothing ->
+                        ( model, Cmd.none )
+
+            ( ForNew, _, ( Just (NewDialog d), _ ) ) ->
+                case ( d.next, childRelation d.kind ) of
+                    ( Just after, Just relation ) ->
+                        suggestPage ForNew d.kind relation "" d.query (Just after) { model | dialog = Just (NewDialog { d | next = Nothing }) }
+
+                    _ ->
+                        ( model, Cmd.none )
+
+            _ ->
+                ( model, Cmd.none )
 
 
 {-| The search box changed: the URL takes the query, and the word being typed gets its
@@ -897,6 +996,7 @@ type Msg
     | CloseCompletions
     | ToggleSql
     | ListScrolled Scroll
+    | SuggestionsScrolled SuggestFor Scroll
     | Select String
     | Drill String String
     | GoCrumb Int
@@ -1037,6 +1137,9 @@ update msg model =
 
         ToggleSql ->
             ( { model | showSql = not model.showSql }, Cmd.none )
+
+        SuggestionsScrolled for s ->
+            moreSuggestions for s model
 
         ListScrolled s ->
             if s.top + s.client >= s.height - 300 then
@@ -1329,7 +1432,7 @@ update msg model =
         OpenPicker relation ->
             case model.detail.header of
                 Just header ->
-                    suggest ForPicker header.kind relation header.name "" { model | picker = Just { relation = relation, text = "", suggestions = [], error = Nothing } }
+                    suggest ForPicker header.kind relation header.name "" { model | picker = Just { relation = relation, text = "", suggestions = [], next = Nothing, error = Nothing } }
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -1352,7 +1455,7 @@ update msg model =
             openDialog (\h -> DeleteDialog { name = h.name, users = Nothing, error = Nothing }) model
 
         OpenNew ->
-            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], error = Nothing }) }, Cmd.none )
+            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], next = Nothing, error = Nothing }) }, Cmd.none )
                 |> andThen (newSuggestions "")
 
         DialogText text ->
@@ -1369,7 +1472,7 @@ update msg model =
         NewKind kind ->
             case model.dialog of
                 Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], error = Nothing }) }, Cmd.none )
+                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], next = Nothing, error = Nothing }) }, Cmd.none )
                         |> andThen (newSuggestions "")
 
                 _ ->
@@ -1974,23 +2077,18 @@ respond purpose tag value model =
                                 ( m, Cmd.none )
                         )
 
-            PSuggest for ->
+            PSuggestMore for ->
+                suggestionsArrived for True value model
+
+            PSuggest (ForSearch prefix) ->
                 let
                     found =
                         rowsOf (D.map2 Tuple.pair (D.field "name" D.string) (D.field "kind" D.string)) value
                 in
-                case ( for, model.picker, model.dialog ) of
-                    ( ForPicker, Just picker, _ ) ->
-                        ( { model | picker = Just { picker | suggestions = found } }, Cmd.none )
+                ( { model | completions = List.map (\( n, k ) -> ( prefix ++ n, kindLabel k )) found, completionIndex = 0 }, Cmd.none )
 
-                    ( ForSearch prefix, _, _ ) ->
-                        ( { model | completions = List.map (\( n, k ) -> ( prefix ++ n, kindLabel k )) found, completionIndex = 0 }, Cmd.none )
-
-                    ( ForNew, _, Just (NewDialog d) ) ->
-                        ( { model | dialog = Just (NewDialog { d | suggestions = List.filter (\( n, _ ) -> not (List.member n d.children)) found }) }, Cmd.none )
-
-                    _ ->
-                        ( model, Cmd.none )
+            PSuggest for ->
+                suggestionsArrived for False value model
 
             PDialogUsers ->
                 let
@@ -2960,7 +3058,7 @@ pickerView header picker =
             , placeholder = Just (Input.placeholder [] (text "Type part of a name"))
             , label = Input.labelHidden "Schema"
             }
-        , column [ width fill ]
+        , column (suggestionBox "picker-options" ForPicker)
             (List.map
                 (\( n, k ) ->
                     row
@@ -2983,6 +3081,30 @@ pickerView header picker =
                 none
         , button [] ClosePicker "Cancel"
         ]
+
+
+{-| A list of suggestions that scrolls inside itself and loads its next page near the end -}
+suggestionBox : String -> SuggestFor -> List (Attribute Msg)
+suggestionBox id for =
+    [ width fill
+    -- in CSS: elm-ui gives a column's children flex-basis 0px and min-height: min-content,
+    -- which beats any maximum height, so the list would grow to all its rows. Its own
+    -- height then, up to the maximum:
+    , minHeightZero
+    , htmlAttribute (Html.Attributes.style "flex" "0 0 auto")
+    , htmlAttribute (Html.Attributes.style "max-height" "280px")
+    , htmlAttribute (Html.Attributes.style "overflow-y" "auto")
+    , htmlAttribute (Html.Attributes.id id)
+    , htmlAttribute
+        (Html.Events.on "scroll"
+            (D.map3 Scroll
+                (D.at [ "target", "scrollTop" ] D.float)
+                (D.at [ "target", "scrollHeight" ] D.float)
+                (D.at [ "target", "clientHeight" ] D.float)
+                |> D.map (SuggestionsScrolled for)
+            )
+        )
+    ]
 
 
 details : Model -> T.Header -> Element Msg
@@ -3548,7 +3670,7 @@ dialogBody model dialog =
                             )
                         , Input.text [ paddingXY 8 6 ]
                             { onChange = NewQuery, text = d.query, placeholder = Just (Input.placeholder [] (text "Type part of a name")), label = Input.labelHidden "Find" }
-                        , column [ width fill, height (shrink |> maximum 200), scrollbarY ]
+                        , column (suggestionBox "new-options" ForNew)
                             (List.map
                                 (\( n, k ) ->
                                     row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color (rgb255 248 248 248) ], Events.onClick (NewAddChild n) ]

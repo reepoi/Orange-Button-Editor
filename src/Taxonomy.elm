@@ -27,6 +27,7 @@ module Taxonomy exposing
     , referenceDecoder
     , referencesSql
     , showConst
+    , suggestPageSize
     , suggestSql
     , userDecoder
     , usersSql
@@ -90,16 +91,25 @@ pageSql where_ limit =
     "SELECT s.name, s.kind, s.description, s.deprecated FROM schema s WHERE (" ++ where_ ++ ") AND s.name > ? ORDER BY s.name LIMIT " ++ String.fromInt limit
 
 
-{-| Schemas a schema of the given kind may refer to through the relation, whose names contain
-the text; those starting with it first. Parameters: parent kind, relation, the contains
-pattern, the parent's own name, the starts-with pattern. -}
+{-| One page of the schemas a schema of the given kind may refer to through the relation,
+whose names contain the text; those starting with it first (later is 0 for them, 1 for the
+rest). A page starts after the (later, name) the last one ended with, so scrolling pages
+through all of them. Parameters: the starts-with pattern, parent kind, relation, the
+contains pattern, the parent's own name, the starts-with pattern again, then the last
+page's final later and name (-1 and "" for the first page). -}
 suggestSql : String
 suggestSql =
-    """SELECT s.name, s.kind FROM schema s
+    """SELECT s.name, s.kind, (s.name NOT LIKE ? ESCAPE '\\') AS later FROM schema s
 JOIN allowed_reference a ON a.child_kind = s.kind AND a.parent_kind = ? AND a.relation = ?
 WHERE s.name LIKE ? ESCAPE '\\' AND s.name <> ?
-ORDER BY s.name NOT LIKE ? ESCAPE '\\', s.name
-LIMIT 12"""
+  AND ((s.name NOT LIKE ? ESCAPE '\\'), s.name) > (?, ?)
+ORDER BY later, s.name
+LIMIT """ ++ String.fromInt suggestPageSize
+
+
+suggestPageSize : Int
+suggestPageSize =
+    50
 
 
 {-| Schema names for the search box's completions: names starting with the text first -}

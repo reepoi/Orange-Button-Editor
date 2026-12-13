@@ -110,7 +110,26 @@ Each change of the text asks for suggestions.
 @code src/Taxonomy.elm::suggestSql
 
 It offers only the schemas `allowed_reference` permits for this parent and
-relation, names starting with what you type first.
+relation, names starting with what you type first, a page of 50 at a time. A
+page starts after the (later, name) the last one ended with, so the order
+holds across pages.
+
+@code src/Main.elm::suggestionBox
+
+The picker's list, and the New schema dialog's, scroll inside a box of at
+most 280 pixels; near its end the next page loads. elm-ui gives a column's
+children `min-height: min-content`, which beats a maximum height, so the box
+sets its own height in CSS.
+
+@code src/Main.elm::moreSuggestions
+
+The next page asks from the cursor the last one left. The cursor is cleared
+while it loads, so a scroll does not ask twice.
+
+@code src/Main.elm::suggestionsArrived
+
+A first page replaces the list; a later one extends it. A full page means
+there may be more.
 
 @code src/Main.elm::pickerView
 

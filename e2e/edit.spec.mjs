@@ -60,6 +60,46 @@ test("picker offers only allowed kinds", async () => {
   if (n > 0) throw new Error(n + " item types offered");
   await page.getByRole("button", { name: "Cancel" }).click();
 });
+// Scrolls a list of suggestions to its end, page by page, and gives its rows' texts
+const scrollAll = async box => {
+  let n = 0;
+  for (let i = 0; i < 60; i++) {
+    await box.evaluate(e => e.scrollTo(0, e.scrollHeight));
+    await wait(120);
+    const now = await box.locator("> div").count();
+    if (now === n) break;
+    n = now;
+  }
+  return box.locator("> div").allInnerTexts();
+};
+
+test("the picker and the new-schema dialog scroll through every option, a page at a time", async () => {
+  await page.getByText("+ Add a member").click();
+  const picker = page.locator("#picker-options");
+  await picker.locator("> div").nth(49).waitFor();
+  expect(await picker.locator("> div").count()).toBe(50);
+  expect((await picker.boundingBox()).height).toBeLessThanOrEqual(281);
+  const members = await scrollAll(picker);
+  // every element, object and array but Device itself, each once
+  expect(members.length).toBeGreaterThan(900);
+  expect(new Set(members).size).toBe(members.length);
+  // a text narrows them, those starting with it first
+  await page.getByRole("textbox", { name: "Schema" }).fill("Device");
+  await expect.poll(async () => (await picker.locator("> div").allInnerTexts()).length).toBeLessThan(50);
+  const narrowed = (await picker.locator("> div").allInnerTexts()).map(t => t.split("\n").pop());
+  const firstOther = narrowed.findIndex(n => !n.startsWith("Device"));
+  expect(narrowed.slice(firstOther).every(n => !n.startsWith("Device"))).toBe(true);
+  await page.getByRole("button", { name: "Cancel" }).click();
+
+  await page.getByText("+ New schema").click();
+  const options = page.locator("#new-options");
+  await options.locator("> div").nth(49).waitFor();
+  const itemTypes = await scrollAll(options);
+  expect(itemTypes.length).toBeGreaterThan(100);
+  expect(new Set(itemTypes).size).toBe(itemTypes.length);
+  await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
+});
+
 test("remove the member", async () => {
   await page.locator(":text('Mass') >> xpath=ancestor::*[contains(@class,'r')][1]").first().waitFor();
   const rows = page.getByText("Remove");
