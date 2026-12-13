@@ -246,12 +246,11 @@ type alias ExampleState =
     }
 
 
-{-| The OpenAPI tab: the selected schema as the file writes it, in the sugared or the core
-form, with the elements it refers to resolved in place, as lines of code and comment
+{-| The OpenAPI tab: the selected schema as the file writes it, with the elements it refers
+to resolved in place, as lines of code and comment
 -}
 type alias DefinitionState =
-    { for : Maybe ( String, String )
-    , form : String
+    { for : Maybe String
     , lines : List DefinitionLine
     , error : Maybe String
     }
@@ -321,7 +320,7 @@ emptyExample =
 
 emptyDefinition : DefinitionState
 emptyDefinition =
-    { for = Nothing, form = "sugared", lines = [], error = Nothing }
+    { for = Nothing, lines = [], error = Nothing }
 
 
 defaultParams : Params
@@ -485,7 +484,7 @@ loadDetail db selected model =
     let
         cleared =
             -- drafts are kept per field, not per schema: another schema's form starts clean
-            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = { emptyDefinition | form = model.definition.form }, constraintForm = Nothing, drafts = Dict.empty }
+            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing, drafts = Dict.empty }
                 |> dropPending
                     (\p ->
                         case p of
@@ -537,7 +536,7 @@ loadTab db p model =
                 loadExample db name p.seed model
 
         ( OpenApi, Just name ) ->
-            if model.definition.for == Just ( name, model.definition.form ) then
+            if model.definition.for == Just name then
                 ( model, Cmd.none )
 
             else
@@ -582,9 +581,8 @@ loadDefinition db name model =
         [ ( "tag", E.string "Definition" )
         , ( "db", E.string db )
         , ( "schema", E.string name )
-        , ( "form", E.string definition.form )
         ]
-        (dropPending ((==) PDefinition) { model | definition = { definition | for = Just ( name, definition.form ), error = Nothing } })
+        (dropPending ((==) PDefinition) { model | definition = { definition | for = Just name, error = Nothing } })
 
 
 {-| After a change: everything on screen again, in place. The list reloads as many rows as
@@ -1013,7 +1011,6 @@ type Msg
     | ToggleUsers String
     | OpenLevel
     | OpenExampleAt (List String)
-    | SetDefinitionForm String
     | DeliverDefinition String
     | FocusSearch
     | Ignored
@@ -1230,18 +1227,6 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        SetDefinitionForm form ->
-            case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
-                ( Just db, Just name ) ->
-                    let
-                        definition =
-                            model.definition
-                    in
-                    loadDefinition db name { model | definition = { definition | form = form } }
-
-                _ ->
-                    ( model, Cmd.none )
-
         DeliverDefinition how ->
             case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
                 ( Just db, Just name ) ->
@@ -1249,7 +1234,6 @@ update msg model =
                         [ ( "tag", E.string "Definition" )
                         , ( "db", E.string db )
                         , ( "schema", E.string name )
-                        , ( "form", E.string model.definition.form )
                         , ( "deliver", E.string how )
                         ]
                         model
@@ -4101,27 +4085,9 @@ definitionView model =
             model.definition
     in
     column [ width fill, spacing 12 ]
-        [ wrappedRow [ spacing 24 ]
-            [ button [] (DeliverDefinition "download") "Download"
-            , Input.radioRow [ spacing 16 ]
-                { onChange = SetDefinitionForm
-                , selected = Just definition.form
-                , label = Input.labelLeft [ Font.color grey, Font.size 12, paddingEach { top = 4, bottom = 4, left = 0, right = 12 }, centerY ] (text "Form")
-                , options =
-                    [ Input.option "sugared" (text "Compact")
-                    , Input.option "core" (text "Core")
-                    ]
-                }
-            ]
+        [ button [] (DeliverDefinition "download") "Download"
         , paragraph [ Font.size 12, Font.color grey ]
-            [ text
-                (if definition.form == "core" then
-                    "As the importer reads it, one shape per kind"
-
-                 else
-                    "As the file writes it"
-                )
-            , text ", with each element it uses resolved: its item types merged. A comment names an element where its name would be lost, and where a primitive or an option set comes from."
+            [ text "As the file writes it, with each element it uses resolved: its item types merged. A comment names an element where its name would be lost, and where a primitive or an option set comes from."
             ]
         , case ( definition.error, definition.lines ) of
             ( Just err, _ ) ->

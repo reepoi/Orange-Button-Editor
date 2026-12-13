@@ -1,6 +1,6 @@
 (ns taxonomy.resolve
   "The OpenAPI tab's definition (design doc, Workspace UI, OpenAPI tab): a schema as the file
-  writes it, sugared or in the core form, with every $ref to an element replaced by that
+  writes it, with every $ref to an element replaced by that
   element's resolved definition, its item types merged. Other $refs, and parents, stay as
   written. Written as YAML whose comments name an inlined element where its name would be
   lost, and where a primitive or an option set comes from.
@@ -57,16 +57,16 @@
     (object ["properties" props])))
 
 (defn- primitive-part
-  "properties, required and oneOf of an element or item type, resolved over its lineage. When
-  sugared, an enumeration of one required primitive whose options constrain nothing else sits
-  under that primitive, as the sugared file writes it."
-  [mdl name notes sugared?]
+  "properties, required and oneOf of an element or item type, resolved over its lineage. An
+  enumeration of one required primitive whose options constrain nothing else sits under that
+  primitive, as the file writes it."
+  [mdl name notes]
   (let [{:keys [decls options]} (model/primitives mdl name)
         props (sort-by :prop (js/Array.from (.values decls)))
         array? (fn [field] (some #(and (= field (:prop %)) (= 1 (:is_array %))) props))
         top-fields (remove array? ["Value" "Unit"])
         enumerated (filterv #(get options %) top-fields)
-        nested (when (and sugared? (= 1 (count enumerated)))
+        nested (when (= 1 (count enumerated))
                  (let [f (first enumerated)]
                    (when (and (some #(and (= f (:prop %)) (= 1 (:required %))) props)
                               (every? #(zero? (count (js/Object.keys (model/option-constraints mdl name f (:const %)))))
@@ -126,8 +126,8 @@
                         [["x-ob-usage-tips" (text-or-nil (:usage_tips s))]])))
 
 (defn- element-body [ctx name]
-  (let [{:keys [mdl notes sugared?]} ctx
-        {:keys [pairs oneOf-note]} (primitive-part mdl name notes sugared?)
+  (let [{:keys [mdl notes]} ctx
+        {:keys [pairs oneOf-note]} (primitive-part mdl name notes)
         o (with-metadata (.get (:schemas mdl) name) "object" pairs)]
     (note! notes o "oneOf" oneOf-note)
     o))
@@ -174,14 +174,14 @@
 (defn- definition-data
   "The named schema's definition as JSON data"
   [ctx conn name]
-  (let [{:keys [mdl sugared?]} ctx
+  (let [{:keys [mdl]} ctx
         s (.get (:schemas mdl) name)]
     (if (= "element" (:kind s))
       (element-body ctx name)
       (let [core (export/schema-json conn name)
             required (fn [prop] (some #(and (= prop (:prop %)) (= 1 (:required %)))
                                       (js/Array.from (.values (:decls (model/primitives mdl name))))))
-            body (if sugared? (sugar/sugar-schema core required) core)]
+            body (sugar/sugar-schema core required)]
         (inlined (assoc ctx :members-in (when (= "object" (:kind s)) name)) body nil)))))
 
 ;; YAML with comments
@@ -243,12 +243,11 @@
 (defn definition-in
   "{:data :yaml :lines} for the named schema, from a model already read: its definition as
   JSON data, as commented YAML under the schema's name (as it would sit in
-  components.schemas), and as that text's lines split into [code comment link]. form is
-  \"sugared\" (the file's form) or \"core\"."
-  [conn mdl name form]
+  components.schemas), and as that text's lines split into [code comment link]."
+  [conn mdl name]
   (when-not (.get (:schemas mdl) name)
     (throw (js/Error. (str "no schema named " name))))
-  (let [ctx {:mdl mdl :notes (js/Map.) :members-of (js/Map.) :sugared? (not= "core" form)}
+  (let [ctx {:mdl mdl :notes (js/Map.) :members-of (js/Map.)}
         data (definition-data ctx conn name)
         out #js []
         _ (emit ctx (object [name data]) "" out)
@@ -259,5 +258,5 @@
 
 (defn definition-yaml
   "The named schema's definition as commented YAML"
-  ([conn name] (definition-yaml conn name "sugared"))
-  ([conn name form] (:yaml (definition-in conn (model/model conn) name form))))
+  [conn name]
+  (:yaml (definition-in conn (model/model conn) name)))

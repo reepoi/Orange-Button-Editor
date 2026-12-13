@@ -5,8 +5,8 @@
 <!-- at core/src/taxonomy/resolve.cljs from "(ns taxonomy.resolve" until "  (:require" -->
 @code core/src/taxonomy/resolve.cljs:1-9
 
-The OpenAPI tab shows a schema as the file writes it: compact by default, or
-in the core form (deck 01, Syntax sugar). Every `$ref` to an element is
+The OpenAPI tab shows a schema as the file writes it, in the compact form
+(deck 01, Syntax sugar). Every `$ref` to an element is
 replaced by that element's resolved definition, its item types merged into
 its primitives. Parents and `$ref`s to objects, arrays and item types stay as
 written, and link to their schema, so nothing nests and the text is short.
@@ -21,8 +21,9 @@ IdentifierTypeItemType`.
 @code core/src/taxonomy/resolve.cljs::definition-data
 
 An element is its resolved definition. Any other schema is its body from the
-exporter, sugared unless the core form is asked for, with its elements
-inlined.
+exporter, sugared, with its elements inlined. There is no core view: once its
+elements are resolved, a schema is in neither form, and Export gives the core
+form of the whole file.
 
 @code core/src/taxonomy/export.cljs::schema-json
 
@@ -46,8 +47,7 @@ element's empty texts are left out: there they say nothing.
 
 Each primitive's declaration, merged over the lineage, notes the item types
 that declare it. The options in effect are the narrowest set, and `oneOf`
-notes the item type that has it. In the compact form an enumeration of one
-required primitive, whose options constrain nothing else, sits under that
+notes the item type that has it. An enumeration of one required primitive, whose options constrain nothing else, sits under that
 primitive, as sugar writes it.
 
 @code core/src/taxonomy/model.cljs::primitives
@@ -90,19 +90,18 @@ which the app shows without parsing YAML.
 ## In the app {#app}
 
 <!-- at bridge/bridge.cljs from ";; the OpenAPI tab's definition" to "{:tag \"Definition\" :id id" -->
-@code bridge/bridge.cljs:193-203
+@code bridge/bridge.cljs:193-202
 
-The bridge answers from the cached model and the workspace's connection, in
-the form asked for; Copy and Download get the same text.
+The bridge answers from the cached model and the workspace's connection;
+Copy and Download get the same text.
 
 @code src/Main.elm::loadDefinition
 
-The tab asks for the selected schema in the chosen form.
+The tab asks for the selected schema.
 
 @code src/Main.elm::definitionView
 
-Download, the Compact or Core choice, which stays as the reader moves between
-schemas, and the code. The lines are plain HTML, not elm-ui rows.
+Download, a line on what the text is, and the code. The lines are plain HTML, not elm-ui rows.
 
 @code src/Main.elm::yamlLines
 
@@ -141,21 +140,21 @@ The icon is two overlapping bordered boxes, so it needs no SVG package.
 
 ## The text is the data {#tests}
 
-<!-- at core/test/taxonomy/resolve_test.cljs from "(test \"every schema's definition, in either form" until "(defn- definition-validator" -->
+<!-- at core/test/taxonomy/resolve_test.cljs from "(test \"every schema's definition reads back" until "(defn- definition-validator" -->
 @code core/test/taxonomy/resolve_test.cljs:21-28
 
-Every schema's text, in both forms, reads back as its data, so the comments
+Every schema's text reads back as its data, so the comments
 are only comments.
 
 <!-- at core/test/taxonomy/resolve_test.cljs from "(test \"definitions accept" until "(test \"only $refs to elements" -->
-@code core/test/taxonomy/resolve_test.cljs:46-61
+@code core/test/taxonomy/resolve_test.cljs:46-60
 
 With every schema replaced by its definition, every full example still
 validates, and what the file rejects is still rejected: an option the
 lineage does not offer, a unit's pattern, an option of an inlined member.
 
 <!-- at core/test/taxonomy/resolve_test.cljs from "(test \"only $refs to elements" until "(test \"a member's key drills" -->
-@code core/test/taxonomy/resolve_test.cljs:63-119
+@code core/test/taxonomy/resolve_test.cljs:62-107
 
-What is inlined and what stays a `$ref`, in both forms, and the comments for
+What is inlined and what stays a `$ref`, and the comments for
 an element, its options and an item type.

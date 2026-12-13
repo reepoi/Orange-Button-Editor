@@ -111,15 +111,13 @@ test("the OpenAPI tab shows the schema as the file writes it, with the elements 
   const value = yaml.locator("> div", { hasText: /^Value:  # from StringItemType/ }).first();
   expect(await value.locator("span").first().evaluate(e => getComputedStyle(e).color)).toBe("rgb(120, 60, 0)");
   expect(await value.locator(".comment").evaluate(e => getComputedStyle(e).color)).toBe("rgb(110, 119, 129)");
-  // the core form: the object's own part in an allOf
-  await page.getByRole("radio", { name: "Core" }).click();
-  await expect.poll(async () => (await lines()).slice(0, 5)).toEqual(
-    ["Address:", "description: Physical or Mailing address", "allOf:", "- type: object", "properties:"]);
-  // Download gives the form shown, with the comments
+  // no choice of form: the tab shows the file's own
+  expect(await page.getByRole("radio").count()).toBe(0);
+  // Download gives the same text, with the comments
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByText("Download").click()]);
   expect(download.suggestedFilename()).toBe("Address-openapi.yaml");
   const whole = fs.readFileSync(await download.path(), "utf8");
-  expect(whole).toMatch(/^Address:\n  description: Physical or Mailing address\n  allOf:\n  - type: object\n/);
+  expect(whole).toMatch(/^Address:\n  description: Physical or Mailing address\n  type: object\n  properties:\n/);
   expect(whole).toContain("# from StringItemType");
 });
 
@@ -128,17 +126,13 @@ test("in the OpenAPI tab a $ref goes to its schema, and a member's key drills in
   const yaml = page.locator("#definition");
   const lines = () => yaml.evaluate(e => [...e.children].map(l => l.textContent));
   await yaml.getByText("Firmware:").waitFor();
-  await page.getByRole("radio", { name: "Core" }).click();
-  await yaml.getByText("- type: object").waitFor();
-  // the parent stays a $ref, and goes to Device, in the form chosen
+  // the parent stays a $ref, and goes to Device
   await yaml.locator(".link", { hasText: "'#/components/schemas/Device'" }).click();
   await page.waitForURL(/s=Device(&|$)/);
   expect(page.url()).toContain("tab=openapi");
-  await expect.poll(async () => (await lines()).slice(0, 4)).toEqual(
+  await expect.poll(async () => (await lines()).slice(0, 3)).toEqual(
     ["Device:", "description: A singular instance of a Product, usually with a serial number or other unique identifier.",
-     "allOf:", "- type: object"]);
-  await page.getByRole("radio", { name: "Compact" }).click();
-  await expect.poll(async () => (await lines())[2]).toBe("type: object");
+     "type: object"]);
   // a member's key drills into it, as a member of its object, and the tab stays open
   await yaml.locator(".link", { hasText: /^DeviceID$/ }).click();
   await page.waitForURL(/s=DeviceID/);

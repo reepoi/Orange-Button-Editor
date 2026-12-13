@@ -58,7 +58,7 @@ text instead.
 
 @code e2e/browse.spec.mjs
 
-`browse`: opening, searching, tabs (the OpenAPI tab's comments, colours, forms and links, and the code box, too), drilling, paging, export in either form, a local file
+`browse`: opening, searching, tabs (the OpenAPI tab's comments, colours and links, and the code box, too), drilling, paging, export in either form, a local file
 and a full example (deck 05).
 
 @code e2e/edit.spec.mjs

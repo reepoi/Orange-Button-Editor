@@ -190,10 +190,9 @@
                           (download! text (str (.-schema req) "-example.json") "application/json"))
                         {:tag "Delivered" :id id})
                       {:tag "Example" :id id :value (:value r) :collapsed (:collapsed r)}))
-        ;; the OpenAPI tab's definition, in the sugared or the core form
+        ;; the OpenAPI tab's definition
         "Definition" (let [w (workspace db)
-                           r (resolve/definition-in (:conn w) (taxonomy-model w) (.-schema req)
-                                                    (or (.-form req) "sugared"))
+                           r (resolve/definition-in (:conn w) (taxonomy-model w) (.-schema req))
                            deliver (.-deliver req)]
                        (if deliver
                          (do (if (= "copy" deliver)

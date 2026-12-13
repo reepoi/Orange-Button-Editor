@@ -104,13 +104,13 @@
           (ok! {:tag "AddReference" :parent (id "TestPart") :relation "anyOf" :child (id "TestPedal")})
           (ok! {:tag "CreateSchema" :name "TestFrontPart" :kind "object" :references [{:relation "allOf" :child (id "TestPart")}]})
           (let [mdl (model/model db)
-                data (:data (resolve/definition-in db mdl "TestPart" "sugared"))]
+                data (:data (resolve/definition-in db mdl "TestPart"))]
             ;; the OpenAPI tab shows the variants as the file writes them
             (assert/deepEqual (js/Object.keys data) ["description" "type" "properties" "anyOf" "x-ob-usage-tips"])
             (assert/deepEqual (.-anyOf data) [{"$ref" "#/components/schemas/TestPedal"}
                                               {"$ref" "#/components/schemas/TestWheel"}])
             ;; an object inheriting it shows its parent, not the inherited variants
-            (assert/deepEqual (js/Object.keys (:data (resolve/definition-in db mdl "TestFrontPart" "sugared")))
+            (assert/deepEqual (js/Object.keys (:data (resolve/definition-in db mdl "TestFrontPart")))
                               ["description" "type" "allOf" "properties" "x-ob-usage-tips"])
             ;; examples: valid, each with the members of one variant
             (let [valid? (validator db)
