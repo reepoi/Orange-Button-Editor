@@ -30,10 +30,11 @@ import Search
 import Set exposing (Set)
 import Task
 import Taxonomy as T
+import Time
 import Url exposing (Url)
 
 
-main : Program () Model Msg
+main : Program D.Value Model Msg
 main =
     Browser.application
         { init = init
@@ -57,6 +58,7 @@ type alias Workspace =
     , redo : Int
     , changed : List String
     , changeCount : Int
+    , origin : Maybe { commit : String, path : String }
     }
 
 
@@ -91,6 +93,9 @@ type Purpose
     | PSuggestMore SuggestFor
     | PDialogUsers
     | PClose
+    | PSignIn
+    | PSignOut
+    | PSave
 
 
 {-| What to do once an edit is applied, or where to show why it was not -}
@@ -190,7 +195,19 @@ type Dialog
     = RenameDialog { name : String, text : String, users : Maybe (List T.User), error : Maybe String }
     | DeleteDialog { name : String, users : Maybe (List T.User), error : Maybe String }
     | CloseWorkspaceDialog { db : String, title : String, changes : Int }
+    | SignInDialog { token : String, error : Maybe String, checking : Bool, thenSave : Bool }
+    | SaveDialog SaveForm
     | NewDialog NewSchema
+
+
+{-| Saving a workspace to GitHub as a pull request (design doc, GitHub integration) -}
+type alias SaveForm =
+    { branch : String
+    , title : String
+    , saving : Bool
+    , error : Maybe String
+    , saved : Maybe { url : String, number : Int, repo : String, branch : String }
+    }
 
 
 type alias NewSchema =
@@ -297,6 +314,8 @@ type alias Model =
     , confirmRevert : Maybe (List Int)
     , constraintForm : Maybe ConstraintForm
     , exportMenu : Bool
+    , taxonomyRepo : String
+    , gitHub : Maybe { login : String, name : String }
     }
 
 
@@ -330,8 +349,8 @@ defaultParams =
     { q = "", selected = Nothing, tab = Details, seed = 1, changes = False }
 
 
-init : () -> Url -> Nav.Key -> ( Model, Cmd Msg )
-init _ url key =
+init : D.Value -> Url -> Nav.Key -> ( Model, Cmd Msg )
+init flags url key =
     sync Nothing
         { key = key
         , route = Route.fromUrl url
@@ -360,6 +379,8 @@ init _ url key =
         , confirmRevert = Nothing
         , constraintForm = Nothing
         , exportMenu = False
+        , taxonomyRepo = D.decodeValue (D.field "taxonomyRepo" D.string) flags |> Result.withDefault "reepoi/Orange-Button-Taxonomy"
+        , gitHub = Nothing
         }
 
 
@@ -421,6 +442,64 @@ currentParams model =
 currentWorkspace : Model -> Maybe Workspace
 currentWorkspace model =
     currentDb model |> Maybe.andThen (\db -> Dict.get db model.workspaces)
+
+
+{-| A moment as yyyymmdd-hhmm in UTC, which makes a branch name unlikely to be taken -}
+stamp : Time.Posix -> String
+stamp t =
+    let
+        two n =
+            String.padLeft 2 '0' (String.fromInt n)
+
+        month =
+            case Time.toMonth Time.utc t of
+                Time.Jan -> 1
+                Time.Feb -> 2
+                Time.Mar -> 3
+                Time.Apr -> 4
+                Time.May -> 5
+                Time.Jun -> 6
+                Time.Jul -> 7
+                Time.Aug -> 8
+                Time.Sep -> 9
+                Time.Oct -> 10
+                Time.Nov -> 11
+                Time.Dec -> 12
+    in
+    String.fromInt (Time.toYear Time.utc t)
+        ++ two month
+        ++ two (Time.toDay Time.utc t)
+        ++ "-"
+        ++ two (Time.toHour Time.utc t)
+        ++ two (Time.toMinute Time.utc t)
+
+
+isOpeningSource : Source -> Model -> Bool
+isOpeningSource source model =
+    Dict.values model.pending |> List.any ((==) (POpen source (sourceTitle model source)))
+
+
+{-| A workspace's title in its tab: main, or owner:branch for a fork (design doc, Workspaces) -}
+gitHubTitle : Model -> { owner : String, repo : String, ref : String } -> String
+gitHubTitle model g =
+    if g.owner ++ "/" ++ g.repo == model.taxonomyRepo then
+        g.ref
+
+    else if Just g.repo == List.head (List.drop 1 (String.split "/" model.taxonomyRepo)) then
+        g.owner ++ ":" ++ g.ref
+
+    else
+        g.owner ++ "/" ++ g.repo ++ ":" ++ g.ref
+
+
+sourceTitle : Model -> Source -> String
+sourceTitle model source =
+    case source of
+        GitHub g ->
+            gitHubTitle model g
+
+        _ ->
+            ""
 
 
 isOpening : Model -> Bool
@@ -971,6 +1050,16 @@ sync old model =
                         , Nav.replaceUrl model.key "/"
                         )
 
+                    GitHub g ->
+                        if isOpeningSource source model then
+                            ( model, Cmd.none )
+
+                        else
+                            openSource source
+                                (gitHubTitle model g)
+                                (E.object [ ( "kind", E.string "github" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "ref", E.string g.ref ) ])
+                                model
+
             else
                 ( if oldP == Nothing then
                     { model | trail = [] }
@@ -1053,6 +1142,16 @@ type Msg
     | OpenBundled
     | PickFile
     | CloseWorkspace String
+    | OpenGitHubMain
+    | OpenSignIn
+    | SetToken String
+    | SignIn
+    | SignOut
+    | OpenSave
+    | SaveFormAt Time.Posix
+    | SetSaveBranch String
+    | SetSaveTitle String
+    | SaveToGitHub
     | FilePicked File
     | FileRead String String
     | SearchChanged String
@@ -1136,6 +1235,104 @@ update msg model =
                             ( model, Cmd.none )
 
                 Err _ ->
+                    ( model, Cmd.none )
+
+        OpenGitHubMain ->
+            case String.split "/" model.taxonomyRepo of
+                [ owner, repo ] ->
+                    ( model, Nav.pushUrl model.key (Route.toString (InWorkspace (GitHub { owner = owner, repo = repo, ref = "main" }) defaultParams)) )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        OpenSignIn ->
+            ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, thenSave = False }) }, Cmd.none )
+
+        SetToken token ->
+            case model.dialog of
+                Just (SignInDialog d) ->
+                    ( { model | dialog = Just (SignInDialog { d | token = token, error = Nothing }) }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SignIn ->
+            case model.dialog of
+                Just (SignInDialog d) ->
+                    if String.trim d.token == "" then
+                        ( { model | dialog = Just (SignInDialog { d | error = Just "Paste a token first." }) }, Cmd.none )
+
+                    else
+                        send PSignIn
+                            [ ( "tag", E.string "SignIn" ), ( "token", E.string d.token ) ]
+                            { model | dialog = Just (SignInDialog { d | checking = True, error = Nothing }) }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SignOut ->
+            send PSignOut [ ( "tag", E.string "SignOut" ) ] { model | gitHub = Nothing }
+
+        OpenSave ->
+            if model.gitHub == Nothing then
+                ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, thenSave = True }) }, Cmd.none )
+
+            else
+                ( model, Task.perform SaveFormAt Time.now )
+
+        SaveFormAt now ->
+            ( { model
+                | dialog =
+                    Just
+                        (SaveDialog
+                            { branch = "taxonomy-edits-" ++ stamp now
+                            , title =
+                                case Maybe.map .log model.changes of
+                                    Just [ only ] ->
+                                        only
+
+                                    _ ->
+                                        "Update the taxonomy"
+                            , saving = False
+                            , error = Nothing
+                            , saved = Nothing
+                            }
+                        )
+              }
+            , Cmd.none
+            )
+
+        SetSaveBranch branch ->
+            case model.dialog of
+                Just (SaveDialog d) ->
+                    ( { model | dialog = Just (SaveDialog { d | branch = branch, error = Nothing }) }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SetSaveTitle title ->
+            case model.dialog of
+                Just (SaveDialog d) ->
+                    ( { model | dialog = Just (SaveDialog { d | title = title, error = Nothing }) }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SaveToGitHub ->
+            case ( model.dialog, currentDb model ) of
+                ( Just (SaveDialog d), Just db ) ->
+                    if String.trim d.branch == "" || String.trim d.title == "" then
+                        ( { model | dialog = Just (SaveDialog { d | error = Just "The branch and the title cannot be empty." }) }, Cmd.none )
+
+                    else if d.saving || d.saved /= Nothing then
+                        ( model, Cmd.none )
+
+                    else
+                        send PSave
+                            [ ( "tag", E.string "Save" ), ( "db", E.string db ), ( "branch", E.string d.branch ), ( "title", E.string d.title ) ]
+                            { model | dialog = Just (SaveDialog { d | saving = True, error = Nothing }) }
+
+                _ ->
                     ( model, Cmd.none )
 
         CloseWorkspace db ->
@@ -1620,6 +1817,12 @@ update msg model =
                 Just (CloseWorkspaceDialog d) ->
                     closeWorkspace d.db { model | dialog = Nothing }
 
+                Just (SignInDialog _) ->
+                    update SignIn model
+
+                Just (SaveDialog _) ->
+                    update SaveToGitHub model
+
                 Just (NewDialog d) ->
                     let
                         references =
@@ -1854,6 +2057,12 @@ rejected after err model =
 
                 CloseWorkspaceDialog r ->
                     CloseWorkspaceDialog r
+
+                SignInDialog r ->
+                    SignInDialog { r | error = Just err, checking = False }
+
+                SaveDialog r ->
+                    SaveDialog { r | error = Just err, saving = False }
     in
     case after of
         AfterDraft key ->
@@ -2067,6 +2276,22 @@ respond purpose tag value model =
             PChanges ->
                 ( { model | changesError = Just err }, Cmd.none )
 
+            PSignIn ->
+                case model.dialog of
+                    Just (SignInDialog d) ->
+                        ( { model | dialog = Just (SignInDialog { d | checking = False, error = Just err }) }, Cmd.none )
+
+                    _ ->
+                        ( { model | error = Just err }, Cmd.none )
+
+            PSave ->
+                case model.dialog of
+                    Just (SaveDialog d) ->
+                        ( { model | dialog = Just (SaveDialog { d | saving = False, error = Just err }) }, Cmd.none )
+
+                    _ ->
+                        ( { model | error = Just ("Could not save to GitHub: " ++ err) }, Cmd.none )
+
             _ ->
                 ( { model | status = Nothing, error = Just err }, Cmd.none )
 
@@ -2082,7 +2307,17 @@ respond purpose tag value model =
                             | status = Nothing
                             , workspaces =
                                 Dict.insert (Route.dbName source)
-                                    { source = source, title = title, problems = problemsByName problems, undo = 0, redo = 0, changed = [], changeCount = 0 }
+                                    { source = source
+                                    , title = title
+                                    , problems = problemsByName problems
+                                    , undo = 0
+                                    , redo = 0
+                                    , changed = []
+                                    , changeCount = 0
+                                    , origin =
+                                        D.decodeValue (D.map2 (\c f -> { commit = c, path = f }) (D.field "commit" D.string) (D.field "path" D.string)) value
+                                            |> Result.toMaybe
+                                    }
                                     model.workspaces
                         }
                 in
@@ -2180,6 +2415,49 @@ respond purpose tag value model =
 
             PClose ->
                 ( model, Cmd.none )
+
+            PSignOut ->
+                ( model, Cmd.none )
+
+            PSignIn ->
+                let
+                    user =
+                        D.decodeValue (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string)) value
+                            |> Result.toMaybe
+
+                    thenSave =
+                        case model.dialog of
+                            Just (SignInDialog d) ->
+                                d.thenSave
+
+                            _ ->
+                                False
+                in
+                if thenSave then
+                    ( { model | gitHub = user, dialog = Nothing }, Task.perform SaveFormAt Time.now )
+
+                else
+                    ( { model | gitHub = user, dialog = Nothing }, Cmd.none )
+
+            PSave ->
+                let
+                    saved =
+                        D.decodeValue
+                            (D.map4 (\u n r b -> { url = u, number = n, repo = r, branch = b })
+                                (D.field "url" D.string)
+                                (D.field "number" D.int)
+                                (D.field "repo" D.string)
+                                (D.field "branch" D.string)
+                            )
+                            value
+                            |> Result.toMaybe
+                in
+                case model.dialog of
+                    Just (SaveDialog d) ->
+                        ( { model | dialog = Just (SaveDialog { d | saving = False, saved = saved }) }, Cmd.none )
+
+                    _ ->
+                        ( model, Cmd.none )
 
             PDialogUsers ->
                 let
@@ -2485,12 +2763,27 @@ topBar model =
                     Just ws ->
                         [ historyButton Undo "Undo" ws.undo
                         , historyButton Redo "Redo" ws.redo
+                        , if ws.changeCount > 0 then
+                            button [] OpenSave "Save to GitHub…"
+
+                          else
+                            none
                         , exportButtons model
                         ]
 
                     Nothing ->
                         []
                )
+            ++ [ case model.gitHub of
+                    Just user ->
+                        row [ spacing 8 ]
+                            [ el [ Font.color grey, htmlAttribute (Html.Attributes.id "signed-in-as") ] (text ("@" ++ user.login))
+                            , button [] SignOut "Sign out"
+                            ]
+
+                    Nothing ->
+                        button [] OpenSignIn "Sign in to GitHub"
+               ]
         )
 
 
@@ -2628,9 +2921,10 @@ home model =
     column [ centerX, paddingXY 24 60, spacing 20, width (fill |> maximum 640) ]
         [ el [ Font.size 26, Font.bold ] (text "Orange Button Taxonomy Editor")
         , paragraph [ Font.color grey ]
-            [ text "Browse and edit the Orange Button taxonomy. Open the taxonomy that comes with the editor, or a taxonomy file of your own. Everything stays in this browser tab." ]
+            [ text "Browse and edit the Orange Button taxonomy. Open the taxonomy that comes with the editor, main from GitHub, or a taxonomy file of your own. Edits stay in this browser tab until you export them or save them to GitHub as a pull request." ]
         , row [ spacing 12 ]
             [ button [ Background.color orange, Font.color (rgb 1 1 1), Border.color orange ] OpenBundled "Open Master-OB-OpenAPI.yaml"
+            , button [] OpenGitHubMain ("Open main from " ++ model.taxonomyRepo)
             , button [] PickFile "Open a file…"
             ]
         , el [ Font.color grey ] (text (Maybe.withDefault "" model.status))
@@ -3008,6 +3302,12 @@ overview ws =
             )
         , el [ Font.family [ Font.monospace ] ] (text "problems")
         , text " to list the schemas that have them."
+        , case ( ws.source, ws.origin ) of
+            ( GitHub g, Just o ) ->
+                text (" Opened from " ++ o.path ++ " in " ++ g.owner ++ "/" ++ g.repo ++ " at " ++ g.ref ++ " (" ++ String.left 7 o.commit ++ ").")
+
+            _ ->
+                none
         ]
 
 
@@ -3961,6 +4261,65 @@ dialogBody model dialog =
             , dialogError d.error
             , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color (rgb 1 1 1), Border.color red ] ConfirmDialog "Delete" ]
             ]
+
+        SignInDialog d ->
+            [ el [ Font.size 18, Font.bold ] (text "Sign in to GitHub")
+            , paragraph []
+                [ text "Paste a personal access token. The editor keeps it in this browser tab's memory only: it is gone when the page reloads or you sign out." ]
+            , paragraph [ Font.color grey, Font.size 12 ]
+                [ text ("A fine-grained token needs access to " ++ model.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
+                , newTabLink [ Font.color orange ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
+                ]
+            , Input.currentPassword [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), htmlAttribute (Html.Attributes.id "github-token"), onKey "Enter" SignIn ]
+                { onChange = SetToken, text = d.token, placeholder = Just (Input.placeholder [] (text "github_pat_…")), label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Token"), show = False }
+            , dialogError d.error
+            , row [ spacing 8, alignRight ]
+                [ button [] CloseDialog "Cancel"
+                , if d.checking then
+                    el [ paddingXY 10 5, Font.color grey ] (text "Checking…")
+
+                  else
+                    primaryButton SignIn "Sign in"
+                ]
+            ]
+
+        SaveDialog d ->
+            case d.saved of
+                Just saved ->
+                    [ el [ Font.size 18, Font.bold ] (text "Saved to GitHub")
+                    , paragraph []
+                        [ text "Opened "
+                        , newTabLink [ Font.color orange, htmlAttribute (Html.Attributes.id "pull-request-link") ] { url = saved.url, label = text ("pull request #" ++ String.fromInt saved.number) }
+                        , text (". The branch " ++ saved.branch ++ " in " ++ saved.repo ++ " holds the change.")
+                        ]
+                    , row [ spacing 8, alignRight ] [ primaryButton CloseDialog "Done" ]
+                    ]
+
+                Nothing ->
+                    [ el [ Font.size 18, Font.bold ] (text "Save to GitHub")
+                    , paragraph []
+                        [ text
+                            ("The workspace is committed as Master-OB-OpenAPI.yaml on a new branch, in "
+                                ++ model.taxonomyRepo
+                                ++ " if you can write to it, or else in your fork, and a pull request is opened against "
+                                ++ model.taxonomyRepo
+                                ++ ". Its description is the change log."
+                            )
+                        ]
+                    , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-branch") ]
+                        { onChange = SetSaveBranch, text = d.branch, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Branch") }
+                    , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-title"), onKey "Enter" SaveToGitHub ]
+                        { onChange = SetSaveTitle, text = d.title, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Title, of the pull request and the commit") }
+                    , dialogError d.error
+                    , row [ spacing 8, alignRight ]
+                        [ button [] CloseDialog "Cancel"
+                        , if d.saving then
+                            el [ paddingXY 10 5, Font.color grey ] (text "Saving…")
+
+                          else
+                            primaryButton SaveToGitHub "Save"
+                        ]
+                    ]
 
         CloseWorkspaceDialog d ->
             [ el [ Font.size 18, Font.bold ] (text ("Close " ++ d.title ++ "?"))

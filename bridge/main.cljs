@@ -1,12 +1,13 @@
 (ns main
   "Starts the Elm app and connects its ports to the bridge."
   (:require ["../src/Main.elm" :refer [Elm]]
-            [bridge :as bridge]))
+            [bridge :as bridge]
+            [github :as github]))
 
 (js/window.addEventListener "beforeunload"
                             (fn [e] (when (bridge/unsaved?) (.preventDefault e))))
 
-(let [app (.init (.-Main Elm))]
+(let [app (.init (.-Main Elm) #js {:flags #js {:taxonomyRepo github/taxonomy-repo}})]
   (.subscribe (.. app -ports -toBridge)
               (fn [req]
                 (.then (bridge/handle req)

@@ -11,13 +11,14 @@
             ["../core/out/taxonomy/checks.mjs" :as checks]
             ["../core/out/taxonomy/diff.mjs" :as diff]
             ["../core/out/taxonomy/changelog.mjs" :as changelog]
+            [github :as github]
             ["../Master-OB-OpenAPI.yaml?url$default" :as bundled-url]))
 
 (def ^:private workspaces
-  "db name -> {:conn :text :base :model}: the workspace's database, the text it was opened
-  from, that text imported again as the base its changes are measured against (made on first
-  use), and the taxonomy read into maps for examples and resolved definitions, kept until the
-  next edit"
+  "db name -> {:conn :text :base :model :github}: the workspace's database, the text it was
+  opened from, that text imported again as the base its changes are measured against (made on
+  first use), the taxonomy read into maps for examples and resolved definitions, kept until
+  the next edit, and for a GitHub source the repository and commit it came from"
   (js/Map.))
 
 (defn- workspace [db]
@@ -42,10 +43,21 @@
         (aset w "model" m)
         m)))
 
-(defn ^:async source-text [source]
+(defn ^:async source-text
+  "{:text} for a source, and for a GitHub one :github {:repo :sha :path} too"
+  [source]
   (case (.-kind source)
-    "text" (.-text source)
-    "bundled" (js-await (.text (js-await (js/fetch bundled-url))))))
+    "text" {:text (.-text source)}
+    "bundled" {:text (js-await (.text (js-await (js/fetch bundled-url))))}
+    "github" (let [{:keys [text sha path]} (js-await (github/open-text (.-owner source) (.-repo source) (.-ref source)))]
+               {:text text :github {:repo (str (.-owner source) "/" (.-repo source)) :sha sha :path path}})))
+
+(defn- pull-request-body
+  "The pull request's description: the change log, as the Changes view shows it"
+  [log]
+  (str "## Changes\n\n"
+       (if (seq log) (.join (.map log #(str "- " %)) "\n") "No changes to the schemas.")
+       "\n\n---\nSaved from the Orange Button Taxonomy Editor.\n"))
 
 (defn- history
   "How many edits can be undone and redone"
@@ -151,13 +163,32 @@
         db (.-db req)]
     (try
       (case (.-tag req)
-        "Open" (let [text (js-await (source-text (.-source req)))
-                     result (js-await (import/import-yaml text))]
+        "Open" (let [{:keys [text github]} (js-await (source-text (.-source req)))
+                     result (try (js-await (import/import-yaml text))
+                                 (catch :default e
+                                   (throw (if (and github (.endsWith (:path github) ".json"))
+                                            (js/Error. (str (:repo github) " holds only " (:path github)
+                                                            ", which is not in the form the editor reads (" (.-message e)
+                                                            "). Open the bundled file and save it to GitHub to add "
+                                                            github/taxonomy-file " beside it."))
+                                            e))))]
                  (when-let [old (.get workspaces db)]
                    (.close (:conn old))
                    (some-> (:base old) .close))
-                 (.set workspaces db {:conn (:db result) :text text :base nil :model nil})
-                 {:tag "Opened" :id id :problems (:problems result)})
+                 (.set workspaces db {:conn (:db result) :text text :base nil :model nil :github github})
+                 {:tag "Opened" :id id :problems (:problems result)
+                  :commit (:sha github) :path (:path github)})
+        "SignIn" (let [user (js-await (github/sign-in! (.-token req)))]
+                   (assoc user :tag "SignedIn" :id id))
+        "SignOut" (do (github/sign-out!) {:tag "SignedOut" :id id})
+        "Save" (let [w (workspace db)
+                     {:keys [log]} (js-await (changes w))
+                     r (js-await (github/save! {:text (export/export-yaml (:conn w) "sugared")
+                                                :branch (.trim (.-branch req))
+                                                :title (.trim (.-title req))
+                                                :body (pull-request-body log)
+                                                :from (:github w)}))]
+                 (assoc r :tag "Saved" :id id))
         "Close" (do (when-let [w (.get workspaces db)]
                       (.close (:conn w))
                       (some-> (:base w) .close))

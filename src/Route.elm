@@ -18,12 +18,13 @@ type Route
     | NotFound
 
 
-{-| Where a workspace's file came from. GitHub sources come with sign-in; until then the
-file bundled with the app stands in for main.
+{-| Where a workspace's file came from: the file bundled with the app, a file read from disk,
+or a branch, tag or commit of a GitHub repository (design doc, Workspace UI, Navigation)
 -}
 type Source
     = Bundled
     | Local Int
+    | GitHub { owner : String, repo : String, ref : String }
 
 
 type Tab
@@ -51,6 +52,9 @@ dbName source =
         Local n ->
             "local-" ++ String.fromInt n
 
+        GitHub g ->
+            "gh:" ++ g.owner ++ "/" ++ g.repo ++ "@" ++ g.ref
+
 
 tabs : List ( String, Tab )
 tabs =
@@ -69,15 +73,37 @@ params =
 
 fromUrl : Url -> Route
 fromUrl url =
-    Parser.parse
-        (Parser.oneOf
-            [ Parser.map Home Parser.top
-            , Parser.map (InWorkspace Bundled) (Parser.s "bundled" <?> params)
-            , Parser.map (\n p -> InWorkspace (Local n) p) (Parser.s "local" </> Parser.int <?> params)
-            ]
-        )
-        url
-        |> Maybe.withDefault NotFound
+    case gitHubSource url.path of
+        Just source ->
+            -- the ref can hold slashes (feature/x), which Url.Parser cannot match, so only the
+            -- query is parsed by it
+            Parser.parse (Parser.map (InWorkspace source) (Parser.top <?> params)) { url | path = "/" }
+                |> Maybe.withDefault NotFound
+
+        Nothing ->
+            Parser.parse
+                (Parser.oneOf
+                    [ Parser.map Home Parser.top
+                    , Parser.map (InWorkspace Bundled) (Parser.s "bundled" <?> params)
+                    , Parser.map (\n p -> InWorkspace (Local n) p) (Parser.s "local" </> Parser.int <?> params)
+                    ]
+                )
+                url
+                |> Maybe.withDefault NotFound
+
+
+{-| /gh/{owner}/{repo}/tree/{ref}, where the ref is the rest of the path -}
+gitHubSource : String -> Maybe Source
+gitHubSource path =
+    case List.filter ((/=) "") (String.split "/" path) of
+        "gh" :: owner :: repo :: "tree" :: (_ :: _ as ref) ->
+            Maybe.map3 (\o r f -> GitHub { owner = o, repo = r, ref = f })
+                (Url.percentDecode owner)
+                (Url.percentDecode repo)
+                (Url.percentDecode (String.join "/" ref))
+
+        _ ->
+            Nothing
 
 
 toString : Route -> String
@@ -98,6 +124,9 @@ toString route =
 
                         Local n ->
                             [ "local", String.fromInt n ]
+
+                        GitHub g ->
+                            [ "gh", g.owner, g.repo, "tree" ] ++ String.split "/" g.ref
 
                 tabName =
                     tabs |> List.filter (\( _, t ) -> t == p.tab) |> List.map Tuple.first |> List.head

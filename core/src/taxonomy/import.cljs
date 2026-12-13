@@ -85,9 +85,11 @@
   (.exec conn (.-import_sql sql))
   (let [problems (db/rows conn "SELECT rule, name, detail FROM temp.import_problem")]
     (when (seq problems)
+      ;; the first few name the trouble; a file in another format can have hundreds
       (throw (ex-info (str "The file cannot be imported: "
-                           (.join (mapv #(str (:name %) " (" (:rule %) ": " (:detail %) ")") problems)
-                                  "; "))
+                           (.join (mapv #(str (:name %) " (" (:rule %) ": " (:detail %) ")") (take 5 problems))
+                                  "; ")
+                           (when (> (count problems) 5) (str "; and " (- (count problems) 5) " more")))
                       {:problems problems}))))
   (doseq [{:keys [id name kind body]}
           (db/rows conn (str "SELECT s.id, s.name, s.kind, r.body FROM schema s "

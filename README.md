@@ -30,6 +30,23 @@ them exactly.
 
 While working on the bridge, run `npx squint watch` next to `npm run dev`.
 
+### GitHub
+
+The editor opens the taxonomy from GitHub (`/gh/{owner}/{repo}/tree/{ref}`) and saves a
+workspace as a pull request, calling GitHub's REST API from the browser. Sign in with a
+personal access token, which the editor keeps in memory only: a fine-grained one with
+Contents and Pull requests set to Read and write on the taxonomy repository (or your fork of
+it), or a classic one with the `public_repo` scope.
+
+The taxonomy repository is where main opens from and pull requests are opened against. It
+is set at build time, and defaults to a fork for testing:
+
+```bash
+VITE_TAXONOMY_REPO=Open-Orange-Button/Orange-Button-Taxonomy npm run build
+```
+
+The browser tests answer for GitHub themselves (`e2e/github.spec.mjs`), so they never call it.
+
 ## Docker Setup
 
 Clone the repo to your local directory

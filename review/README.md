@@ -18,6 +18,7 @@ and moving through it shows each slide's code beside it.
 | `09-search` | the search language, pills and completions |
 | `10-browser-tests` | the Playwright tests |
 | `11-resolved-definition` | the OpenAPI tab: a schema as the file writes it, its elements resolved, with comments on where parts come from |
+| `12-github` | GitHub: a pasted token, opening a branch, saving as a pull request |
 
 Most anchors name their code (`src/Main.elm::update.SearchKey`,
 `bridge/bridge.cljs::revert!`), so they follow it as it moves. This needs the treesitter

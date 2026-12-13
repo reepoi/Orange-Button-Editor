@@ -90,7 +90,7 @@ which the app shows without parsing YAML.
 ## In the app {#app}
 
 <!-- at bridge/bridge.cljs from ";; the OpenAPI tab's definition" to "{:tag \"Definition\" :id id" -->
-@code bridge/bridge.cljs:193-202
+@code bridge/bridge.cljs:224-233
 
 The bridge answers from the cached model and the workspace's connection;
 Copy and Download get the same text.
