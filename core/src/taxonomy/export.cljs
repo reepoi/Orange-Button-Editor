@@ -131,17 +131,19 @@
     (when (and (some? parent) (= "object" (js/typeof parent)))
       (aset parent (last segments) value))))
 
-(def ^:private reference-query
-  "References in export order (see the reference order rules)"
-  "SELECT r.parent_id, r.relation, c.name AS child
+(defn- reference-query
+  "References in export order (see the reference order rules), of every schema or of one"
+  [where]
+  (str "SELECT r.parent_id, r.relation, c.name AS child
    FROM schema_reference r
    JOIN schema p ON p.id = r.parent_id
    JOIN schema c ON c.id = r.child_id
    LEFT JOIN fixed_item_type f ON f.name = c.name
+   " where "
    ORDER BY r.parent_id, r.relation,
      CASE WHEN p.kind <> 'element' THEN 1
           WHEN f.role = 'basic' THEN 0 WHEN f.role = 'time_interval' THEN 2 ELSE 1 END,
-     c.name")
+     c.name"))
 
 (defn- info-in-order
   "info with its keys in a fixed order: version, title, description, then any others by name"
@@ -154,7 +156,7 @@
 (defn document
   "The taxonomy as JSON data in the core form, keys in canonical order."
   [conn]
-  (let [refs (group-by-id (db/rows conn reference-query) "parent_id")
+  (let [refs (group-by-id (db/rows conn (reference-query "")) "parent_id")
         props (group-by-id (db/rows conn "SELECT * FROM item_type_property ORDER BY item_type_id, prop")
                            "item_type_id")
         options (group-by-id (db/rows conn "SELECT * FROM enum_option ORDER BY schema_id, field, const")
@@ -178,6 +180,22 @@
                           (for [k (js/Object.keys meta) :when (not (contains? #{"openapi" "info"} k))]
                             [k (get meta k)])
                           [["components" (object ["schemas" schemas])]]))))
+
+(defn schema-json
+  "One schema's body in the core form, as the export writes it, or nil when there is none
+  of that name"
+  [conn name]
+  (when-let [s (first (db/rows conn "SELECT * FROM schema WHERE name = ?" [name]))]
+    (let [id (:id s)
+          of (fn [sql] (db/rows conn sql [id]))
+          body (schema-body s
+                            (of (reference-query "WHERE r.parent_id = ?"))
+                            (of "SELECT * FROM item_type_property WHERE item_type_id = ? ORDER BY prop")
+                            (of "SELECT * FROM enum_option WHERE schema_id = ? ORDER BY field, const")
+                            (of "SELECT * FROM enum_option_prop WHERE schema_id = ? ORDER BY field, const, prop"))]
+      (doseq [u (of "SELECT * FROM unmodelled WHERE schema_id = ? ORDER BY json_path")]
+        (merge-unmodelled! body (:json_path u) (js/JSON.parse (:value u))))
+      body)))
 
 (defn export-yaml
   "The taxonomy as YAML text: the canonical, sugared form, or the core form when form is

@@ -190,16 +190,17 @@
                           (download! text (str (.-schema req) "-example.json") "application/json"))
                         {:tag "Delivered" :id id})
                       {:tag "Example" :id id :value (:value r) :collapsed (:collapsed r)}))
-        ;; the same for the resolved definition: depth null is all of it, for Copy and Download
-        "Definition" (let [r (resolve/resolved-in (taxonomy-model (workspace db)) (.-schema req) (.-depth req)
-                                                  (or (.-open req) []))
+        ;; the OpenAPI tab's definition, in the sugared or the core form
+        "Definition" (let [w (workspace db)
+                           r (resolve/definition-in (:conn w) (taxonomy-model w) (.-schema req)
+                                                    (or (.-form req) "sugared"))
                            deliver (.-deliver req)]
                        (if deliver
                          (do (if (= "copy" deliver)
                                (js-await (.writeText js/navigator.clipboard (:yaml r)))
                                (download! (:yaml r) (str (.-schema req) "-openapi.yaml") "application/yaml"))
                              {:tag "Delivered" :id id})
-                         {:tag "Definition" :id id :lines (:lines r) :closed (:closed r)}))
+                         {:tag "Definition" :id id :lines (:lines r)}))
         {:tag "Failed" :id id :error (str "Unknown request " (.-tag req)) :problems []})
       (catch :default e
         {:tag "Failed" :id id :error (or (.-message e) (str e)) :problems []}))))

@@ -58,7 +58,9 @@ test("an array's items become any of several schemas", async () => {
   const definition = page.locator("#definition");
   await definition.getByText("anyOf:").waitFor();
   const text = await definition.innerText();
-  expect(text.split("\n").filter(l => /# Device/.test(l)).map(l => l.trim())).toEqual(["# DeviceBattery", "# DeviceModule"]);
+  // objects stay $refs, as the file writes them
+  expect(text.split("\n").filter(l => /schemas\/Device/.test(l)).map(l => l.trim()))
+    .toEqual(["- $ref: '#/components/schemas/DeviceBattery'", "- $ref: '#/components/schemas/DeviceModule'"]);
 
   // four undos and it is one schema, Device, again
   await page.getByText("Details", { exact: true }).click();

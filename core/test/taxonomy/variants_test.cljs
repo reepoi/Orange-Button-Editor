@@ -90,7 +90,7 @@
           (assert/equal (export/export-yaml db) before)
           (.close db))))
 
-(test "an object's variants are resolved under its anyOf, inherited ones too, and its examples are one of them"
+(test "an object's variants are shown under its anyOf, and its examples are one of them"
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
               {:keys [id ok!]} (setup db)]
@@ -104,15 +104,14 @@
           (ok! {:tag "AddReference" :parent (id "TestPart") :relation "anyOf" :child (id "TestPedal")})
           (ok! {:tag "CreateSchema" :name "TestFrontPart" :kind "object" :references [{:relation "allOf" :child (id "TestPart")}]})
           (let [mdl (model/model db)
-                {:keys [data yaml]} (resolve/resolved-in mdl "TestPart" nil)
-                lines (.split yaml "\n")]
-            (assert/deepEqual (js/Object.keys data) ["type" "properties" "anyOf"])
-            (assert/deepEqual (mapv #(js/Object.keys (.-properties %)) (.-anyOf data)) [["Length"] ["Width"]])
-            (assert/deepEqual (filterv #(.startsWith (.trim %) "# Test") lines) ["  # TestPedal" "  # TestWheel"])
-            ;; an object below one inheriting it has the same variants, said to come from it
-            (assert/deepEqual (filterv #(.includes % "# Test")
-                                       (.split (:yaml (resolve/resolved-in mdl "TestFrontPart" nil)) "\n"))
-                              ["  # TestPedal; from TestPart" "  # TestWheel; from TestPart"])
+                data (:data (resolve/definition-in db mdl "TestPart" "sugared"))]
+            ;; the OpenAPI tab shows the variants as the file writes them
+            (assert/deepEqual (js/Object.keys data) ["description" "type" "properties" "anyOf" "x-ob-usage-tips"])
+            (assert/deepEqual (.-anyOf data) [{"$ref" "#/components/schemas/TestPedal"}
+                                              {"$ref" "#/components/schemas/TestWheel"}])
+            ;; an object inheriting it shows its parent, not the inherited variants
+            (assert/deepEqual (js/Object.keys (:data (resolve/definition-in db mdl "TestFrontPart" "sugared")))
+                              ["description" "type" "allOf" "properties" "x-ob-usage-tips"])
             ;; examples: valid, each with the members of one variant
             (let [valid? (validator db)
                   seen (js/Set.)]

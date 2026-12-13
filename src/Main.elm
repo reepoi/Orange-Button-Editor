@@ -246,16 +246,13 @@ type alias ExampleState =
     }
 
 
-{-| The OpenAPI tab: the selected schema's resolved definition, as lines of code and
-comment, opened depth objects and arrays deep and one more at each opened path; closed
-counts what is left below
+{-| The OpenAPI tab: the selected schema as the file writes it, in the sugared or the core
+form, with the elements it refers to resolved in place, as lines of code and comment
 -}
 type alias DefinitionState =
-    { for : Maybe ( String, Int )
-    , depth : Int
-    , opened : List (List String)
+    { for : Maybe ( String, String )
+    , form : String
     , lines : List DefinitionLine
-    , closed : Int
     , error : Maybe String
     }
 
@@ -264,11 +261,11 @@ type alias DefinitionLine =
     { code : String, comment : String, link : Maybe LineLink }
 
 
-{-| A member's key drills into it as a member of its object; a closed $ref opens in place
+{-| A member's key drills into it as a member of its object; a $ref goes to its schema
 -}
 type LineLink
     = DrillIn String
-    | OpenAt (List String)
+    | GoTo String
 
 
 type alias Model =
@@ -324,7 +321,7 @@ emptyExample =
 
 emptyDefinition : DefinitionState
 emptyDefinition =
-    { for = Nothing, depth = 2, opened = [], lines = [], closed = 0, error = Nothing }
+    { for = Nothing, form = "sugared", lines = [], error = Nothing }
 
 
 defaultParams : Params
@@ -488,7 +485,7 @@ loadDetail db selected model =
     let
         cleared =
             -- drafts are kept per field, not per schema: another schema's form starts clean
-            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing, drafts = Dict.empty }
+            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = { emptyDefinition | form = model.definition.form }, constraintForm = Nothing, drafts = Dict.empty }
                 |> dropPending
                     (\p ->
                         case p of
@@ -540,7 +537,7 @@ loadTab db p model =
                 loadExample db name p.seed model
 
         ( OpenApi, Just name ) ->
-            if model.definition.for == Just ( name, model.definition.depth ) then
+            if model.definition.for == Just ( name, model.definition.form ) then
                 ( model, Cmd.none )
 
             else
@@ -585,10 +582,9 @@ loadDefinition db name model =
         [ ( "tag", E.string "Definition" )
         , ( "db", E.string db )
         , ( "schema", E.string name )
-        , ( "depth", E.int definition.depth )
-        , ( "open", E.list (E.list E.string) definition.opened )
+        , ( "form", E.string definition.form )
         ]
-        (dropPending ((==) PDefinition) { model | definition = { definition | for = Just ( name, definition.depth ), error = Nothing } })
+        (dropPending ((==) PDefinition) { model | definition = { definition | for = Just ( name, definition.form ), error = Nothing } })
 
 
 {-| After a change: everything on screen again, in place. The list reloads as many rows as
@@ -1017,8 +1013,7 @@ type Msg
     | ToggleUsers String
     | OpenLevel
     | OpenExampleAt (List String)
-    | OpenDefinitionLevel
-    | OpenDefinitionAt (List String)
+    | SetDefinitionForm String
     | DeliverDefinition String
     | FocusSearch
     | Ignored
@@ -1235,26 +1230,14 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        OpenDefinitionLevel ->
+        SetDefinitionForm form ->
             case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
                 ( Just db, Just name ) ->
                     let
                         definition =
                             model.definition
                     in
-                    loadDefinition db name { model | definition = { definition | depth = definition.depth + 1 } }
-
-                _ ->
-                    ( model, Cmd.none )
-
-        OpenDefinitionAt path ->
-            case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
-                ( Just db, Just name ) ->
-                    let
-                        definition =
-                            model.definition
-                    in
-                    loadDefinition db name { model | definition = { definition | opened = path :: definition.opened } }
+                    loadDefinition db name { model | definition = { definition | form = form } }
 
                 _ ->
                     ( model, Cmd.none )
@@ -1266,10 +1249,10 @@ update msg model =
                         [ ( "tag", E.string "Definition" )
                         , ( "db", E.string db )
                         , ( "schema", E.string name )
-                        , ( "depth", E.null )
+                        , ( "form", E.string model.definition.form )
                         , ( "deliver", E.string how )
                         ]
-                        { model | status = Just "Resolving the whole definition…" }
+                        model
 
                 _ ->
                     ( model, Cmd.none )
@@ -2217,7 +2200,7 @@ respond purpose tag value model =
                     lineLink =
                         D.oneOf
                             [ D.map DrillIn (D.field "in" D.string)
-                            , D.map OpenAt (D.field "open" (D.list D.string))
+                            , D.map GoTo (D.field "ref" D.string)
                             ]
 
                     codeAndComment =
@@ -2227,7 +2210,6 @@ respond purpose tag value model =
                     | definition =
                         { definition
                             | lines = D.decodeValue (D.field "lines" (D.list codeAndComment)) value |> Result.withDefault []
-                            , closed = D.decodeValue (D.field "closed" D.int) value |> Result.withDefault 0
                         }
                   }
                 , Cmd.none
@@ -2239,10 +2221,10 @@ respond purpose tag value model =
                         Just
                             (case how of
                                 "definition-copy" ->
-                                    "Copied the whole resolved definition."
+                                    "Copied the definition."
 
                                 "definition-download" ->
-                                    "Downloaded the whole resolved definition."
+                                    "Downloaded the definition."
 
                                 "copy" ->
                                     "Copied the whole example."
@@ -4119,16 +4101,28 @@ definitionView model =
             model.definition
     in
     column [ width fill, spacing 12 ]
-        [ wrappedRow [ spacing 10 ]
+        [ wrappedRow [ spacing 24 ]
             [ button [] (DeliverDefinition "download") "Download"
-            , if definition.closed == 0 then
-                none
-
-              else
-                button [] OpenDefinitionLevel ("Open level " ++ String.fromInt (definition.depth + 1))
+            , Input.radioRow [ spacing 16 ]
+                { onChange = SetDefinitionForm
+                , selected = Just definition.form
+                , label = Input.labelLeft [ Font.color grey, Font.size 12, paddingEach { top = 4, bottom = 4, left = 0, right = 12 }, centerY ] (text "Form")
+                , options =
+                    [ Input.option "sugared" (text "Compact")
+                    , Input.option "core" (text "Core")
+                    ]
+                }
             ]
         , paragraph [ Font.size 12, Font.color grey ]
-            [ text "Every $ref and allOf resolved. A comment says where a part comes from when it is not the schema's own." ]
+            [ text
+                (if definition.form == "core" then
+                    "As the importer reads it, one shape per kind"
+
+                 else
+                    "As the file writes it"
+                )
+            , text ", with each element it uses resolved: its item types merged. A comment names an element where its name would be lost, and where a primitive or an option set comes from."
+            ]
         , case ( definition.error, definition.lines ) of
             ( Just err, _ ) ->
                 paragraph [ Font.color (rgb255 180 30 30) ] [ text err ]
@@ -4343,8 +4337,8 @@ yamlLine indent tokens comment =
 
 {-| A line without its indent: an item's dash, a key, a value. Keys are OpenAPI keywords,
 primitives or schema names; the writer quotes any value with ": " in it, so the first ": "
-ends the key. A member's key drills into it, as in the Example tab, and a closed $ref
-opens that one schema in place. -}
+ends the key. A member's key drills into it, as in the Example tab, and a $ref goes to the
+schema it names. -}
 yamlTokens : Maybe LineLink -> String -> List (Html.Html Msg)
 yamlTokens link body =
     if String.startsWith "- " body then
@@ -4363,8 +4357,8 @@ yamlTokens link body =
                 yamlKey link (String.left i body)
                     ++ [ Html.text ": "
                        , case link of
-                            Just (OpenAt path) ->
-                                clickable orange (OpenDefinitionAt path) "Open this schema here" value
+                            Just (GoTo name) ->
+                                clickable orange (Select name) ("Go to " ++ name) value
 
                             _ ->
                                 yamlValue value

@@ -24,7 +24,7 @@ The bridge fetches the bundled file, or takes the text Elm read from disk.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:2031-2054
+@code src/Main.elm:2014-2037
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.
@@ -199,15 +199,15 @@ The JSON view.
 
 ## OpenAPI {#openapi}
 
-@code src/Main.elm::update.OpenDefinitionLevel
+@code src/Main.elm::update.SetDefinitionForm
 
-The OpenAPI tab shows the schema's resolved definition (deck 11) the same way:
-two levels deep, Open level for one more.
+The OpenAPI tab shows the schema as the file writes it, with its elements
+resolved (deck 11), compact or in the core form.
 
 @code src/Main.elm::update.DeliverDefinition
 
-Copy (in the corner of the code box) and Download ask the bridge for all of
-it, as for examples.
+Copy (in the corner of the code box) and Download ask the bridge for the
+same text, which it copies or downloads itself.
 
 ## Export {#export}
 

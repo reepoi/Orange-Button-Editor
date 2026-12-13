@@ -1,13 +1,15 @@
 (ns taxonomy.resolve
-  "The resolved definition (design doc, Workspace UI, YAML tab): a schema with every $ref and
-  allOf replaced by what it stands for, written as YAML whose comments say where each part
-  comes from when it is not the schema's own: an inherited member, a primitive an item type
-  declares, the item type whose options are in effect.
+  "The OpenAPI tab's definition (design doc, Workspace UI, OpenAPI tab): a schema as the file
+  writes it, sugared or in the core form, with every $ref to an element replaced by that
+  element's resolved definition, its item types merged. Other $refs, and parents, stay as
+  written. Written as YAML whose comments name an inlined element where its name would be
+  lost, and where a primitive or an option set comes from.
 
-  An object or array inside itself stays a $ref, with a comment, so the text is finite.
-  Empty descriptions and usage tips are left out, since they say nothing here."
+  Empty descriptions and usage tips of an inlined element are left out, since they say
+  nothing there."
   (:require ["js-yaml$default" :as yaml]
             [taxonomy.export :as export]
+            [taxonomy.sugar :as sugar]
             [taxonomy.model :as model :refer [rows-of]]))
 
 ;; Data with comments: notes maps an object or array to {key or index: comment}
@@ -55,16 +57,27 @@
     (object ["properties" props])))
 
 (defn- primitive-part
-  "properties, required and oneOf of an element or item type, resolved over its lineage"
-  [mdl name notes]
+  "properties, required and oneOf of an element or item type, resolved over its lineage. When
+  sugared, an enumeration of one required primitive whose options constrain nothing else sits
+  under that primitive, as the sugared file writes it."
+  [mdl name notes sugared?]
   (let [{:keys [decls options]} (model/primitives mdl name)
         props (sort-by :prop (js/Array.from (.values decls)))
         array? (fn [field] (some #(and (= field (:prop %)) (= 1 (:is_array %))) props))
+        top-fields (remove array? ["Value" "Unit"])
+        enumerated (filterv #(get options %) top-fields)
+        nested (when (and sugared? (= 1 (count enumerated)))
+                 (let [f (first enumerated)]
+                   (when (and (some #(and (= f (:prop %)) (= 1 (:required %))) props)
+                              (every? #(zero? (count (js/Object.keys (model/option-constraints mdl name f (:const %)))))
+                                      (:rows (get options f))))
+                     f)))
         options-of (fn [field]
                      (when-let [{:keys [rows]} (get options field)]
                        (vec (for [o rows]
-                              (if (array? field)
-                                ;; an array's options are its items' values themselves
+                              (if (or (array? field) (= field nested))
+                                ;; an array's options are its items' values themselves, and so
+                                ;; are those under their primitive
                                 (option-body o)
                                 (option-text o (model/option-constraints mdl name field (:const o)) notes name))))))
         owner-note (fn [field label]
@@ -74,29 +87,34 @@
                      (let [o #js {}]
                        (doseq [p props
                                :let [restrict [["format" (:format p)] ["pattern" (:pattern p)]]
-                                     body (if (= 1 (:is_array p))
+                                     body (cond
+                                            (= 1 (:is_array p))
                                             (let [items (apply object ["type" (:json_type p)]
                                                                (conj restrict ["oneOf" (options-of (:prop p))]))]
                                               (note! notes items "oneOf" (owner-note (:prop p) "options "))
                                               (object ["type" "array"] ["items" items]
                                                       ["uniqueItems" (when (= 1 (:unique_items p)) true)]))
-                                            (apply object ["type" (:json_type p)] restrict))]]
+
+                                            (= nested (:prop p))
+                                            (let [d (apply object ["type" (:json_type p)]
+                                                           (conj restrict ["oneOf" (options-of (:prop p))]))]
+                                              (note! notes d "oneOf" (owner-note (:prop p) "options "))
+                                              d)
+
+                                            :else (apply object ["type" (:json_type p)] restrict))]]
                          (aset o (:prop p) body)
                          (note! notes o (:prop p) (from (remove #(= name %) (:sources p)))))
                        o))
-        top-fields (remove array? ["Value" "Unit"])
-        top-options (vec (mapcat options-of top-fields))
+        top-options (vec (mapcat options-of (remove #(= nested %) top-fields)))
         required (vec (keep #(when (= 1 (:required %)) (:prop %)) props))
         part [["properties" properties]
               ["required" (when (seq required) required)]
               ["oneOf" (when (seq top-options) top-options)]]]
     {:pairs part
-     :oneOf-note (let [notes-of (keep #(owner-note % (str % " options ")) top-fields)]
+     :oneOf-note (let [notes-of (keep #(owner-note % (str % " options ")) (remove #(= nested %) top-fields))]
                    (when (seq notes-of) (.join (vec notes-of) "; ")))}))
 
-;; Any schema
-
-(declare resolved)
+;; An element, resolved; any schema, with the elements it refers to resolved in place
 
 (defn- with-metadata
   "description, deprecated, type, then the body, then usage tips"
@@ -107,139 +125,64 @@
                         body-pairs
                         [["x-ob-usage-tips" (text-or-nil (:usage_tips s))]])))
 
-(defn- merge-all
-  "The schemas an array's items must all match, as one: members and required together, and
-  their enumerations (and any left as a $ref) under allOf when more than one has some"
-  [parts names notes]
-  (let [props #js {}
-        required #js []
-        one-ofs #js []]
-    (doseq [[part n] (map vector parts names)]
-      ;; a schema left as a $ref still has to hold
-      (when (aget part "$ref") (.push one-ofs part))
-      (when-let [ps (aget part "properties")]
-        (doseq [k (js/Object.keys ps) :when (not (js/Object.hasOwn props k))]
-          (aset props k (aget ps k))
-          (note! notes props k (from [n]))))
-      (doseq [r (or (aget part "required") [])] (when-not (.includes required r) (.push required r)))
-      (when-let [o (aget part "oneOf")] (.push one-ofs (object ["oneOf" o]))))
-    (object ["type" "object"]
-            ["properties" (when (pos? (count (js/Object.keys props))) props)]
-            ["required" (when (pos? (count required)) required)]
-            ["oneOf" (when (and (= 1 (count one-ofs)) (aget (first one-ofs) "oneOf"))
-                       (aget (first one-ofs) "oneOf"))]
-            ["allOf" (when (or (< 1 (count one-ofs)) (some-> (first one-ofs) (aget "$ref")))
-                       one-ofs)])))
+(defn- element-body [ctx name]
+  (let [{:keys [mdl notes sugared?]} ctx
+        {:keys [pairs oneOf-note]} (primitive-part mdl name notes sugared?)
+        o (with-metadata (.get (:schemas mdl) name) "object" pairs)]
+    (note! notes o "oneOf" oneOf-note)
+    o))
 
-(defn- nested? [mdl name] (contains? #{"object" "array"} (:kind (.get (:schemas mdl) name))))
+(defn- ref-name [v]
+  (when (and (some? v) (= "object" (js/typeof v)) (not (array? v))
+             (= ["$ref"] (vec (js/Object.keys v))) (string? (aget v "$ref")))
+    (.replace (aget v "$ref") "#/components/schemas/" "")))
 
-(defn- closed? [mdl name on-path depth]
-  (and (nested? mdl name) (not (contains? on-path name)) (<= depth 0)))
+(defn- element-ref
+  "The element a bare $ref names, or nil"
+  [ctx v]
+  (when-let [n (ref-name v)]
+    (when (= "element" (:kind (.get (:schemas (:mdl ctx)) n))) n)))
 
-(defn- why-ref
-  "Why an object or array stays a $ref at this place, or nil when it is resolved. A closed
-  one names its level, as the tab's Open level button counts them: one more than the schemas
-  it is inside."
-  [ctx name on-path depth]
-  (let [mdl (:mdl ctx)]
-    (when (nested? mdl name)
-      (cond (contains? on-path name) (str name " is open above")
-            (<= depth 0) (str "open level " (inc (count on-path)) " to see it")))))
+(defn- inlined
+  "v with every $ref to an element replaced by its resolved definition. Where the element's
+  name would be lost, under items or in a list, a comment keeps it; a member's key is its
+  name already. The members of the object being shown drill into them."
+  [ctx v parent-key]
+  (let [notes (:notes ctx)]
+    (cond
+      (element-ref ctx v) (element-body ctx (element-ref ctx v))
 
-(defn- joined [& parts] (let [ps (remove nil? parts)] (when (seq ps) (.join (vec ps) "; "))))
+      (array? v)
+      (let [out (mapv #(inlined ctx % nil) v)]
+        (doseq [[i x] (map-indexed vector v)]
+          (when-let [n (element-ref ctx x)] (note! notes out i n)))
+        out)
 
-(defn- depth-at
-  "The depth a schema is resolved with at path: one level more where the reader opened it,
-  though it is below the depth"
-  [ctx name on-path depth path]
-  (if (and (closed? (:mdl ctx) name on-path depth) (.has (:open ctx) (js/JSON.stringify (clj->js path))))
-    1
-    depth))
-
-(declare resolved)
-
-(defn- object-variants
-  "An object's variants over its lineage as body pairs: one oneOf or anyOf list, or an allOf
-  of them when several schemas in the lineage have some. Each entry says which object it is
-  (it is written out, so its name is gone), and where the list is inherited from."
-  [ctx name path child]
-  (let [groups (model/variants (:mdl ctx) name)
-        listed (fn [[owner relation children] at]
-                 (let [cs (vec (map-indexed (fn [i c] (child c (conj at relation (str i)))) children))
-                       list (mapv :value cs)]
-                   (doseq [[i c] (map-indexed vector children)]
-                     (note! (:notes ctx) list i
-                            (joined (or (:why (nth cs i)) c) (when (not= owner name) (from [owner])))))
-                   [relation list]))]
-    (case (count groups)
-      0 []
-      1 [(listed (first groups) path)]
-      [["allOf" (vec (map-indexed (fn [i g] (object (listed g (conj path "allOf" (str i))))) groups))]])))
-
-(defn- resolved-body
-  [ctx name on-path depth path]
-  (let [{:keys [mdl notes]} ctx
-        s (.get (:schemas mdl) name)
-        kind (:kind s)
-        on-path (conj on-path name)
-        depth (dec depth)
-        ;; a child: its path, the depth it gets there, the comment on why it stays a $ref
-        child (fn [c p] (let [d (depth-at ctx c on-path depth p)]
-                          {:value (resolved ctx c on-path d p) :why (why-ref ctx c on-path d)}))]
-    (case kind
-      ("element" "item_type")
-      (let [{:keys [pairs oneOf-note]} (primitive-part mdl name notes)
-            o (with-metadata s "object" pairs)]
-        (note! notes o "oneOf" oneOf-note)
+      (and (some? v) (= "object" (js/typeof v)))
+      (let [o #js {}]
+        (doseq [k (js/Object.keys v)
+                :let [x (aget v k)]]
+          (aset o k (inlined ctx x k))
+          (when (and (not= "properties" parent-key) (element-ref ctx x))
+            (note! notes o k (element-ref ctx x))))
+        (when (and (= "properties" parent-key) (:members-in ctx))
+          (.set (:members-of ctx) o (:members-in ctx)))
         o)
 
-      "object"
-      (let [props #js {}]
-        ;; its members' keys drill into them, as members of this object
-        (.set (:members-of ctx) props name)
-        (doseq [[m owner] (model/members mdl name)]
-          (let [{:keys [value why]} (child m (conj path "properties" m))]
-            (aset props m value)
-            (note! notes props m (joined (when (not= owner name) (from [owner])) why))))
-        (with-metadata s "object"
-          (concat [["properties" (when (pos? (count (js/Object.keys props))) props)]]
-                  (object-variants ctx name path child))))
+      :else v)))
 
-      "array"
-      (let [refs (vec (rows-of (:refs mdl) name))
-            relation (:relation (first refs))
-            children (mapv :child refs)
-            items (case (if (and (= "allOf" relation) (= 1 (count children))) "one" relation)
-                    ;; one item schema (a one-entry allOf)
-                    "one" (let [{:keys [value why]} (child (first children) (conj path "items"))]
-                            ;; the item's name, or why it stays a $ref, whose line names it
-                            {:value value :note (or why (first children))})
-                    ("oneOf" "anyOf") (let [cs (vec (map-indexed (fn [i c] (child c (conj path "items" relation (str i))))
-                                                                 children))
-                                            list (mapv :value cs)]
-                                        (doseq [[i c] (map-indexed vector children)]
-                                          (note! notes list i (or (:why (nth cs i)) c)))
-                                        {:value (object [relation list])})
-                    "allOf" {:value (merge-all (vec (map-indexed (fn [i c] (:value (child c (conj path "items" (str i)))))
-                                                                 children))
-                                               children notes)}
-                    nil)
-            o (with-metadata s "array" [["items" (:value items)]])]
-        (note! notes o "items" (:note items))
-        o))))
-
-(defn- resolved
-  "A schema resolved, or a $ref when it is an object or array open above or below the depth.
-  A $ref below the depth is counted in the :closed of ctx, and its path kept in :paths, so
-  the reader can open that one."
-  [ctx name on-path depth path]
-  (if (why-ref ctx name on-path depth)
-    (let [r (object ["$ref" (str "#/components/schemas/" name)])]
-      (when (closed? (:mdl ctx) name on-path depth)
-        (.add (:closed ctx) name)
-        (.set (:paths ctx) r path))
-      r)
-    (resolved-body ctx name on-path depth path)))
+(defn- definition-data
+  "The named schema's definition as JSON data"
+  [ctx conn name]
+  (let [{:keys [mdl sugared?]} ctx
+        s (.get (:schemas mdl) name)]
+    (if (= "element" (:kind s))
+      (element-body ctx name)
+      (let [core (export/schema-json conn name)
+            required (fn [prop] (some #(and (= prop (:prop %)) (= 1 (:required %)))
+                                      (js/Array.from (.values (:decls (model/primitives mdl name))))))
+            body (if sugared? (sugar/sugar-schema core required) core)]
+        (inlined (assoc ctx :members-in (when (= "object" (:kind s)) name)) body nil)))))
 
 ;; YAML with comments
 
@@ -260,10 +203,10 @@
 
 (defn- link
   "What a key's line links to: a member drills into its schema, as a member of the object
-  (:in); a $ref below the depth opens there (:open, its path)"
+  (:in); a $ref goes to the schema it names (:ref)"
   [ctx v k]
   (cond (.has (:members-of ctx) v) {:in (.get (:members-of ctx) v)}
-        (and (= "$ref" k) (.has (:paths ctx) v)) {:open (.get (:paths ctx) v)}))
+        (and (= "$ref" k) (string? (aget v k))) {:ref (.replace (aget v k) "#/components/schemas/" "")}))
 
 (defn- emit
   "Pushes [code comment link] per entry onto out; code may span lines (a block scalar), and
@@ -297,31 +240,24 @@
                    (cons [first-line (or c "") l] (map (fn [x] [x "" nil]) more))))
                entries)))
 
-(defn resolved-in
-  "{:data :yaml :lines :closed} for the named schema, from a model already read: the
-  resolved definition as JSON data, as commented YAML under the schema's name (as it would
-  sit in components.schemas), and as that text's lines split into
-  [code comment link]; opened depth objects and arrays deep (nil for all of it), and one
-  level more at each path in open, a list of paths of $refs below the depth, such as
-  [\"properties\" \"Devices\" \"items\"]. closed counts the schemas left as a $ref
-  below the depth."
-  ([mdl name depth] (resolved-in mdl name depth []))
-  ([mdl name depth open]
-   (when-not (.get (:schemas mdl) name)
-     (throw (js/Error. (str "no schema named " name))))
-   (let [ctx {:mdl mdl :notes (js/Map.) :closed (js/Set.)
-              :open (js/Set. (map #(js/JSON.stringify (clj->js %)) open))
-              :paths (js/Map.) :members-of (js/Map.)}
-         data (resolved ctx name #{} (if (nil? depth) js/Infinity depth) [])
-         out #js []
-         _ (emit ctx (object [name data]) "" out)
-         ls (lines out)]
-     {:data data
-      :lines ls
-      :yaml (str (.join (mapv (fn [[code c]] (str code c)) ls) "\n") "\n")
-      :closed (.-size (:closed ctx))})))
+(defn definition-in
+  "{:data :yaml :lines} for the named schema, from a model already read: its definition as
+  JSON data, as commented YAML under the schema's name (as it would sit in
+  components.schemas), and as that text's lines split into [code comment link]. form is
+  \"sugared\" (the file's form) or \"core\"."
+  [conn mdl name form]
+  (when-not (.get (:schemas mdl) name)
+    (throw (js/Error. (str "no schema named " name))))
+  (let [ctx {:mdl mdl :notes (js/Map.) :members-of (js/Map.) :sugared? (not= "core" form)}
+        data (definition-data ctx conn name)
+        out #js []
+        _ (emit ctx (object [name data]) "" out)
+        ls (lines out)]
+    {:data data
+     :lines ls
+     :yaml (str (.join (mapv (fn [[code c]] (str code c)) ls) "\n") "\n")}))
 
-(defn resolved-yaml
-  "The named schema's whole resolved definition as commented YAML"
-  [conn name]
-  (:yaml (resolved-in (model/model conn) name nil)))
+(defn definition-yaml
+  "The named schema's definition as commented YAML"
+  ([conn name] (definition-yaml conn name "sugared"))
+  ([conn name form] (:yaml (definition-in conn (model/model conn) name form))))

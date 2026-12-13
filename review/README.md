@@ -17,7 +17,7 @@ and moving through it shows each slide's code beside it.
 | `08-primitives` | editing primitives and per-option constraints |
 | `09-search` | the search language, pills and completions |
 | `10-browser-tests` | the Playwright tests |
-| `11-resolved-definition` | the OpenAPI tab: a schema resolved, with comments on where parts come from |
+| `11-resolved-definition` | the OpenAPI tab: a schema as the file writes it, its elements resolved, with comments on where parts come from |
 
 Most anchors name their code (`src/Main.elm::update.SearchKey`,
 `bridge/bridge.cljs::revert!`), so they follow it as it moves. This needs the treesitter

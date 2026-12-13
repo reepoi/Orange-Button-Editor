@@ -86,58 +86,59 @@ test("Open level, after Download, opens one more level", async () => {
   await page.getByRole("button", { name: "Open level 4" }).waitFor();
 });
 
-test("the OpenAPI tab resolves every $ref and allOf, and its comments say where parts come from", async () => {
-  await page.goto("/bundled?s=Devices");
+test("the OpenAPI tab shows the schema as the file writes it, with the elements it uses resolved", async () => {
+  await page.goto("/bundled?s=Address");
   await page.getByText("OpenAPI", { exact: true }).click();
   await page.waitForURL(/tab=openapi/);
   const yaml = page.locator("#definition");
-  await yaml.getByText("items:", { exact: false }).first().waitFor();
+  await yaml.getByText("AddrLine1:").waitFor();
   const lines = () => yaml.evaluate(e => [...e.children].map(l => l.textContent));
   let text = await lines();
-  // the schema's name is the top-level key, as in components.schemas
-  expect(text.slice(0, 3)).toEqual(["Devices:", "type: array", "items:  # Device"]);
+  // the schema's name is the top-level key, as in components.schemas, then the compact form
+  expect(text.slice(0, 7)).toEqual(["Address:", "description: Physical or Mailing address", "type: object",
+    "properties:", "AddrLine1:", "description: First line of a mailing or physical address.", "type: object"]);
   expect(text).toContain("Value:  # from StringItemType");
-  expect(text).toContain("Components:  # open level 3 to see it");
   // highlighted: keywords, schema names and primitives as keys, strings, comments; lines keep their indent
   const colour = async (line, words) =>
     yaml.locator("> div").nth(line).locator("span", { hasText: words }).first()
       .evaluate(e => getComputedStyle(e).color);
-  expect(await colour(0, /^Devices$/)).toBe("rgb(21, 101, 192)");
-  expect(await colour(1, /^type$/)).toBe("rgb(17, 99, 41)");
-  expect(await colour(1, /^array$/)).toBe("rgb(10, 48, 105)");
-  expect(await colour(2, /# Device$/)).toBe("rgb(110, 119, 129)");
-  expect(await yaml.locator("> div").nth(3).evaluate(e => e.style.paddingLeft)).toBe("8ch");
-  const component = yaml.locator("> div", { hasText: /^Components:/ });
-  expect(await component.locator("span").first().evaluate(e => getComputedStyle(e).color)).toBe("rgb(21, 101, 192)");
+  expect(await colour(0, /^Address$/)).toBe("rgb(21, 101, 192)");
+  expect(await colour(2, /^type$/)).toBe("rgb(17, 99, 41)");
+  expect(await colour(2, /^object$/)).toBe("rgb(10, 48, 105)");
+  expect(await yaml.locator("> div").nth(4).evaluate(e => e.style.paddingLeft)).toBe("8ch");
+  const member = yaml.locator("> div", { hasText: /^AddrLine1:/ });
+  expect(await member.locator("span").first().evaluate(e => getComputedStyle(e).color)).toBe("rgb(21, 101, 192)");
   const value = yaml.locator("> div", { hasText: /^Value:  # from StringItemType/ }).first();
   expect(await value.locator("span").first().evaluate(e => getComputedStyle(e).color)).toBe("rgb(120, 60, 0)");
-  await page.getByRole("button", { name: "Open level 3" }).click();
-  await page.getByRole("button", { name: "Open level 4" }).waitFor();
-  text = await lines();
-  expect(text).not.toContain("Components:  # open level 3 to see it");
-  // Download gives the whole of it, with the comments
+  expect(await value.locator(".comment").evaluate(e => getComputedStyle(e).color)).toBe("rgb(110, 119, 129)");
+  // the core form: the object's own part in an allOf
+  await page.getByRole("radio", { name: "Core" }).click();
+  await expect.poll(async () => (await lines()).slice(0, 5)).toEqual(
+    ["Address:", "description: Physical or Mailing address", "allOf:", "- type: object", "properties:"]);
+  // Download gives the form shown, with the comments
   const [download] = await Promise.all([page.waitForEvent("download"), page.getByText("Download").click()]);
-  expect(download.suggestedFilename()).toBe("Devices-openapi.yaml");
+  expect(download.suggestedFilename()).toBe("Address-openapi.yaml");
   const whole = fs.readFileSync(await download.path(), "utf8");
-  expect(whole).toMatch(/^Devices:\n  type: array\n  items:  # Device\n/);
-  expect(whole).not.toContain("to see it");
+  expect(whole).toMatch(/^Address:\n  description: Physical or Mailing address\n  allOf:\n  - type: object\n/);
+  expect(whole).toContain("# from StringItemType");
 });
 
-test("in the OpenAPI tab a closed $ref opens in place, alone, and a member's key drills into it", async () => {
-  await page.goto("/bundled?s=Devices&tab=openapi");
+test("in the OpenAPI tab a $ref goes to its schema, and a member's key drills into it", async () => {
+  await page.goto("/bundled?s=DeviceBattery&tab=openapi");
   const yaml = page.locator("#definition");
   const lines = () => yaml.evaluate(e => [...e.children].map(l => l.textContent));
-  await yaml.getByText("Comments:  # open level 3 to see it").waitFor();
-  // the $ref under Comments
-  const commentsAt = (await lines()).indexOf("Comments:  # open level 3 to see it");
-  await yaml.locator("> div").nth(commentsAt + 1).locator(".link").click();
-  await yaml.getByText("items:  # open level 4 to see it").waitFor();
-  const text = await lines();
-  expect(text.slice(commentsAt, commentsAt + 4)).toEqual(
-    ["Comments:", "type: array", "items:  # open level 4 to see it", "$ref: '#/components/schemas/Comment'"]);
-  // only that one: its neighbours stay closed, and the level button is unchanged
-  expect(text).toContain("Components:  # open level 3 to see it");
-  await page.getByRole("button", { name: "Open level 3" }).waitFor();
+  await yaml.getByText("Firmware:").waitFor();
+  await page.getByRole("radio", { name: "Core" }).click();
+  await yaml.getByText("- type: object").waitFor();
+  // the parent stays a $ref, and goes to Device, in the form chosen
+  await yaml.locator(".link", { hasText: "'#/components/schemas/Device'" }).click();
+  await page.waitForURL(/s=Device(&|$)/);
+  expect(page.url()).toContain("tab=openapi");
+  await expect.poll(async () => (await lines()).slice(0, 4)).toEqual(
+    ["Device:", "description: A singular instance of a Product, usually with a serial number or other unique identifier.",
+     "allOf:", "- type: object"]);
+  await page.getByRole("radio", { name: "Compact" }).click();
+  await expect.poll(async () => (await lines())[2]).toBe("type: object");
   // a member's key drills into it, as a member of its object, and the tab stays open
   await yaml.locator(".link", { hasText: /^DeviceID$/ }).click();
   await page.waitForURL(/s=DeviceID/);
@@ -148,9 +149,9 @@ test("in the OpenAPI tab a closed $ref opens in place, alone, and a member's key
 });
 
 test("code sits in a box that scrolls inside itself, with a copy button that stays in its corner", async () => {
-  for (const [tab, box, start] of [["openapi", "#definition-box", "Devices:\n  type: array\n  items:  # Device\n"],
-                                   ["example", "#example-box", "[\n  {\n"]]) {
-    await page.goto(`/bundled?s=Devices&tab=${tab}&seed=3`);
+  for (const [schema, tab, box, start] of [["Device", "openapi", "#definition-box", "Device:\n  description: "],
+                                           ["Devices", "example", "#example-box", "[\n  {\n"]]) {
+    await page.goto(`/bundled?s=${schema}&tab=${tab}&seed=3`);
     const scroller = page.locator(box);
     await scroller.locator("text=/Device|items/").first().waitFor();
     const size = await scroller.evaluate(e => ({ scroll: e.scrollHeight, client: e.clientHeight }));
@@ -162,7 +163,7 @@ test("code sits in a box that scrolls inside itself, with a copy button that sta
     expect(await scroller.evaluate(e => e.scrollTop)).toBeGreaterThan(0);
     expect(await copy.boundingBox()).toEqual(before);
     await copy.click();
-    await page.getByText(/^Copied the whole/).waitFor();
+    await page.getByText(/^Copied the (whole example|definition)/).waitFor();
     const copied = await page.evaluate(() => navigator.clipboard.readText());
     expect(copied.startsWith(start)).toBe(true);
   }
