@@ -101,7 +101,10 @@
                                      ["properties" (apply object (for [r refs
                                                                        :when (= "properties" (:relation r))]
                                                                    [(:child r) (ref (:child r))]))]
-                                     tips))])
+                                     tips))]
+              ;; variants, beside the allOf: the value is also one (or any) of these objects
+              ["oneOf" (when-let [vs (seq (refs-named "oneOf"))] (vec vs))]
+              ["anyOf" (when-let [vs (seq (refs-named "anyOf"))] (vec vs))])
 
       "array"
       (let [relation (:relation (first refs))

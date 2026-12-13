@@ -76,3 +76,9 @@ and a full example (deck 05).
 @code e2e/search.spec.mjs
 
 `search`: pills and completions (deck 09).
+
+@code e2e/variants.spec.mjs
+
+`variants`: an array's items made any of several and undone, an object's
+variants switched between one of and any of, a refused loop, and the New
+schema dialog's choice (deck 06).

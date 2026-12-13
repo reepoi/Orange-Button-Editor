@@ -50,5 +50,11 @@
   {"name": "rename a schema",
    "edit": {"tag": "RenameSchema", "id": "FixtureCount", "name": "FixtureTally"}},
   {"name": "delete a schema",
-   "edit": {"tag": "DeleteSchema", "id": "FixtureTally"}}
+   "edit": {"tag": "DeleteSchema", "id": "FixtureTally"}},
+  {"name": "make an array's items any of",
+   "edit": {"tag": "SetRelation", "parent": "Devices", "from": "items", "to": "anyOf"}},
+  {"name": "give an object variants",
+   "edit": {"tag": "AddReference", "parent": "Project", "relation": "anyOf", "child": "Site"}},
+  {"name": "make an object's variants one of",
+   "edit": {"tag": "SetRelation", "parent": "Project", "from": "anyOf", "to": "oneOf"}}
 ]

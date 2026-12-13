@@ -142,6 +142,27 @@ The picker.
 Remove appears only on a schema's own references; an inherited one is
 removed on the schema it comes from, which the row names.
 
+## Items and variants {#relations}
+
+@code src/Main.elm::itemsAreChoice
+
+An array's items are one schema, or all, one or any of several. Choosing
+applies a SetRelation edit, which moves every item at once (deck 02). One
+schema is offered only while there is at most one.
+
+@code src/Main.elm::variantsSection
+
+An object's variants: a value is also exactly one (`oneOf`) or at least one
+(`anyOf`) of these objects, its own and those it inherits. With none of its
+own, either relation can start the list; then "Make it any of" or "Make it
+one of" switches. The picker offers only objects, and the rules refuse a
+variant that leads back to the object; the picker shows why.
+
+@code src/Main.elm::newRelation
+
+In the New schema dialog an array gets the same choice; one schema keeps a
+single child.
+
 # Dialogs
 
 ## Rename, delete, new {#dialogs}

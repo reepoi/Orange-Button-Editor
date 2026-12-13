@@ -198,6 +198,7 @@ type alias NewSchema =
     , query : String
     , suggestions : List ( String, String )
     , next : Maybe SuggestCursor
+    , itemsAre : Relation
     , error : Maybe String
     }
 
@@ -795,7 +796,7 @@ moreSuggestions for s model =
                         ( model, Cmd.none )
 
             ( ForNew, _, ( Just (NewDialog d), _ ) ) ->
-                case ( d.next, childRelation d.kind ) of
+                case ( d.next, newRelation d ) of
                     ( Just after, Just relation ) ->
                         suggestPage ForNew d.kind relation "" d.query (Just after) { model | dialog = Just (NewDialog { d | next = Nothing }) }
 
@@ -869,6 +870,16 @@ childRelation kind =
 
         _ ->
             Nothing
+
+
+{-| The relation a new schema's references use: for an array, how its items are chosen -}
+newRelation : NewSchema -> Maybe Relation
+newRelation d =
+    if d.kind == "array" then
+        Just d.itemsAre
+
+    else
+        childRelation d.kind
 
 
 {-| Brings the loaded data in line with the route, loading only what changed -}
@@ -1036,6 +1047,7 @@ type Msg
     | DialogText String
     | NewKind String
     | NewQuery String
+    | NewItemsAre Relation
     | NewAddChild String
     | NewRemoveChild String
     | ConfirmDialog
@@ -1455,7 +1467,7 @@ update msg model =
             openDialog (\h -> DeleteDialog { name = h.name, users = Nothing, error = Nothing }) model
 
         OpenNew ->
-            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], next = Nothing, error = Nothing }) }, Cmd.none )
+            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], next = Nothing, itemsAre = Items, error = Nothing }) }, Cmd.none )
                 |> andThen (newSuggestions "")
 
         DialogText text ->
@@ -1472,8 +1484,32 @@ update msg model =
         NewKind kind ->
             case model.dialog of
                 Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], next = Nothing, error = Nothing }) }, Cmd.none )
+                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], next = Nothing, itemsAre = Items, error = Nothing }) }, Cmd.none )
                         |> andThen (newSuggestions "")
+
+                _ ->
+                    ( model, Cmd.none )
+
+        NewItemsAre relation ->
+            case model.dialog of
+                Just (NewDialog d) ->
+                    ( { model
+                        | dialog =
+                            Just
+                                (NewDialog
+                                    { d
+                                        | itemsAre = relation
+                                        , children =
+                                            if relation == Items then
+                                                List.take 1 d.children
+
+                                            else
+                                                d.children
+                                    }
+                                )
+                      }
+                    , Cmd.none
+                    )
 
                 _ ->
                     ( model, Cmd.none )
@@ -1495,7 +1531,7 @@ update msg model =
                                 (NewDialog
                                     { d
                                         | children =
-                                            if d.kind == "array" then
+                                            if d.kind == "array" && d.itemsAre == Items then
                                                 [ name ]
 
                                             else if List.member name d.children then
@@ -1538,7 +1574,7 @@ update msg model =
                 Just (NewDialog d) ->
                     let
                         references =
-                            case childRelation d.kind of
+                            case newRelation d of
                                 Just relation ->
                                     List.map (\c -> ( relation, c )) d.children
 
@@ -1616,7 +1652,7 @@ newSuggestions : String -> Model -> ( Model, Cmd Msg )
 newSuggestions text model =
     case model.dialog of
         Just (NewDialog d) ->
-            case childRelation d.kind of
+            case newRelation d of
                 Just relation ->
                     suggest ForNew d.kind relation "" text model
 
@@ -3030,6 +3066,102 @@ referenceAction header r =
         actionLink orange (Drill ("in:" ++ header.name) r.via) ("edit in " ++ r.via)
 
 
+{-| How an array's items are chosen: one schema, or all, one or any of several. One schema
+is offered only while there is at most one. -}
+itemsAreChoice : Bool -> Relation -> (Relation -> Msg) -> Element Msg
+itemsAreChoice single current onChange =
+    Input.radioRow [ spacing 16 ]
+        { onChange = onChange
+        , selected = Just current
+        , label = Input.labelAbove [ Font.color grey, Font.size 12, paddingXY 0 4 ] (text "Items are")
+        , options =
+            List.filterMap identity
+                [ if single || current == Items then
+                    Just (Input.option Items (text "one schema"))
+
+                  else
+                    Nothing
+                , Just (Input.option AllOf (text "all of"))
+                , Just (Input.option OneOf (text "one of"))
+                , Just (Input.option AnyOf (text "any of"))
+                ]
+        }
+
+
+{-| An object's variants: a value of it is also one (oneOf) or at least one (anyOf) of these
+objects, its own and those it inherits. Editing, it gets more of its relation, or switches
+between the two; with none of its own, either can start the list. -}
+variantsSection : Model -> T.Header -> List T.Reference -> List T.Reference -> (List T.Reference -> Element Msg) -> Element Msg
+variantsSection model header own inherited refList =
+    let
+        ownRelation =
+            List.head own |> Maybe.andThen (.relation >> Edit.relationFromString)
+
+        hint relation =
+            el [ Font.color grey, Font.size 12 ]
+                (text
+                    (if relation == "oneOf" then
+                        "A value is also exactly one of these objects"
+
+                     else
+                        "A value is also at least one of these objects"
+                    )
+                )
+
+        lists =
+            [ "oneOf", "anyOf" ]
+                |> List.filterMap
+                    (\relation ->
+                        case List.filter (\r -> r.relation == relation) (own ++ inherited) of
+                            [] ->
+                                Nothing
+
+                            rs ->
+                                Just (column [ spacing 8 ] [ hint relation, refList (List.sortBy .name rs) ])
+                    )
+
+        title =
+            case List.map .relation (own ++ inherited) |> List.head of
+                Just relation ->
+                    "Variants: " ++ String.toLower (relationLabel relation)
+
+                Nothing ->
+                    "Variants"
+    in
+    if List.isEmpty lists && not model.editing then
+        none
+
+    else
+        section title
+            (lists
+                ++ (if not model.editing then
+                        []
+
+                    else
+                        case ownRelation of
+                            Just relation ->
+                                let
+                                    other =
+                                        if relation == OneOf then
+                                            AnyOf
+
+                                        else
+                                            OneOf
+                                in
+                                [ adder model header relation "Add a variant"
+                                , actionLink orange
+                                    (ApplyEdit AfterPlain (Edit.SetRelation { parent = header.name, from = relation, to = other }))
+                                    ("Make it " ++ String.toLower (relationLabel (Edit.relationToString other)))
+                                ]
+
+                            Nothing ->
+                                [ adder model header OneOf "Add a variant: one of"
+                                , adder model header AnyOf "Add a variant: any of"
+                                ]
+                   )
+            )
+
+
 {-| Adding a reference: a link that opens a picker offering only allowed kinds -}
 adder : Model -> T.Header -> Relation -> String -> Element Msg
 adder model header relation label =
@@ -3170,6 +3302,7 @@ details model header =
                     [ membersTable model header (List.sortBy .name (own "properties" ++ inherited "properties"))
                     , adder model header Properties "Add a member"
                     ]
+                , variantsSection model header (own "oneOf" ++ own "anyOf") (inherited "oneOf" ++ inherited "anyOf") refList
                 ]
 
             _ ->
@@ -3179,8 +3312,18 @@ details model header =
 
                     addRelation =
                         used |> List.head |> Maybe.andThen Edit.relationFromString |> Maybe.withDefault Items
+
+                    count =
+                        List.length (own (Edit.relationToString addRelation))
                 in
-                [ column [ spacing 16 ]
+                [ if model.editing then
+                    itemsAreChoice (count <= 1)
+                        addRelation
+                        (\to -> ApplyEdit AfterPlain (Edit.SetRelation { parent = header.name, from = addRelation, to = to }))
+
+                  else
+                    none
+                , column [ spacing 16 ]
                     (List.map
                         (\relation ->
                             section
@@ -3188,7 +3331,7 @@ details model header =
                                     "Array of"
 
                                  else
-                                    "Array of " ++ relationLabel relation
+                                    "Array of " ++ String.toLower (relationLabel relation)
                                 )
                                 [ refList (own relation) ]
                         )
@@ -3662,7 +3805,12 @@ dialogBody model dialog =
             , case childLabel of
                 Just label ->
                     column [ spacing 8, width fill ]
-                        [ el [ Font.color grey, Font.size 12 ] (text label)
+                        [ if d.kind == "array" then
+                            itemsAreChoice True d.itemsAre NewItemsAre
+
+                          else
+                            none
+                        , el [ Font.color grey, Font.size 12 ] (text label)
                         , wrappedRow [ spacing 6 ]
                             (List.map
                                 (\c -> row [ spacing 4, paddingXY 6 3, Border.rounded 4, Background.color (rgb255 240 240 240) ] [ text c, actionLink red (NewRemoveChild c) "×" ])
@@ -4489,6 +4637,9 @@ describeEdit e =
 
         "RemoveReference" ->
             reference "Remove"
+
+        "SetRelation" ->
+            "Make " ++ str "parent" ++ "'s " ++ relationLabel (str "from") ++ " " ++ relationLabel (str "to")
 
         "UpsertItemTypeProperty" ->
             "Declare " ++ at [ "property", "prop" ] ++ " on " ++ str "id" ++ " as " ++ at [ "property", "json_type" ]

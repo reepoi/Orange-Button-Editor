@@ -8,6 +8,7 @@
     {tag: 'SetDeprecated', id, deprecated}
     {tag: 'AddReference', parent, relation, child}
     {tag: 'RemoveReference', parent, relation, child}
+    {tag: 'SetRelation', parent, from, to}     every reference from, made a to reference
     {tag: 'UpsertItemTypeProperty', id, property: {prop, json_type, is_array, format,
                                                    pattern, unique_items, required}}
     {tag: 'RemoveItemTypeProperty', id, prop}
@@ -141,6 +142,28 @@
       (db/run! conn "DELETE FROM schema_reference WHERE parent_id = ? AND relation = ? AND child_id = ?" bind))
     [(assoc e :tag (if add? "RemoveReference" "AddReference")) e [(:parent e) (:child e)]]))
 
+(defn- set-relation!
+  "Moves all of a schema's references of one relation to another: an array's items from one
+  schema to any of several, an object's variants from oneOf to anyOf. Done as one edit, since
+  each step alone would break the rules. The parent may have none of the new relation yet,
+  so the inverse moves back exactly these."
+  [conn e]
+  (let [count-of (fn [relation]
+                   (.selectValue conn "SELECT count(*) FROM schema_reference WHERE parent_id = ? AND relation = ?"
+                                 #js [(:parent e) relation]))]
+    (cond
+      (= (:from e) (:to e)) (fail! "the relation is already that")
+      (zero? (count-of (:from e))) (fail! (str "there are no " (:from e) " references to change"))
+      (pos? (count-of (:to e))) (fail! (str "there are " (:to e) " references already")))
+    ;; removed and added again, so the triggers check the kinds and keep the lineage
+    (let [children (vec (.selectValues conn "SELECT child_id FROM schema_reference
+                                             WHERE parent_id = ? AND relation = ?" #js [(:parent e) (:from e)]))]
+      (db/run! conn "DELETE FROM schema_reference WHERE parent_id = ? AND relation = ?" [(:parent e) (:from e)])
+      (doseq [c children]
+        (db/run! conn "INSERT INTO schema_reference (parent_id, relation, child_id) VALUES (?, ?, ?)"
+                 [(:parent e) (:to e) c])))
+    [(assoc e :from (:to e) :to (:from e)) e [(:parent e)]]))
+
 (defn- upsert-property! [conn e]
   (let [id (:id e)
         p (:property e)
@@ -259,6 +282,7 @@
     "SetDeprecated" (set-deprecated! conn e)
     "AddReference" (reference! conn e true)
     "RemoveReference" (reference! conn e false)
+    "SetRelation" (set-relation! conn e)
     "UpsertItemTypeProperty" (upsert-property! conn e)
     "RemoveItemTypeProperty" (remove-property! conn e)
     "UpsertEnumOption" (upsert-option! conn e)

@@ -68,6 +68,7 @@ type Edit
     | SetDeprecated SchemaName Bool
     | AddReference { parent : SchemaName, relation : Relation, child : SchemaName }
     | RemoveReference { parent : SchemaName, relation : Relation, child : SchemaName }
+    | SetRelation { parent : SchemaName, from : Relation, to : Relation }
     | UpsertItemTypeProperty SchemaName Property
     | RemoveItemTypeProperty SchemaName String
     | UpsertEnumOption SchemaName EnumOption
@@ -166,6 +167,13 @@ encode edit =
 
         RemoveReference r ->
             tagged "RemoveReference" (reference r)
+
+        SetRelation r ->
+            tagged "SetRelation"
+                [ ( "parent", E.string r.parent )
+                , ( "from", E.string (relationToString r.from) )
+                , ( "to", E.string (relationToString r.to) )
+                ]
 
         UpsertItemTypeProperty id p ->
             tagged "UpsertItemTypeProperty"

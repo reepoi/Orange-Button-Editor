@@ -22,10 +22,10 @@
   "What a reference adds to its parent, by the parent's kind and the relation"
   {"element allOf" "item types" "item_type allOf" "item types" "object allOf" "parents"
    "object properties" "members" "array items" "items" "array allOf" "items"
-   "array oneOf" "items" "array anyOf" "items"})
+   "array oneOf" "items" "array anyOf" "items" "object oneOf" "variants" "object anyOf" "variants"})
 
 (def ^:private singular
-  {"members" "member" "parents" "parent" "items" "item" "item types" "item type"
+  {"members" "member" "parents" "parent" "items" "item" "variants" "variant" "item types" "item type"
    "units" "unit" "enum values" "enum value" "primitives" "primitive"
    "descriptions of" "the description of"})
 

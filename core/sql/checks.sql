@@ -19,6 +19,38 @@ WHERE s.kind = 'array' AND NOT (
   SELECT count(DISTINCT r.relation) = 1 AND (max(r.relation = 'items') = 0 OR count(*) = 1)
   FROM schema_reference r WHERE r.parent_id = s.id);
 
+-- check: object_variants hard
+SELECT s.name, 'has both oneOf and anyOf variants; it may have one or the other'
+FROM schema s JOIN temp.check_scope k ON k.id = s.id
+WHERE s.kind = 'object'
+  AND EXISTS (SELECT 1 FROM schema_reference r WHERE r.parent_id = s.id AND r.relation = 'oneOf')
+  AND EXISTS (SELECT 1 FROM schema_reference r WHERE r.parent_id = s.id AND r.relation = 'anyOf');
+
+-- check: variant_cycle hard
+-- An object checks a value against its variants, and each variant against what it inherits.
+-- When that leads back to the object (Device oneOf DeviceModule, DeviceModule allOf Device),
+-- checking a value never ends. The loop is followed from every object, since the edit that
+-- closes one may touch only a schema the lineage passes through; it is reported when the
+-- object or a variant on its way is in scope or below a schema that is.
+WITH RECURSIVE reach(start, id) AS (
+  SELECT r.parent_id, r.child_id FROM schema_reference r
+  JOIN schema p ON p.id = r.parent_id AND p.kind = 'object'
+  WHERE r.relation IN ('oneOf', 'anyOf')
+  UNION
+  SELECT reach.start, r.child_id FROM reach
+  JOIN lineage l ON l.id = reach.id
+  JOIN schema_reference r ON r.parent_id = l.ancestor_id AND r.relation IN ('oneOf', 'anyOf')
+  JOIN schema p ON p.id = r.parent_id AND p.kind = 'object')
+SELECT s.name, 'is reached again from its variant ' || min(v.name)
+       || ', which is or inherits from it, so checking a value would never end'
+FROM reach
+JOIN lineage l ON l.id = reach.id AND l.ancestor_id = reach.start
+JOIN schema s ON s.id = reach.start
+JOIN schema v ON v.id = reach.id
+WHERE reach.start IN (SELECT id FROM temp.affected)
+   OR EXISTS (SELECT 1 FROM reach r2 JOIN temp.affected a ON a.id = r2.id WHERE r2.start = reach.start)
+GROUP BY s.id;
+
 -- check: element_basic_item_type hard
 SELECT s.name, 'composes ' || count(f.name) || ' basic item types; it needs exactly one'
 FROM temp.affected a
@@ -208,6 +240,19 @@ SELECT s.name, j.field || ' ' || j.const
        || CASE WHEN j.owner <> j.x THEN ' (from ' || o.name || ')' ELSE '' END || j.problem
 FROM judged j JOIN schema s ON s.id = j.x JOIN schema o ON o.id = j.owner
 WHERE j.problem IS NOT NULL;
+
+-- check: oneof_objects soft
+-- No object requires a member, so a value that matches one of two objects matches the
+-- other too, and oneOf, which wants exactly one, fails for every value
+SELECT p.name, 'lists ' || count(*) || ' objects under oneOf, but objects require no members, '
+       || 'so a value that matches one matches the others too and fails oneOf; anyOf is likely meant'
+FROM schema_reference r
+JOIN temp.check_scope k ON k.id = r.parent_id
+JOIN schema p ON p.id = r.parent_id
+JOIN schema c ON c.id = r.child_id AND c.kind = 'object'
+WHERE r.relation = 'oneOf'
+GROUP BY p.id
+HAVING count(*) > 1;
 
 -- check: unused soft
 SELECT s.name, 'is used by no other schema'

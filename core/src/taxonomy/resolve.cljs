@@ -158,6 +158,24 @@
 
 (declare resolved)
 
+(defn- object-variants
+  "An object's variants over its lineage as body pairs: one oneOf or anyOf list, or an allOf
+  of them when several schemas in the lineage have some. Each entry says which object it is
+  (it is written out, so its name is gone), and where the list is inherited from."
+  [ctx name path child]
+  (let [groups (model/variants (:mdl ctx) name)
+        listed (fn [[owner relation children] at]
+                 (let [cs (vec (map-indexed (fn [i c] (child c (conj at relation (str i)))) children))
+                       list (mapv :value cs)]
+                   (doseq [[i c] (map-indexed vector children)]
+                     (note! (:notes ctx) list i
+                            (joined (or (:why (nth cs i)) c) (when (not= owner name) (from [owner])))))
+                   [relation list]))]
+    (case (count groups)
+      0 []
+      1 [(listed (first groups) path)]
+      [["allOf" (vec (map-indexed (fn [i g] (object (listed g (conj path "allOf" (str i))))) groups))]])))
+
 (defn- resolved-body
   [ctx name on-path depth path]
   (let [{:keys [mdl notes]} ctx
@@ -183,7 +201,9 @@
           (let [{:keys [value why]} (child m (conj path "properties" m))]
             (aset props m value)
             (note! notes props m (joined (when (not= owner name) (from [owner])) why))))
-        (with-metadata s "object" [["properties" (when (pos? (count (js/Object.keys props))) props)]]))
+        (with-metadata s "object"
+          (concat [["properties" (when (pos? (count (js/Object.keys props))) props)]]
+                  (object-variants ctx name path child))))
 
       "array"
       (let [refs (vec (rows-of (:refs mdl) name))

@@ -3,7 +3,7 @@
 ## Edits are data {#shapes}
 
 <!-- at core/src/taxonomy/edit.cljs from "(ns taxonomy.edit" until "(defn- fail!" -->
-@code core/src/taxonomy/edit.cljs:1-28
+@code core/src/taxonomy/edit.cljs:1-29
 
 An edit is the JSON form of one Elm `Edit` value, tagged by constructor. The
 namespace docstring lists every shape. Nothing builds SQL from strings: each
@@ -96,6 +96,23 @@ A Compound's inverse is a Compound of the inverses in reverse order.
 @code core/src/taxonomy/edit.cljs::compound
 
 `compound` builds one from a list; a list of one is just that edit.
+
+## Switching a relation {#set-relation}
+
+@code core/src/taxonomy/edit.cljs::set-relation!
+
+Some changes break the rules at every step but the last: an array's items
+going from one schema to any of several, or an object's variants from one of
+to any of. SetRelation moves all of a schema's references of one relation to
+another in one edit. The references are removed and added again, so the
+triggers check their kinds and keep the lineage. The new relation must have
+no references yet, so the inverse is the same move back.
+
+<!-- at core/test/taxonomy/variants_test.cljs from "(test \"an array's items change" to "          (.close db))))" -->
+@code core/test/taxonomy/variants_test.cljs:71-94
+
+Devices, from one Device to any of DeviceModule and DeviceBattery, and back
+by undo.
 
 # Tests
 

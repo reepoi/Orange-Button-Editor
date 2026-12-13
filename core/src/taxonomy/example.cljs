@@ -179,6 +179,14 @@
         (doseq [[m] (model/members mdl name)]
           (let [v (instance mdl seed m (conj path m) (dec depth) on-path collapsed open)]
             (when-not (identical? v omit) (aset out m v))))
+        ;; with variants, it is also one of them: one picked, its members merged in at the
+        ;; same place, so their paths are those of this object's members
+        (doseq [[owner _ children] (model/variants mdl name)]
+          (let [c (pick (rng-at seed (conj path "variant" owner)) children)
+                v (instance mdl seed c path depth on-path collapsed open)]
+            (when (and (some? v) (not (identical? v omit)))
+              (doseq [k (js/Object.keys v) :when (not (js/Object.hasOwn out k))]
+                (aset out k (aget v k))))))
         out)
 
       (= "array" kind)

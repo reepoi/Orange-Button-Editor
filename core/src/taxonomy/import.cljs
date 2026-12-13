@@ -31,6 +31,8 @@
                             item-type-part
                             (map #(str "allOf/[]/" %) item-type-part)))
    "object" (set (concat ref-list
+                         ;; variants, beside the allOf
+                         (for [r ["oneOf" "anyOf"] s ["" "/[]" "/[]/$ref"]] (str r s))
                          (for [k ["type" "description" "deprecated" "x-ob-usage-tips" "properties"
                                   "properties/*" "properties/*/$ref"]]
                            (str "allOf/[]/" k))))

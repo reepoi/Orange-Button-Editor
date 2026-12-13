@@ -39,6 +39,13 @@ Elements and item types are their primitives over the lineage. Objects are
 their members, each with the schema that lists it. Arrays are their items;
 `items:` names the item's schema.
 
+@code core/src/taxonomy/resolve.cljs::object-variants
+
+An object with variants also has a `oneOf` or `anyOf` list. Each entry names
+its object and, when inherited, the object it comes from. When several
+objects in the lineage have variants, each must hold, so they go under
+`allOf`.
+
 @code core/src/taxonomy/resolve.cljs::with-metadata
 
 Description, deprecated and type come first, usage tips last. Empty texts are

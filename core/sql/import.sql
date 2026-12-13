@@ -69,6 +69,12 @@ SELECT p.name, 'properties', m.value ->> '$."$ref"'
 FROM part p, json_each(p.own, '$.properties') m
 WHERE p.kind = 'object' AND m.value -> '$."$ref"' IS NOT NULL;
 
+INSERT INTO temp.raw_reference  -- an object's variants: oneOf | anyOf: [$ref, ...] beside allOf
+SELECT p.name, rel.value, v.value ->> '$."$ref"'
+FROM part p, json_each('["oneOf","anyOf"]') rel,
+     json_each(p.top, '$.' || rel.value) v
+WHERE p.kind = 'object' AND v.value -> '$."$ref"' IS NOT NULL;
+
 INSERT INTO temp.raw_reference  -- items: {$ref}
 SELECT name, 'items', own ->> '$.items."$ref"'
 FROM part WHERE kind = 'array' AND own -> '$.items."$ref"' IS NOT NULL;

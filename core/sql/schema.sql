@@ -38,6 +38,8 @@ INSERT INTO allowed_reference VALUES
   ('object',    'properties', 'element'),
   ('object',    'properties', 'array'),
   ('object',    'properties', 'object'),
+  ('object',    'oneOf',      'object'),     -- variants: oneOf: [$ref, ...] beside its allOf
+  ('object',    'anyOf',      'object'),     -- variants: anyOf: [$ref, ...]
   ('array',     'items',      'element'),    -- items: {$ref}
   ('array',     'items',      'object'),
   ('array',     'allOf',      'element'),    -- items: {allOf: [$ref, ...]}

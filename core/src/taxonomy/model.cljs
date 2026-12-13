@@ -44,6 +44,15 @@
   [mdl name]
   (mapv #(:ancestor %) (rows-of (:lineage mdl) name)))
 
+(defn variants
+  "An object's variants over its lineage: [owner relation [child ...]] for each schema in it
+  with oneOf or anyOf references, since what an object inherits from must hold too"
+  [mdl name]
+  (vec (for [a (ancestors-of mdl name)
+             :let [refs (filterv #(contains? #{"oneOf" "anyOf"} (:relation %)) (rows-of (:refs mdl) a))]
+             :when (seq refs)]
+         [a (:relation (first refs)) (mapv :child refs)])))
+
 (defn primitives
   "The primitives of an element or item type over its lineage: each prop's declaration (one
   per prop, since the rules make the lineage agree, keeping any format or pattern, with

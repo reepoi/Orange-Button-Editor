@@ -15,17 +15,22 @@ it is 0, so no schema says `deprecated: false`.
 ## Every $ref is a reference row {#references}
 
 <!-- at core/sql/schema.sql from "-- Which schemas a schema contains" until "-- Item types the ordering" -->
-@code core/sql/schema.sql:17-48
+@code core/sql/schema.sql:17-50
 
 One table holds every reference, whatever its shape in YAML (`allOf`, object
-members, `items`, `items.oneOf`...), as `(parent, relation, child)`. "Used by",
-rename and cycle checks are then single queries. `allowed_reference` lists
-the triples a reference may have; a trigger and a check enforce it.
+members, `items`, `items.oneOf`, an object's variants...), as `(parent,
+relation, child)`. "Used by", rename and cycle checks are then single
+queries. `allowed_reference` lists the triples a reference may have; a
+trigger and a check enforce it.
+
+An object's variants are a `oneOf` or `anyOf` list of objects beside its
+`allOf`: a value of it is also exactly one, or at least one, of them. Unlike
+its parents, they add no lineage.
 
 ## Item types: primitives, options, constraints {#item-types}
 
 <!-- at core/sql/schema.sql from "-- Item types: the primitives" until "-- Escape hatch" -->
-@code core/sql/schema.sql:62-105
+@code core/sql/schema.sql:64-107
 
 An item type declares primitives (`Value`, `Unit`, `Decimals`, ...), each with
 a JSON type, an optional format or pattern, array and required flags
@@ -86,10 +91,13 @@ Classifying a schema's kind is the interesting part: an item type's own
 inline part.
 
 <!-- at core/sql/import.sql from "-- References, by name first" until "-- lineage in one pass" -->
-@code core/sql/import.sql:59-92
+@code core/sql/import.sql:59-98
 
 References are loaded by name, then resolved to ids. Triggers are created
-after the bulk load, so the load does not pay for them row by row.
+after the bulk load, so the load does not pay for them row by row. An
+object's variants are read from the top of its body, beside the `allOf`, so
+the paths that hold them are known too, and none of it is swept up as
+unmodelled.
 
 ## Nothing is lost {#sweep}
 
@@ -147,10 +155,30 @@ an edit; soft ones are warnings.
 `run` fills `temp.check_scope` with the schemas an edit touched, and rules
 about lineage also cover everything below them through the `affected` view.
 
+## Rules for variants {#variant-checks}
+
+<!-- at core/sql/checks.sql from "-- check: object_variants" until "-- check: element_basic_item_type" -->
+@code core/sql/checks.sql:22-52
+
+An object has `oneOf` or `anyOf` variants, not both. An object checks a value
+against its variants and each variant against what it inherits; if that
+leads back to the object (Device one of DeviceModule, which inherits from
+Device), checking a value never ends, so the rules refuse it. The edit that
+closes such a loop may touch only a schema the lineage passes through, so
+the loop is followed from every object, and reported when a schema on its
+way is in scope.
+
+<!-- at core/sql/checks.sql from "-- check: oneof_objects" until "-- check: unused" -->
+@code core/sql/checks.sql:244-255
+
+No object requires a member, so `oneOf` over two objects fails for every
+value: one that matches one matches the other. That is a warning, since the
+file is still valid OpenAPI.
+
 ## A rule, for example {#enum-compatible}
 
 <!-- at core/sql/checks.sql from "-- check: enum_compatible" until "-- check: option_field" -->
-@code core/sql/checks.sql:66-100
+@code core/sql/checks.sql:98-132
 
 Enumerations along a lineage must be compatible: a descendant offers only
 options its ancestor has, and two unrelated item types in one lineage (two
