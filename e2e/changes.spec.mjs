@@ -92,7 +92,7 @@ test("undo brings both back", async () => {
   await page.getByText("Edits (5)").waitFor();
 });
 test("close returns to the schema", async () => {
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
   await page.waitForURL(u => !u.toString().includes("view=changes"));
 });
 test("picking a schema in the list closes the changes view", async () => {

@@ -90,6 +90,7 @@ type Purpose
     | PSuggest SuggestFor
     | PSuggestMore SuggestFor
     | PDialogUsers
+    | PClose
 
 
 {-| What to do once an edit is applied, or where to show why it was not -}
@@ -188,6 +189,7 @@ type alias ConstraintForm =
 type Dialog
     = RenameDialog { name : String, text : String, users : Maybe (List T.User), error : Maybe String }
     | DeleteDialog { name : String, users : Maybe (List T.User), error : Maybe String }
+    | CloseWorkspaceDialog { db : String, title : String, changes : Int }
     | NewDialog NewSchema
 
 
@@ -433,6 +435,62 @@ isOpening model =
                     _ ->
                         False
             )
+
+
+{-| Drops a workspace, here and in the bridge. Closing the open one goes to the tab after it,
+or the one before when it was last, or home when it was the only one. -}
+closeWorkspace : String -> Model -> ( Model, Cmd Msg )
+closeWorkspace db model =
+    let
+        dbs =
+            Dict.keys model.workspaces
+
+        others =
+            List.filter ((/=) db) dbs
+
+        after =
+            List.drop 1 (dropWhileNot db dbs) |> List.head
+
+        next =
+            case after of
+                Just d ->
+                    Just d
+
+                Nothing ->
+                    List.reverse others |> List.head
+
+        ( closed, cmd ) =
+            send PClose [ ( "tag", E.string "Close" ), ( "db", E.string db ) ] { model | workspaces = Dict.remove db model.workspaces }
+    in
+    if currentDb model == Just db then
+        ( closed
+        , Cmd.batch
+            [ cmd
+            , Nav.pushUrl model.key
+                (next
+                    |> Maybe.andThen (\d -> Dict.get d model.workspaces)
+                    |> Maybe.map (\ws -> Route.toString (InWorkspace ws.source defaultParams))
+                    |> Maybe.withDefault "/"
+                )
+            ]
+        )
+
+    else
+        ( closed, cmd )
+
+
+dropWhileNot : a -> List a -> List a
+dropWhileNot x xs =
+    case xs of
+        [] ->
+            []
+
+        y :: rest ->
+            if y == x then
+                xs
+
+            else
+                dropWhileNot x rest
 
 
 openSource : Source -> String -> E.Value -> Model -> ( Model, Cmd Msg )
@@ -994,6 +1052,7 @@ type Msg
     | FromBridge D.Value
     | OpenBundled
     | PickFile
+    | CloseWorkspace String
     | FilePicked File
     | FileRead String String
     | SearchChanged String
@@ -1077,6 +1136,18 @@ update msg model =
                             ( model, Cmd.none )
 
                 Err _ ->
+                    ( model, Cmd.none )
+
+        CloseWorkspace db ->
+            case Dict.get db model.workspaces of
+                Just ws ->
+                    if ws.changeCount > 0 then
+                        ( { model | dialog = Just (CloseWorkspaceDialog { db = db, title = ws.title, changes = ws.changeCount }) }, Cmd.none )
+
+                    else
+                        closeWorkspace db model
+
+                Nothing ->
                     ( model, Cmd.none )
 
         OpenBundled ->
@@ -1546,6 +1617,9 @@ update msg model =
                 Just (DeleteDialog d) ->
                     applyEdit AfterDelete (Edit.DeleteSchema d.name) model
 
+                Just (CloseWorkspaceDialog d) ->
+                    closeWorkspace d.db { model | dialog = Nothing }
+
                 Just (NewDialog d) ->
                     let
                         references =
@@ -1777,6 +1851,9 @@ rejected after err model =
 
                 NewDialog r ->
                     NewDialog { r | error = Just err }
+
+                CloseWorkspaceDialog r ->
+                    CloseWorkspaceDialog r
     in
     case after of
         AfterDraft key ->
@@ -2101,6 +2178,9 @@ respond purpose tag value model =
             PSuggest for ->
                 suggestionsArrived for False value model
 
+            PClose ->
+                ( model, Cmd.none )
+
             PDialogUsers ->
                 let
                     users =
@@ -2295,6 +2375,13 @@ minHeightZero =
     htmlAttribute (Html.Attributes.style "min-height" "0")
 
 
+{-| The space left below what comes before, in a column, however tall the content: a code box
+in it grows down to the bottom of the window at most, then scrolls inside itself -}
+restOfHeight : List (Attribute msg)
+restOfHeight =
+    [ height fill, htmlAttribute (Html.Attributes.style "flex-basis" "0"), minHeightZero ]
+
+
 view : Model -> Browser.Document Msg
 view model =
     { title =
@@ -2314,10 +2401,11 @@ view model =
                         workspaceView model ws p
 
                     ( InWorkspace _ _, Nothing ) ->
-                        el [ padding 24, Font.color grey ] (text (Maybe.withDefault "" model.status))
+                        el [ height fill, padding 24, Font.color grey ] (text (Maybe.withDefault "" model.status))
 
                     _ ->
-                        home model
+                        el [ width fill, height fill, minHeightZero, scrollbarY ] (home model)
+                , workspaceTabs model
                 ]
             )
         ]
@@ -2384,24 +2472,74 @@ topBar : Model -> Element Msg
 topBar model =
     row [ width fill, paddingXY 16 10, spacing 16, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
         ([ link [ Font.bold, Font.color orange ] { url = "/", label = text "Orange Button Taxonomy Editor" } ]
-            ++ (Dict.values model.workspaces
-                    |> List.map
-                        (\ws ->
-                            let
-                                active =
-                                    currentDb model == Just (Route.dbName ws.source)
-                            in
-                            link
-                                [ paddingXY 10 5
-                                , Border.rounded 4
-                                , Background.color
-                                    (if active then
-                                        rgb255 253 236 220
+            ++ [ el [ width fill ] none ]
+            ++ (case currentWorkspace model of
+                    Just ws ->
+                        [ historyButton Undo "Undo" ws.undo
+                        , historyButton Redo "Redo" ws.redo
+                        , exportButtons model
+                        ]
 
-                                     else
-                                        rgb255 255 255 255
-                                    )
-                                ]
+                    Nothing ->
+                        []
+               )
+        )
+
+
+{-| The open workspaces, as tabs along the bottom of the window like a spreadsheet's sheets,
+with a + after them to open a file. The bar is the last row of the page's column, so the
+views above shrink to make room and nothing is drawn under it. -}
+workspaceTabs : Model -> Element Msg
+workspaceTabs model =
+    if Dict.isEmpty model.workspaces then
+        none
+
+    else
+        row
+            [ width fill
+            , paddingXY 12 0
+            , spacing 2
+            , Background.color (rgb255 241 243 244)
+            , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
+            , Border.color line
+            , htmlAttribute (Html.Attributes.id "workspace-tabs")
+            , htmlAttribute (Html.Attributes.attribute "role" "navigation")
+            , htmlAttribute (Html.Attributes.attribute "aria-label" "Workspaces")
+            ]
+            ((Dict.values model.workspaces
+                |> List.map
+                    (\ws ->
+                        let
+                            active =
+                                currentDb model == Just (Route.dbName ws.source)
+                        in
+                        row
+                            ([ moveUp 1
+                             , Border.roundEach { topLeft = 0, topRight = 0, bottomLeft = 4, bottomRight = 4 }
+                             , mouseOver [ Background.color (rgb255 255 255 255) ]
+                             , htmlAttribute (Html.Attributes.class "workspace-tab")
+                             ]
+                                ++ (if active then
+                                        [ Background.color (rgb255 255 255 255)
+                                        , Font.color orange
+                                        , Font.semiBold
+                                        , Border.widthEach { top = 0, bottom = 1, left = 1, right = 1 }
+                                        , Border.color line
+                                        ]
+
+                                    else
+                                        [ Font.color (rgb255 60 64 67), Border.width 1, Border.color (rgba 0 0 0 0) ]
+                                   )
+                            )
+                            [ link
+                                ([ paddingEach { top = 7, bottom = 7, left = 14, right = 4 } ]
+                                    ++ (if active then
+                                            [ htmlAttribute (Html.Attributes.attribute "aria-current" "page") ]
+
+                                        else
+                                            []
+                                       )
+                                )
                                 { url = Route.toString (InWorkspace ws.source defaultParams)
                                 , label =
                                     text
@@ -2414,22 +2552,39 @@ topBar model =
                                                )
                                         )
                                 }
-                        )
-               )
-            ++ [ el [ width fill ] none
-               , button [] PickFile "Open a file…"
-               ]
-            ++ (case currentWorkspace model of
-                    Just ws ->
-                        [ historyButton Undo "Undo" ws.undo
-                        , historyButton Redo "Redo" ws.redo
-                        , exportButtons model
-                        ]
+                            , Input.button
+                                [ paddingXY 6 2
+                                , Border.rounded 3
+                                , Font.color (rgb255 95 99 104)
+                                , Font.regular
+                                , mouseOver [ Background.color (rgb255 232 234 237) ]
+                                , htmlAttribute (Html.Attributes.attribute "aria-label" ("Close " ++ ws.title))
+                                , htmlAttribute (Html.Attributes.title ("Close " ++ ws.title))
+                                ]
+                                { onPress = Just (CloseWorkspace (Route.dbName ws.source)), label = text "×" }
+                            , el [ width (px 6) ] none
+                            ]
+                    )
+             )
+                ++ [ openFileTab ]
+            )
 
-                    Nothing ->
-                        []
-               )
-        )
+
+{-| Opens a file into a new workspace, as a + after the last tab, like a spreadsheet's new
+sheet -}
+openFileTab : Element Msg
+openFileTab =
+    Input.button
+        [ paddingXY 12 4
+        , moveUp 1
+        , Font.size 18
+        , Font.color (rgb255 60 64 67)
+        , Border.rounded 4
+        , mouseOver [ Background.color (rgb255 255 255 255) ]
+        , htmlAttribute (Html.Attributes.attribute "aria-label" "Open a file…")
+        , htmlAttribute (Html.Attributes.title "Open a file…")
+        ]
+        { onPress = Just PickFile, label = text "+" }
 
 
 historyButton : Msg -> String -> Int -> Element Msg
@@ -3799,6 +3954,23 @@ dialogBody model dialog =
             , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color (rgb 1 1 1), Border.color red ] ConfirmDialog "Delete" ]
             ]
 
+        CloseWorkspaceDialog d ->
+            [ el [ Font.size 18, Font.bold ] (text ("Close " ++ d.title ++ "?"))
+            , paragraph []
+                [ text
+                    ("Its "
+                        ++ String.fromInt d.changes
+                        ++ (if d.changes == 1 then
+                                " change is only in this browser tab, and closing drops it. Export YAML first to keep it."
+
+                            else
+                                " changes are only in this browser tab, and closing drops them. Export YAML first to keep them."
+                           )
+                    )
+                ]
+            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color (rgb 1 1 1), Border.color red ] ConfirmDialog "Close" ]
+            ]
+
         NewDialog d ->
             let
                 childLabel =
@@ -4051,7 +4223,7 @@ exampleView model name =
         example =
             model.example
     in
-    column [ width fill, spacing 12 ]
+    column (width fill :: spacing 12 :: restOfHeight)
         [ wrappedRow [ spacing 10 ]
             [ button [] Shuffle "Shuffle"
             , button [] (Deliver "download") "Download"
@@ -4084,7 +4256,7 @@ definitionView model =
         definition =
             model.definition
     in
-    column [ width fill, spacing 12 ]
+    column (width fill :: spacing 12 :: restOfHeight)
         [ button [] (DeliverDefinition "download") "Download"
         , paragraph [ Font.size 12, Font.color grey ]
             [ text "As the file writes it, with each element it uses resolved: its item types merged. A comment names an element where its name would be lost, and where a primitive or an option set comes from."
@@ -4116,8 +4288,9 @@ definitionView model =
 -- Code boxes
 
 
-{-| A box like the ones GitHub renders for code blocks: a grey panel that scrolls inside
-itself, with a copy button in its corner, which stays there while the code scrolls -}
+{-| A box like the ones GitHub renders for code blocks: a grey panel as tall as its code, down
+to the bottom of the window at most, then scrolling inside itself, with a copy button in its
+corner, which stays there while the code scrolls -}
 codeBox : String -> Msg -> String -> Element Msg -> Element Msg
 codeBox id copy copyTitle content =
     el
@@ -4127,13 +4300,16 @@ codeBox id copy copyTitle content =
         , Border.width 1
         , Border.color (rgb255 208 215 222)
         , inFront (el [ alignRight, alignTop, padding 8 ] (copyButton copy copyTitle))
+        , htmlAttribute (Html.Attributes.style "flex" "0 1 auto")
+        , minHeightZero
         ]
         (el
             [ width fill
             , paddingEach { top = 16, bottom = 16, left = 16, right = 48 }
             , htmlAttribute (Html.Attributes.id (id ++ "-box"))
-            , htmlAttribute (Html.Attributes.style "max-height" "70vh")
             , htmlAttribute (Html.Attributes.style "overflow" "auto")
+            , htmlAttribute (Html.Attributes.style "flex" "0 1 auto")
+            , minHeightZero
             ]
             content
         )

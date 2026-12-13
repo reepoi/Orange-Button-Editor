@@ -21,10 +21,23 @@ bridge imports it (deck 01).
 
 The bridge fetches the bundled file, or takes the text Elm read from disk.
 
+@code src/Main.elm::workspaceTabs
+
+Each open workspace is a tab in a bar along the bottom of the window, like a
+spreadsheet's sheets: the open one is marked, one with changes has a dot,
+and a + after them opens a file. The bar is the page's last row, so the
+panels above shrink and nothing hides under it.
+
+@code src/Main.elm::closeWorkspace
+
+Each tab has a ×. A workspace with changes asks first, since they live only
+in this browser tab; closing the open one goes to the tab after it, or the one
+before, or home.
+
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:1998-2021
+@code src/Main.elm:2075-2098
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.

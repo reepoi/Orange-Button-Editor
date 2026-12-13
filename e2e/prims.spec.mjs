@@ -125,7 +125,7 @@ test("the change log says it", async () => {
   await page.getByText(/^Changes \(\d+\)$/).click();
   await page.getByText("Change log").waitFor();
   expect(await page.locator("text=/^• /").allTextContents()).toEqual(["• Adds TestCodeItemType item type"]);
-  await page.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Close", exact: true }).click();
 });
 test("example follows the constraint", async () => {
   await page.getByText("Example", { exact: true }).click();

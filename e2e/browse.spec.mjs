@@ -150,7 +150,11 @@ test("code sits in a box that scrolls inside itself, with a copy button that sta
     await scroller.locator("text=/Device|items/").first().waitFor();
     const size = await scroller.evaluate(e => ({ scroll: e.scrollHeight, client: e.clientHeight }));
     expect(size.scroll).toBeGreaterThan(size.client);
-    expect(size.client).toBeLessThanOrEqual(0.7 * 900 + 1);
+    // the box ends above the workspace tabs at the bottom of the window, which cover nothing
+    const bottom = await scroller.boundingBox();
+    const bar = await page.locator("#workspace-tabs").boundingBox();
+    expect(bottom.y + bottom.height).toBeLessThanOrEqual(bar.y);
+    expect(bar.y + bar.height).toBeLessThanOrEqual(page.viewportSize().height + 1);
     const copy = page.getByRole("button", { name: "Copy" });
     const before = await copy.boundingBox();
     await scroller.evaluate(e => e.scrollTo(0, 2000));
@@ -225,12 +229,52 @@ test("the export menu also offers the core form, with one shape per kind", async
 });
 
 test("open a local file into a second workspace", async () => {
-  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByText("Open a file…").click()]);
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.locator("#workspace-tabs").getByRole("button", { name: "Open a file…" }).click()]);
   await chooser.setFiles(source.pathname);
   await page.waitForURL(/\/local\/1/);
   await page.getByText(/^[0-9]+ schemas$/).waitFor();
-  // a tab for each workspace
-  await expect(page.getByRole("link", { name: /^Master-OB-OpenAPI\.yaml/ })).toHaveCount(2);
+  // a tab for each workspace, along the bottom of the window, the open one marked
+  const tabs = page.locator("#workspace-tabs").getByRole("link", { name: /^Master-OB-OpenAPI\.yaml/ });
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(1)).toHaveAttribute("aria-current", "page");
+  const bar = await page.locator("#workspace-tabs").boundingBox();
+  expect(bar.y + bar.height).toBeGreaterThan(page.viewportSize().height - 2);
+  // the other tab goes back to the bundled workspace
+  await tabs.nth(0).click();
+  await page.waitForURL(/\/bundled/);
+  await expect(tabs.nth(0)).toHaveAttribute("aria-current", "page");
+});
+
+test("a workspace tab closes; one with changes asks first", async () => {
+  const bar = page.locator("#workspace-tabs");
+  const tabs = bar.getByRole("link", { name: /^Master-OB-OpenAPI\.yaml/ });
+  // change the local workspace, so its tab shows a dot
+  await tabs.nth(1).click();
+  await page.waitForURL(/\/local\/1/);
+  await page.locator("#schema-list").getByText("ACInput", { exact: true }).click();
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Description").fill("Changed here.");
+  await page.getByText("Members", { exact: false }).first().click();
+  await page.getByText("Undo (1)").waitFor();
+  await expect(tabs.nth(1)).toHaveText(/●$/);
+  await page.getByRole("button", { name: "Done" }).click();
+  // closing it asks, and Cancel keeps it
+  await bar.getByRole("button", { name: "Close Master-OB-OpenAPI.yaml (local)" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("Its 1 change is only in this browser tab");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(tabs).toHaveCount(2);
+  // Close drops it, and the tab before it opens
+  await bar.getByRole("button", { name: "Close Master-OB-OpenAPI.yaml (local)" }).click();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.waitForURL(/\/bundled/);
+  await expect(tabs).toHaveCount(1);
+  await expect(tabs.nth(0)).toHaveAttribute("aria-current", "page");
+  // a workspace without changes closes at once; the last one closed goes home, and the bar goes
+  await bar.getByRole("button", { name: "Close Master-OB-OpenAPI.yaml" }).click();
+  await page.waitForURL(u => u.pathname === "/");
+  await expect(bar).toHaveCount(0);
+  await page.getByText("Open Master-OB-OpenAPI.yaml").waitFor();
 });
 
 test("download a full example of Portfolio", async () => {

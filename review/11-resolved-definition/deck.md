@@ -129,8 +129,14 @@ under itself.
 @code src/Main.elm::codeBox
 
 Both the OpenAPI and Example tabs show their code in a box like GitHub's: it
-scrolls inside itself (at most 70% of the window high), and its copy button
-stays in the corner.
+is as tall as its code, down to the bottom of the panel at most, then
+scrolls inside itself; its copy button stays in the corner.
+
+@code src/Main.elm::restOfHeight
+
+The tab's view takes the height left below the header, whatever its content,
+and the box shrinks into it: flex-basis 0 and min-height 0 undo elm-ui's
+sizing to content.
 
 @code src/Main.elm::copyIcon
 
