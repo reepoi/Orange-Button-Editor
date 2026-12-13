@@ -1,4 +1,4 @@
-module Search exposing (Compiled, Filter(..), compile, like, likePrefix, parse)
+module Search exposing (Compiled, Filter(..), Known, compile, like, likePrefix, parse)
 
 {-| The search language of the left panel (design doc, Workspace UI, Left panel). Free text
 matches names and descriptions; filters narrow further. Each search compiles to the WHERE
@@ -18,6 +18,7 @@ type Filter
     | Root
     | Unused
     | Problems
+    | Changed
 
 
 type alias Compiled =
@@ -76,6 +77,9 @@ token word =
                 "problems" ->
                     Problems
 
+                "changed" ->
+                    Changed
+
                 _ ->
                     Text word
 
@@ -117,8 +121,22 @@ contained =
     "SELECT r.child_id FROM schema_reference r JOIN lineage l ON l.ancestor_id = r.parent_id JOIN schema p ON p.id = l.id WHERE p.name = ?"
 
 
-clause : List String -> Filter -> ( String, List E.Value )
-clause problemNames filter =
+{-| What a search needs to know beyond the database: the schemas with problems, and those
+changed since the workspace was opened -}
+type alias Known =
+    { problems : List String
+    , changed : List String
+    }
+
+
+{-| Names as JSON text, for json_each: SQLite binds only text, numbers and blobs -}
+jsonText : List String -> E.Value
+jsonText names =
+    E.string (E.encode 0 (E.list E.string names))
+
+
+clause : Known -> Filter -> ( String, List E.Value )
+clause known filter =
     case filter of
         Text t ->
             ( "(s.name LIKE ? ESCAPE '\\' OR s.description LIKE ? ESCAPE '\\')", [ like t, like t ] )
@@ -152,7 +170,10 @@ clause problemNames filter =
             ( "NOT EXISTS (SELECT 1 FROM schema_reference r WHERE r.child_id = s.id)", [] )
 
         Problems ->
-            ( "s.name IN (SELECT value FROM json_each(?))", [ E.list E.string problemNames ] )
+            ( "s.name IN (SELECT value FROM json_each(?))", [ jsonText known.problems ] )
+
+        Changed ->
+            ( "s.name IN (SELECT value FROM json_each(?))", [ jsonText known.changed ] )
 
 
 {-| Item types are hidden unless the search asks for a kind or lists what a schema contains
@@ -182,11 +203,11 @@ showsItemTypes =
         )
 
 
-compile : List String -> List Filter -> Compiled
-compile problemNames filters =
+compile : Known -> List Filter -> Compiled
+compile known filters =
     let
         parts =
-            List.map (clause problemNames) filters
+            List.map (clause known) filters
                 ++ (if showsItemTypes filters then [] else [ ( "s.kind <> 'item_type'", [] ) ])
                 |> List.filter (\( sql, _ ) -> sql /= "")
     in

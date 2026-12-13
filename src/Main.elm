@@ -53,6 +53,17 @@ type alias Workspace =
     , problems : Dict String (List T.Problem)
     , undo : Int
     , redo : Int
+    , changed : List String
+    , changeCount : Int
+    }
+
+
+{-| A workspace's changes since it was opened (design doc, Diff): the edits, the indexes of
+the edits each depends on, and the change log -}
+type alias Changes =
+    { edits : List D.Value
+    , dependencies : List (List Int)
+    , log : List String
     }
 
 
@@ -72,6 +83,7 @@ type Purpose
     | PExample
     | PDeliver String
     | PApply After
+    | PChanges
     | PSuggest SuggestFor
     | PDialogUsers
 
@@ -85,6 +97,7 @@ type After
     | AfterCreate String
     | AfterPicker
     | AfterPlain
+    | AfterRevert
 
 
 type SuggestFor
@@ -221,6 +234,9 @@ type alias Model =
     , drafts : Dict String Draft
     , picker : Maybe Picker
     , dialog : Maybe Dialog
+    , changes : Maybe Changes
+    , changesError : Maybe String
+    , confirmRevert : Maybe (List Int)
     }
 
 
@@ -246,7 +262,7 @@ emptyExample =
 
 defaultParams : Params
 defaultParams =
-    { q = "", selected = Nothing, tab = Details, seed = 1 }
+    { q = "", selected = Nothing, tab = Details, seed = 1, changes = False }
 
 
 init : () -> Url -> Nav.Key -> ( Model, Cmd Msg )
@@ -271,6 +287,9 @@ init _ url key =
         , drafts = Dict.empty
         , picker = Nothing
         , dialog = Nothing
+        , changes = Nothing
+        , changesError = Nothing
+        , confirmRevert = Nothing
         }
 
 
@@ -358,11 +377,8 @@ openSource source title sourceValue model =
 loadList : String -> String -> Model -> ( Model, Cmd Msg )
 loadList db q model =
     let
-        problemNames =
-            Dict.get db model.workspaces |> Maybe.map (.problems >> Dict.keys) |> Maybe.withDefault []
-
         compiled =
-            Search.compile problemNames (Search.parse q)
+            Search.compile (known db model) (Search.parse q)
 
         cleared =
             dropPending (\p -> p == PListPage || p == PListCount) model
@@ -482,11 +498,8 @@ refresh model =
                 list =
                     model.list
 
-                problemNames =
-                    Dict.get db model.workspaces |> Maybe.map (.problems >> Dict.keys) |> Maybe.withDefault []
-
                 compiled =
-                    Search.compile problemNames (Search.parse p.q)
+                    Search.compile (known db model) (Search.parse p.q)
 
                 example =
                     model.example
@@ -523,6 +536,50 @@ refresh model =
 
         _ ->
             ( model, Cmd.none )
+
+
+known : String -> Model -> Search.Known
+known db model =
+    case Dict.get db model.workspaces of
+        Just ws ->
+            { problems = Dict.keys ws.problems, changed = ws.changed }
+
+        Nothing ->
+            { problems = [], changed = [] }
+
+
+requestChanges : Model -> ( Model, Cmd Msg )
+requestChanges model =
+    case currentDb model of
+        Just db ->
+            send PChanges [ ( "tag", E.string "Changes" ), ( "db", E.string db ) ] (dropPending ((==) PChanges) model)
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| The edits that go with the one at i: it, and every edit that depends on those, directly
+or not -}
+withDependents : List (List Int) -> Int -> List Int
+withDependents deps i =
+    let
+        indexed =
+            List.indexedMap Tuple.pair deps
+
+        grow set =
+            let
+                more =
+                    indexed
+                        |> List.filter (\( j, ds ) -> not (Set.member j set) && List.any (\d -> Set.member d set) ds)
+                        |> List.map Tuple.first
+            in
+            if List.isEmpty more then
+                set
+
+            else
+                grow (List.foldl Set.insert set more)
+    in
+    grow (Set.singleton i) |> Set.toList
 
 
 applyEdit : After -> Edit -> Model -> ( Model, Cmd Msg )
@@ -632,6 +689,14 @@ sync old model =
                                 ( m, Cmd.none )
                         )
                     |> andThen (loadTab db p)
+                    |> andThen
+                        (\m ->
+                            if p.changes && (Maybe.map .changes oldP /= Just True || m.changes == Nothing) then
+                                requestChanges { m | confirmRevert = Nothing }
+
+                            else
+                                ( m, Cmd.none )
+                        )
 
         _ ->
             ( model, Cmd.none )
@@ -708,6 +773,11 @@ type Msg
     | NewRemoveChild String
     | ConfirmDialog
     | CloseDialog
+    | ShowChanges Bool
+    | AskRevert Int
+    | ConfirmRevert
+    | CancelRevert
+    | CopyLog
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -1053,6 +1123,44 @@ update msg model =
         CloseDialog ->
             ( { model | dialog = Nothing }, Cmd.none )
 
+        ShowChanges show ->
+            setParams True (\p -> { p | changes = show }) model
+
+        AskRevert i ->
+            case model.changes of
+                Just c ->
+                    ( { model | confirmRevert = Just (withDependents c.dependencies i), changesError = Nothing }, Cmd.none )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        CancelRevert ->
+            ( { model | confirmRevert = Nothing }, Cmd.none )
+
+        ConfirmRevert ->
+            case ( model.confirmRevert, model.changes, currentDb model ) of
+                ( Just indexes, Just c, Just db ) ->
+                    send (PApply AfterRevert)
+                        [ ( "tag", E.string "Revert" )
+                        , ( "db", E.string db )
+                        , ( "indexes", E.list E.int indexes )
+                        , ( "expected", E.int (List.length c.edits) )
+                        ]
+                        model
+
+                _ ->
+                    ( model, Cmd.none )
+
+        CopyLog ->
+            case model.changes of
+                Just c ->
+                    send (PDeliver "log")
+                        [ ( "tag", E.string "Copy" ), ( "text", E.string (changeLogMarkdown c.log) ) ]
+                        model
+
+                Nothing ->
+                    ( model, Cmd.none )
+
 
 history : String -> Model -> ( Model, Cmd Msg )
 history tag model =
@@ -1213,6 +1321,9 @@ rejected after err model =
         AfterPicker ->
             { model | picker = Maybe.map (\p -> { p | error = Just err }) model.picker }
 
+        AfterRevert ->
+            { model | changesError = Just err }
+
         AfterPlain ->
             { model | error = Just err }
 
@@ -1253,7 +1364,7 @@ applied after value model =
         go change m =
             ( m, Nav.replaceUrl m.key (Route.toString (InWorkspace (currentSource m) (change (currentParamsOr m)))) )
     in
-    case after of
+    (case after of
         AfterDraft key ->
             refresh { updated | drafts = Dict.remove key updated.drafts }
 
@@ -1277,6 +1388,12 @@ applied after value model =
 
         AfterPlain ->
             refresh updated
+
+        AfterRevert ->
+            refresh { updated | confirmRevert = Nothing }
+    )
+        -- the markers and the changed filter follow the changes
+        |> andThen requestChanges
 
 
 refreshList : Model -> ( Model, Cmd Msg )
@@ -1316,6 +1433,11 @@ currentParamsOr model =
 problemsByName : List T.Problem -> Dict String (List T.Problem)
 problemsByName problems =
     List.foldr (\p -> Dict.update p.name (\v -> Just (p :: Maybe.withDefault [] v))) Dict.empty problems
+
+
+changeLogMarkdown : List String -> String
+changeLogMarkdown log =
+    String.join "\n" (List.map (\sentence -> "- " ++ sentence) log)
 
 
 searchLabel : String -> String
@@ -1370,6 +1492,9 @@ respond purpose tag value model =
             PApply after ->
                 ( rejected after (capitalize err) model, Cmd.none )
 
+            PChanges ->
+                ( { model | changesError = Just err }, Cmd.none )
+
             _ ->
                 ( { model | status = Nothing, error = Just err }, Cmd.none )
 
@@ -1385,7 +1510,7 @@ respond purpose tag value model =
                             | status = Nothing
                             , workspaces =
                                 Dict.insert (Route.dbName source)
-                                    { source = source, title = title, problems = problemsByName problems, undo = 0, redo = 0 }
+                                    { source = source, title = title, problems = problemsByName problems, undo = 0, redo = 0, changed = [], changeCount = 0 }
                                     model.workspaces
                         }
                 in
@@ -1423,6 +1548,41 @@ respond purpose tag value model =
 
             PApply after ->
                 applied after value model
+
+            PChanges ->
+                let
+                    edits =
+                        D.decodeValue (D.field "edits" (D.list D.value)) value |> Result.withDefault []
+
+                    changes =
+                        { edits = edits
+                        , dependencies = D.decodeValue (D.field "dependencies" (D.list (D.list D.int))) value |> Result.withDefault []
+                        , log = D.decodeValue (D.field "log" (D.list D.string)) value |> Result.withDefault []
+                        }
+
+                    changed =
+                        D.decodeValue (D.field "changed" (D.list D.string)) value |> Result.withDefault []
+
+                    updated =
+                        case currentDb model of
+                            Just db ->
+                                { model
+                                    | workspaces =
+                                        Dict.update db (Maybe.map (\ws -> { ws | changed = changed, changeCount = List.length edits })) model.workspaces
+                                }
+
+                            Nothing ->
+                                model
+                in
+                ( { updated | changes = Just changes, changesError = Nothing }, Cmd.none )
+                    |> andThen
+                        (\m ->
+                            if List.member Search.Changed (Search.parse (currentParamsOr m).q) then
+                                refreshList m
+
+                            else
+                                ( m, Cmd.none )
+                        )
 
             PSuggest for ->
                 let
@@ -1524,6 +1684,9 @@ respond purpose tag value model =
 
                                 "download" ->
                                     "Downloaded the whole example."
+
+                                "log" ->
+                                    "Copied the change log."
 
                                 _ ->
                                     "Exported the taxonomy."
@@ -1662,7 +1825,18 @@ topBar model =
                                         rgb255 255 255 255
                                     )
                                 ]
-                                { url = Route.toString (InWorkspace ws.source defaultParams), label = text ws.title }
+                                { url = Route.toString (InWorkspace ws.source defaultParams)
+                                , label =
+                                    text
+                                        (ws.title
+                                            ++ (if ws.changeCount > 0 then
+                                                    " ●"
+
+                                                else
+                                                    ""
+                                               )
+                                        )
+                                }
                         )
                )
             ++ [ el [ width fill ] none
@@ -1767,7 +1941,14 @@ leftPanel model ws p =
                         Nothing ->
                             "…"
                     )
-                , el [ alignRight, paddingXY 10 0 ] (actionLink orange OpenNew "+ New schema")
+                , el [ alignRight, paddingXY 10 0 ]
+                    (if ws.changeCount > 0 then
+                        actionLink orange (ShowChanges True) ("Changes (" ++ String.fromInt ws.changeCount ++ ")")
+
+                     else
+                        el [ Font.color (rgb255 190 190 190), Font.size 12 ] (text "No changes")
+                    )
+                , el [ paddingXY 10 0 ] (actionLink orange OpenNew "+ New schema")
                 , el [ pointer, Events.onClick ToggleSql, Font.underline ]
                     (text
                         (if model.showSql then
@@ -1873,6 +2054,11 @@ listRow ws p r =
         ]
         [ badge r.kind
         , el [ width fill, clip ] (text r.name)
+        , if List.member r.name ws.changed then
+            el [ Font.color orange, Font.size 10, htmlAttribute (Html.Attributes.title "changed") ] (text "●")
+
+          else
+            none
         , if hard then
             el [ Font.color (rgb255 200 30 30), Font.bold ] (text "!")
 
@@ -1888,7 +2074,11 @@ listRow ws p r =
 rightPanel : Model -> Workspace -> Params -> Element Msg
 rightPanel model ws p =
     column [ width fill, height fill, minHeightZero, scrollbarY, padding 24, spacing 18 ]
-        (case ( p.selected, model.detail.header ) of
+        (if p.changes then
+            changesView model ws
+
+         else
+         case ( p.selected, model.detail.header ) of
             ( Nothing, _ ) ->
                 [ el [ Font.size 22, Font.bold ] (text ws.title)
                 , overview ws
@@ -2916,3 +3106,157 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
                        ]
                 )
             ]
+
+
+
+-- Changes
+
+
+{-| The review before saving: the change log, and the edits, any of which can be taken back
+with the edits that depend on it -}
+changesView : Model -> Workspace -> List (Element Msg)
+changesView model ws =
+    [ row [ width fill, spacing 12 ]
+        [ el [ Font.size 22, Font.bold ] (text "Changes")
+        , el [ alignRight ] (button [] (ShowChanges False) "Close")
+        ]
+    , paragraph [ Font.color grey ] [ text ("Since " ++ ws.title ++ " was opened.") ]
+    , case model.changesError of
+        Just e ->
+            paragraph [ Font.color red ] [ text e ]
+
+        Nothing ->
+            none
+    ]
+        ++ (case model.changes of
+                Nothing ->
+                    [ el [ Font.color grey ] (text "Comparing…") ]
+
+                Just c ->
+                    if List.isEmpty c.edits then
+                        [ el [ Font.color grey ] (text "No changes.") ]
+
+                    else
+                        [ section "Change log"
+                            [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.log)
+                            , button [] CopyLog "Copy as Markdown"
+                            ]
+                        , section ("Edits (" ++ String.fromInt (List.length c.edits) ++ ")")
+                            [ case model.confirmRevert of
+                                Just indexes ->
+                                    column [ spacing 8, padding 12, width fill, Border.width 1, Border.color orange, Border.rounded 6 ]
+                                        [ paragraph []
+                                            [ text
+                                                (if List.length indexes == 1 then
+                                                    "Take back the highlighted edit?"
+
+                                                 else
+                                                    "Take back the " ++ String.fromInt (List.length indexes) ++ " highlighted edits? The others depend on the one you chose."
+                                                )
+                                            ]
+                                        , paragraph [ Font.size 12, Font.color grey ] [ text "This is one edit: Undo brings them back." ]
+                                        , row [ spacing 8 ] [ button [] CancelRevert "Cancel", primaryButton ConfirmRevert "Take back" ]
+                                        ]
+
+                                Nothing ->
+                                    none
+                            , column [ width fill, spacing 2 ]
+                                (List.indexedMap
+                                    (\i e ->
+                                        let
+                                            marked =
+                                                Maybe.map (List.member i) model.confirmRevert |> Maybe.withDefault False
+                                        in
+                                        row
+                                            [ width fill
+                                            , spacing 12
+                                            , paddingXY 8 5
+                                            , Border.rounded 4
+                                            , Background.color
+                                                (if marked then
+                                                    rgb255 253 236 220
+
+                                                 else
+                                                    rgb 1 1 1
+                                                )
+                                            ]
+                                            [ paragraph [ width fill ] [ text (describeEdit e) ]
+                                            , actionLink red (AskRevert i) "Take back"
+                                            ]
+                                    )
+                                    c.edits
+                                )
+                            ]
+                        ]
+           )
+
+
+{-| One edit of a diff in words. Diff edits name schemas. -}
+describeEdit : D.Value -> String
+describeEdit e =
+    let
+        str k =
+            D.decodeValue (D.field k D.string) e |> Result.withDefault ""
+
+        at path =
+            D.decodeValue (D.at path D.string) e |> Result.withDefault ""
+
+        constAt path =
+            D.decodeValue (D.at path D.value) e |> Result.map (\v -> T.showConst (E.encode 0 v)) |> Result.withDefault ""
+
+        quote t =
+            if String.length t > 80 then
+                "\u{201C}" ++ String.left 80 t ++ "…\u{201D}"
+
+            else
+                "\u{201C}" ++ t ++ "\u{201D}"
+
+        reference verb =
+            verb ++ " " ++ str "child" ++ " " ++ (if verb == "Add" then "to" else "from") ++ " " ++ str "parent" ++ " (" ++ relationLabel (str "relation") ++ ")"
+    in
+    case str "tag" of
+        "CreateSchema" ->
+            let
+                refs =
+                    D.decodeValue (D.field "references" (D.list (D.field "child" D.string))) e |> Result.withDefault []
+            in
+            "Create the " ++ kindLabel (str "kind") ++ " " ++ str "name" ++ (if List.isEmpty refs then "" else ", composing " ++ String.join ", " refs)
+
+        "RenameSchema" ->
+            "Rename " ++ str "id" ++ " to " ++ str "name"
+
+        "DeleteSchema" ->
+            "Delete " ++ str "id"
+
+        "SetDescription" ->
+            "Describe " ++ str "id" ++ ": " ++ quote (str "text")
+
+        "SetUsageTips" ->
+            "Usage tips of " ++ str "id" ++ ": " ++ quote (str "text")
+
+        "AddReference" ->
+            reference "Add"
+
+        "RemoveReference" ->
+            reference "Remove"
+
+        "UpsertItemTypeProperty" ->
+            "Declare " ++ at [ "property", "prop" ] ++ " on " ++ str "id" ++ " as " ++ at [ "property", "json_type" ]
+
+        "RemoveItemTypeProperty" ->
+            "Remove " ++ str "prop" ++ " from " ++ str "id"
+
+        "UpsertEnumOption" ->
+            "Option " ++ constAt [ "option", "const" ] ++ " of " ++ str "id" ++ "'s " ++ at [ "option", "field" ] ++ ": " ++ quote (at [ "option", "title" ])
+
+        "RemoveEnumOption" ->
+            "Remove option " ++ constAt [ "const" ] ++ " from " ++ str "id" ++ "'s " ++ str "field"
+
+        "UpsertEnumOptionProp" ->
+            "When " ++ str "id" ++ "'s " ++ str "field" ++ " is " ++ constAt [ "const" ] ++ ", constrain " ++ at [ "constraint", "prop" ]
+
+        "RemoveEnumOptionProp" ->
+            "When " ++ str "id" ++ "'s " ++ str "field" ++ " is " ++ constAt [ "const" ] ++ ", stop constraining " ++ str "prop"
+
+        tag ->
+            tag

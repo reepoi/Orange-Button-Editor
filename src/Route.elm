@@ -37,6 +37,7 @@ type alias Params =
     , selected : Maybe String
     , tab : Tab
     , seed : Int
+    , changes : Bool
     }
 
 
@@ -57,11 +58,12 @@ tabs =
 
 params : Query.Parser Params
 params =
-    Query.map4 Params
+    Query.map5 Params
         (Query.map (Maybe.withDefault "") (Query.string "q"))
         (Query.string "s")
         (Query.map (Maybe.withDefault Details) (Query.enum "tab" (Dict.fromList tabs)))
         (Query.map (Maybe.withDefault 1) (Query.int "seed"))
+        (Query.map ((==) (Just "changes")) (Query.string "view"))
 
 
 fromUrl : Url -> Route
@@ -105,5 +107,6 @@ toString route =
                     , Maybe.map (Builder.string "s") p.selected
                     , if p.tab == Details then Nothing else Maybe.map (Builder.string "tab") tabName
                     , if p.seed == 1 then Nothing else Just (Builder.int "seed" p.seed)
+                    , if p.changes then Just (Builder.string "view" "changes") else Nothing
                     ]
                 )

@@ -138,9 +138,9 @@
                               ["Adds NewProgramName and NewStartDateTime elements"
                                "Removes Albedo"
                                "DeviceTypeItemType renamed DeviceKindItemType"
-                               "Device: adds members NewProgramName and NewStartDateTime; removes members Comments"
-                               "MassItemType: removes units Gt"
-                               "MassUnitItemType: removes units Gt"
+                               "Device: adds members NewProgramName and NewStartDateTime; removes member Comments"
+                               "MassItemType: removes unit Gt"
+                               "MassUnitItemType: removes unit Gt"
                                "Updates descriptions of Mass and PowerACMax"])
             (.close base))
           (.close db))))

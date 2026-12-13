@@ -24,13 +24,21 @@
    "object properties" "members" "array items" "items" "array allOf" "items"
    "array oneOf" "items" "array anyOf" "items"})
 
+(def ^:private singular
+  {"members" "member" "parents" "parent" "items" "item" "item types" "item type"
+   "units" "unit" "enum values" "enum value" "primitives" "primitive"
+   "descriptions of" "the description of"})
+
 (defn- const-text [c] (if (string? c) c (js/JSON.stringify c)))
 
 (defn- clause
   "verb plus the sorted names, or nil when there are none"
   [verb noun names]
   (when (seq names)
-    (str verb (when noun (str " " noun)) " " (english-list (sort (distinct names))))))
+    (let [names (sort (distinct names))
+          ;; one name takes the singular: "adds member X", "removes unit Gt"
+          noun (if (= 1 (count names)) (get singular noun noun) noun)]
+      (str verb (when noun (str " " noun)) " " (english-list names)))))
 
 (defn change-log
   "Sentences describing the edits. kind-of gives a schema's kind by name (for references,
