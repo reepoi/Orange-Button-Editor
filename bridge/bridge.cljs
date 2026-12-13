@@ -173,7 +173,7 @@
                    (edit-result id (:conn w) (changed! w (js-await (revert! w (.-indexes req) (.-expected req))))))
         "Copy" (do (js-await (.writeText js/navigator.clipboard (.-text req)))
                    {:tag "Delivered" :id id})
-        "Export" (let [yaml (export/export-yaml (:conn (workspace db)))]
+        "Export" (let [yaml (export/export-yaml (:conn (workspace db)) (or (.-form req) "sugared"))]
                    (if (= "download" (.-deliver req))
                      (do (download! yaml (or (.-filename req) "Master-OB-OpenAPI.yaml") "application/yaml")
                          {:tag "Delivered" :id id})

@@ -49,8 +49,9 @@ test("an array's items become any of several schemas", async () => {
   await page.getByText("Undo (3)").waitFor();
   await removeBeside("Device");
   await page.getByText("Undo (4)").waitFor();
-  // with two, one schema is no longer a choice
+  // with two, the first choice reads all of instead of one schema
   await expect(page.getByRole("radio", { name: "one schema" })).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: "all of" })).toHaveCount(1);
   await shot("v-items-any-of");
 
   await page.getByText("OpenAPI", { exact: true }).click();
@@ -116,12 +117,11 @@ test("the New schema dialog makes an array of any of several", async () => {
     await dialog.getByRole("textbox", { name: "Find" }).fill(n);
     await page.locator("#new-options").getByText(n, { exact: true }).click();
   }
-  // one schema keeps only the first
-  await dialog.getByRole("radio", { name: "one schema" }).click();
-  await expect(dialog.getByText("×")).toHaveCount(1);
+  // one schema is all of a list of one, so with two it reads all of, and keeps both
+  await expect(dialog.getByRole("radio", { name: "one schema" })).toHaveCount(0);
+  await dialog.getByRole("radio", { name: "all of" }).click();
+  await expect(dialog.getByText("×")).toHaveCount(2);
   await dialog.getByRole("radio", { name: "any of" }).click();
-  await dialog.getByRole("textbox", { name: "Find" }).fill("DeviceBattery");
-  await page.locator("#new-options").getByText("DeviceBattery", { exact: true }).click();
   await dialog.getByRole("button", { name: "Create" }).click();
   await page.waitForURL(/s=TestDevices/);
   await page.getByText("Array of any of").waitFor();

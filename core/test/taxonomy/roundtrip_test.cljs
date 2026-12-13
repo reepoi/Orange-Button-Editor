@@ -31,9 +31,9 @@
             (assert/deepEqual (sort (h/refs-in (aget after n))) (sort (h/refs-in (aget before n))) n)))))
 
 (defn- own-part
-  "Where a schema keeps its metadata: the inline allOf part of an object or array, else itself"
+  "Where a schema keeps its metadata: the top level, in both forms"
   [body]
-  (or (some #(when-not (aget % "$ref") %) (aget body "allOf")) body))
+  body)
 
 (test "deprecated: true stays beside the description for every kind, and deprecated: false is left out"
       ^:async (fn []

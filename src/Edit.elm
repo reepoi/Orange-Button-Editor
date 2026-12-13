@@ -30,7 +30,6 @@ type Relation
     | OneOf
     | AnyOf
     | Properties
-    | Items
 
 
 type alias Property =
@@ -92,9 +91,6 @@ relationToString relation =
         Properties ->
             "properties"
 
-        Items ->
-            "items"
-
 
 relationFromString : String -> Maybe Relation
 relationFromString s =
@@ -110,9 +106,6 @@ relationFromString s =
 
         "properties" ->
             Just Properties
-
-        "items" ->
-            Just Items
 
         _ ->
             Nothing

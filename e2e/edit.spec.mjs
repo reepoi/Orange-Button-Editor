@@ -199,13 +199,14 @@ test("deprecate a schema: marked in the header and the list, and found by the de
 });
 
 test("export after edits", async () => {
-  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByText("Export YAML").click()]);
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByText("Export YAML", { exact: true }).click()]);
   const y = fs.readFileSync(await dl.path(), "utf8");
   if (!y.includes("\n    Gadget:") || !y.includes("\n    TestPower:") || y.includes("TestSmallPowerItemType")) throw new Error("export lacks the edits");
   // only Gadget is deprecated, beside its description; no schema says deprecated: false
   const from = y.indexOf("\n    Gadget:");
   const gadget = y.slice(from, from + 1 + y.slice(from + 1).search(/\n    [A-Za-z]/));
-  expect(gadget).toMatch(/\n        description: .*\n        deprecated: true\n/);
+  // metadata is at the top of every schema
+  expect(gadget).toMatch(/\n      description: .*\n      deprecated: true\n/);
   expect(y.match(/deprecated: true/g)).toHaveLength(1);
   expect(y).not.toContain("deprecated: false");
 });

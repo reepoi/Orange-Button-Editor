@@ -117,7 +117,7 @@
               ok! (fn [e] (let [r (edit/apply! db e)] (assert/ok (:ok r) (:error r))))]
           (ok! {:tag "CreateSchema" :name "TestNode" :kind "object" :references []})
           (ok! {:tag "CreateSchema" :name "TestNodes" :kind "array"
-                :references [{:relation "items" :child (id "TestNode")}]})
+                :references [{:relation "allOf" :child (id "TestNode")}]})
           (ok! {:tag "AddReference" :parent (id "TestNode") :relation "properties" :child (id "TestNodes")})
           (ok! {:tag "SetDeprecated" :id (id "TestNode") :deprecated true})
           (let [{:keys [yaml closed]} (resolve/resolved-in (model/model db) "TestNode" nil)]

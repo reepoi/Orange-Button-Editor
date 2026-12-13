@@ -209,10 +209,11 @@
       (let [refs (vec (rows-of (:refs mdl) name))
             relation (:relation (first refs))
             children (mapv :child refs)
-            items (case relation
-                    "items" (let [{:keys [value why]} (child (first children) (conj path "items"))]
-                              ;; the item's name, or why it stays a $ref, whose line names it
-                              {:value value :note (or why (first children))})
+            items (case (if (and (= "allOf" relation) (= 1 (count children))) "one" relation)
+                    ;; one item schema (a one-entry allOf)
+                    "one" (let [{:keys [value why]} (child (first children) (conj path "items"))]
+                            ;; the item's name, or why it stays a $ref, whose line names it
+                            {:value value :note (or why (first children))})
                     ("oneOf" "anyOf") (let [cs (vec (map-indexed (fn [i c] (child c (conj path "items" relation (str i))))
                                                                  children))
                                             list (mapv :value cs)]

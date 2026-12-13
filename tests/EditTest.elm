@@ -55,7 +55,7 @@ expected =
     , ( "remove a member", RemoveReference { parent = "Device", relation = Properties, child = "FixtureCount" } )
     , ( "rename a schema", RenameSchema "FixtureCount" "FixtureTally" )
     , ( "delete a schema", DeleteSchema "FixtureTally" )
-    , ( "make an array's items any of", SetRelation { parent = "Devices", from = Items, to = AnyOf } )
+    , ( "make an array's items any of", SetRelation { parent = "Devices", from = AllOf, to = AnyOf } )
     , ( "give an object variants", AddReference { parent = "Project", relation = AnyOf, child = "Site" } )
     , ( "make an object's variants one of", SetRelation { parent = "Project", from = AnyOf, to = OneOf } )
     ]

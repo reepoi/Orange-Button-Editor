@@ -1,9 +1,10 @@
 (ns taxonomy.export
   "Export: rows to the canonical YAML file (design doc, Export). SQL returns the rows in their
-  export order; this namespace puts them into each kind's shape with the design guide's key
-  order, and js-yaml writes the text."
+  export order; this namespace puts them into each kind's shape in the core form with the
+  design guide's key order, taxonomy.sugar makes it compact, and js-yaml writes the text."
   (:require ["js-yaml$default" :as yaml]
-            [taxonomy.db :as db]))
+            [taxonomy.db :as db]
+            [taxonomy.sugar :as sugar]))
 
 (def yaml-options
   "The canonical YAML style. Changing any of these reformats the whole file. Long strings stay
@@ -96,22 +97,23 @@
           (apply object (concat [desc deprecated ["type" "object"]] part [tips]))))
 
       "object"
-      (object ["allOf" (conj (vec (refs-named "allOf"))
-                             (object ["type" "object"] desc deprecated
+      (object desc deprecated
+              ["allOf" (conj (vec (refs-named "allOf"))
+                             (object ["type" "object"]
                                      ["properties" (apply object (for [r refs
                                                                        :when (= "properties" (:relation r))]
-                                                                   [(:child r) (ref (:child r))]))]
-                                     tips))]
+                                                                   [(:child r) (ref (:child r))]))]))]
               ;; variants, beside the allOf: the value is also one (or any) of these objects
               ["oneOf" (when-let [vs (seq (refs-named "oneOf"))] (vec vs))]
-              ["anyOf" (when-let [vs (seq (refs-named "anyOf"))] (vec vs))])
+              ["anyOf" (when-let [vs (seq (refs-named "anyOf"))] (vec vs))]
+              tips)
 
       "array"
-      (let [relation (:relation (first refs))
-            items (if (= "items" relation)
-                    (ref (:child (first refs)))
-                    (object [relation (vec (refs-named relation))]))]
-        (object ["allOf" [(object ["type" "array"] desc deprecated ["items" items] tips)]])))))
+      ;; one item schema is a one-entry allOf; sugar writes it as items: {$ref}
+      (let [relation (:relation (first refs))]
+        (object desc deprecated
+                ["allOf" [(object ["type" "array"] ["items" (object [relation (vec (refs-named relation))])])]]
+                tips)))))
 
 (defn- path-segments
   "The segments of a json_path written by the import sweep, e.g. $.allOf[1].\"x-ob-a\""
@@ -150,7 +152,7 @@
                       [k (aget info k)])))))
 
 (defn document
-  "The taxonomy as JSON data, keys in canonical order."
+  "The taxonomy as JSON data in the core form, keys in canonical order."
   [conn]
   (let [refs (group-by-id (db/rows conn reference-query) "parent_id")
         props (group-by-id (db/rows conn "SELECT * FROM item_type_property ORDER BY item_type_id, prop")
@@ -178,6 +180,9 @@
                           [["components" (object ["schemas" schemas])]]))))
 
 (defn export-yaml
-  "The taxonomy as canonical YAML text."
-  [conn]
-  (yaml/dump (document conn) yaml-options))
+  "The taxonomy as YAML text: the canonical, sugared form, or the core form when form is
+  \"core\"."
+  ([conn] (export-yaml conn "sugared"))
+  ([conn form]
+   (let [doc (document conn)]
+     (yaml/dump (if (= "core" form) doc (sugar/sugar doc)) yaml-options))))

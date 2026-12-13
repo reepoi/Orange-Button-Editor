@@ -40,9 +40,9 @@
       (recur))))
 
 (defn- members
-  "The members of an object schema in exported JSON: its own allOf entry's properties"
+  "The members of an object schema in exported JSON, where sugar puts them beside its parents"
   [schema]
-  (.-properties (.at (.-allOf schema) -1)))
+  (.-properties schema))
 
 (test "every Edit constructor applies, exports, round-trips and undoes on the real taxonomy"
       ^:async (fn []

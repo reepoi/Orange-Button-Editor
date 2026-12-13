@@ -211,9 +211,22 @@ test("scrolling loads every page of the list", async () => {
 });
 
 test("export gives back the file byte for byte", async () => {
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByText("Export YAML").click()]);
+  const [download] = await Promise.all([page.waitForEvent("download"), page.getByText("Export YAML", { exact: true }).click()]);
   expect(download.suggestedFilename()).toBe("Master-OB-OpenAPI.yaml");
   expect(fs.readFileSync(await download.path(), "utf8")).toBe(fs.readFileSync(source, "utf8"));
+});
+
+test("the export menu also offers the core form, with one shape per kind", async () => {
+  await page.getByRole("button", { name: "Export options" }).click();
+  await page.locator("#export-menu").getByText("Compact YAML").waitFor();
+  const [download] = await Promise.all([page.waitForEvent("download"),
+    page.locator("#export-menu").getByText("Core form YAML").click()]);
+  expect(download.suggestedFilename()).toBe("Master-OB-OpenAPI.core.yaml");
+  await expect(page.locator("#export-menu")).toHaveCount(0);
+  const core = fs.readFileSync(await download.path(), "utf8");
+  // an array keeps its allOf part, and one item schema is a list of one
+  expect(core).toContain("    ACOutputs:\n      description: ''\n      allOf:\n      - type: array\n        items:\n          allOf:\n          - $ref: '#/components/schemas/ACOutput'\n");
+  expect(core.length).toBeGreaterThan(fs.readFileSync(source, "utf8").length);
 });
 
 test("open a local file into a second workspace", async () => {

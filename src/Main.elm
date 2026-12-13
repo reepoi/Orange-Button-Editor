@@ -298,6 +298,7 @@ type alias Model =
     , changesError : Maybe String
     , confirmRevert : Maybe (List Int)
     , constraintForm : Maybe ConstraintForm
+    , exportMenu : Bool
     }
 
 
@@ -360,6 +361,7 @@ init _ url key =
         , changesError = Nothing
         , confirmRevert = Nothing
         , constraintForm = Nothing
+        , exportMenu = False
         }
 
 
@@ -866,7 +868,7 @@ childRelation kind =
             Just AllOf
 
         "array" ->
-            Just Items
+            Just AllOf
 
         _ ->
             Nothing
@@ -1023,7 +1025,8 @@ type Msg
     | Shuffle
     | NewSeed Int
     | Deliver String
-    | ExportYaml
+    | ExportYaml String
+    | ToggleExportMenu
     | DismissError
     | ToggleEditing
     | DraftChanged Field String
@@ -1315,15 +1318,31 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        ExportYaml ->
+        ExportYaml form ->
             case currentDb model of
                 Just db ->
                     send (PDeliver "export")
-                        [ ( "tag", E.string "Export" ), ( "db", E.string db ), ( "deliver", E.string "download" ) ]
-                        model
+                        [ ( "tag", E.string "Export" )
+                        , ( "db", E.string db )
+                        , ( "form", E.string form )
+                        , ( "deliver", E.string "download" )
+                        , ( "filename"
+                          , E.string
+                                (if form == "core" then
+                                    "Master-OB-OpenAPI.core.yaml"
+
+                                 else
+                                    "Master-OB-OpenAPI.yaml"
+                                )
+                          )
+                        ]
+                        { model | exportMenu = False }
 
                 Nothing ->
                     ( model, Cmd.none )
+
+        ToggleExportMenu ->
+            ( { model | exportMenu = not model.exportMenu }, Cmd.none )
 
         DismissError ->
             ( { model | error = Nothing }, Cmd.none )
@@ -1467,7 +1486,7 @@ update msg model =
             openDialog (\h -> DeleteDialog { name = h.name, users = Nothing, error = Nothing }) model
 
         OpenNew ->
-            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], next = Nothing, itemsAre = Items, error = Nothing }) }, Cmd.none )
+            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, error = Nothing }) }, Cmd.none )
                 |> andThen (newSuggestions "")
 
         DialogText text ->
@@ -1484,7 +1503,7 @@ update msg model =
         NewKind kind ->
             case model.dialog of
                 Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], next = Nothing, itemsAre = Items, error = Nothing }) }, Cmd.none )
+                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, error = Nothing }) }, Cmd.none )
                         |> andThen (newSuggestions "")
 
                 _ ->
@@ -1497,15 +1516,7 @@ update msg model =
                         | dialog =
                             Just
                                 (NewDialog
-                                    { d
-                                        | itemsAre = relation
-                                        , children =
-                                            if relation == Items then
-                                                List.take 1 d.children
-
-                                            else
-                                                d.children
-                                    }
+                                    { d | itemsAre = relation }
                                 )
                       }
                     , Cmd.none
@@ -1531,10 +1542,7 @@ update msg model =
                                 (NewDialog
                                     { d
                                         | children =
-                                            if d.kind == "array" && d.itemsAre == Items then
-                                                [ name ]
-
-                                            else if List.member name d.children then
+                                            if List.member name d.children then
                                                 d.children
 
                                             else
@@ -2303,9 +2311,6 @@ relationLabel relation =
         "properties" ->
             "Members"
 
-        "items" ->
-            "Array of"
-
         "allOf" ->
             "All of"
 
@@ -2360,6 +2365,55 @@ button attrs msg label =
         { onPress = Just msg, label = text label }
 
 
+{-| Export writes the compact, canonical form; the menu beside it offers the core form, with
+one shape per kind, as the importer reads it -}
+exportButtons : Model -> Element Msg
+exportButtons model =
+    let
+        choice form label hint =
+            Input.button [ width fill, paddingXY 12 8, mouseOver [ Background.color (rgb255 245 245 245) ] ]
+                { onPress = Just (ExportYaml form)
+                , label =
+                    column [ spacing 2 ]
+                        [ text label
+                        , el [ Font.size 12, Font.color grey ] (text hint)
+                        ]
+                }
+
+        menu =
+            if model.exportMenu then
+                column
+                    [ alignRight
+                    , moveDown 4
+                    , Background.color (rgb255 255 255 255)
+                    , Border.width 1
+                    , Border.color line
+                    , Border.rounded 4
+                    , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 8, color = rgba 0 0 0 0.15 }
+                    , htmlAttribute (Html.Attributes.id "export-menu")
+                    ]
+                    [ choice "sugared" "Compact YAML" "The canonical form, as written to GitHub"
+                    , choice "core" "Core form YAML" "One shape per kind, as the importer reads it"
+                    ]
+
+            else
+                none
+    in
+    row [ below menu ]
+        [ Input.button [ paddingXY 10 5, Border.roundEach { topLeft = 4, bottomLeft = 4, topRight = 0, bottomRight = 0 }, Border.width 1, Border.color line, mouseOver [ Background.color (rgb255 245 245 245) ] ]
+            { onPress = Just (ExportYaml "sugared"), label = text "Export YAML" }
+        , Input.button
+            [ paddingXY 8 5
+            , Border.roundEach { topLeft = 0, bottomLeft = 0, topRight = 4, bottomRight = 4 }
+            , Border.widthEach { top = 1, bottom = 1, right = 1, left = 0 }
+            , Border.color line
+            , mouseOver [ Background.color (rgb255 245 245 245) ]
+            , htmlAttribute (Html.Attributes.attribute "aria-label" "Export options")
+            ]
+            { onPress = Just ToggleExportMenu, label = text "▾" }
+        ]
+
+
 topBar : Model -> Element Msg
 topBar model =
     row [ width fill, paddingXY 16 10, spacing 16, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
@@ -2403,7 +2457,7 @@ topBar model =
                     Just ws ->
                         [ historyButton Undo "Undo" ws.undo
                         , historyButton Redo "Redo" ws.redo
-                        , button [] ExportYaml "Export YAML"
+                        , exportButtons model
                         ]
 
                     Nothing ->
@@ -3068,23 +3122,25 @@ referenceAction header r =
 
 {-| How an array's items are chosen: one schema, or all, one or any of several. One schema
 is offered only while there is at most one. -}
-itemsAreChoice : Bool -> Relation -> (Relation -> Msg) -> Element Msg
-itemsAreChoice single current onChange =
+itemsAreChoice : Int -> Relation -> (Relation -> Msg) -> Element Msg
+itemsAreChoice count current onChange =
     Input.radioRow [ spacing 16 ]
         { onChange = onChange
         , selected = Just current
         , label = Input.labelAbove [ Font.color grey, Font.size 12, paddingXY 0 4 ] (text "Items are")
         , options =
-            List.filterMap identity
-                [ if single || current == Items then
-                    Just (Input.option Items (text "one schema"))
+            [ Input.option AllOf
+                (text
+                    (if count <= 1 then
+                        "one schema"
 
-                  else
-                    Nothing
-                , Just (Input.option AllOf (text "all of"))
-                , Just (Input.option OneOf (text "one of"))
-                , Just (Input.option AnyOf (text "any of"))
-                ]
+                     else
+                        "all of"
+                    )
+                )
+            , Input.option OneOf (text "one of")
+            , Input.option AnyOf (text "any of")
+            ]
         }
 
 
@@ -3308,16 +3364,16 @@ details model header =
             _ ->
                 let
                     used =
-                        [ "items", "allOf", "oneOf", "anyOf" ] |> List.filter (\r -> not (List.isEmpty (own r)))
+                        [ "allOf", "oneOf", "anyOf" ] |> List.filter (\r -> not (List.isEmpty (own r)))
 
                     addRelation =
-                        used |> List.head |> Maybe.andThen Edit.relationFromString |> Maybe.withDefault Items
+                        used |> List.head |> Maybe.andThen Edit.relationFromString |> Maybe.withDefault AllOf
 
                     count =
                         List.length (own (Edit.relationToString addRelation))
                 in
                 [ if model.editing then
-                    itemsAreChoice (count <= 1)
+                    itemsAreChoice count
                         addRelation
                         (\to -> ApplyEdit AfterPlain (Edit.SetRelation { parent = header.name, from = addRelation, to = to }))
 
@@ -3327,7 +3383,7 @@ details model header =
                     (List.map
                         (\relation ->
                             section
-                                (if relation == "items" then
+                                (if relation == "allOf" && count <= 1 then
                                     "Array of"
 
                                  else
@@ -3806,7 +3862,7 @@ dialogBody model dialog =
                 Just label ->
                     column [ spacing 8, width fill ]
                         [ if d.kind == "array" then
-                            itemsAreChoice True d.itemsAre NewItemsAre
+                            itemsAreChoice (List.length d.children) d.itemsAre NewItemsAre
 
                           else
                             none

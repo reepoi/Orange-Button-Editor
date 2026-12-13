@@ -77,7 +77,7 @@ Only string primitives with no format or pattern anywhere in the lineage. The
 form offers just those, so most refusals cannot happen.
 
 <!-- at core/sql/checks.sql from "-- check: option_props_agree" until "-- check: const_value" -->
-@code core/sql/checks.sql:176-213
+@code core/sql/checks.sql:175-212
 
 The rules let only those take a per-option one. If the primitive later gets a
 pattern of its own, this rule refuses that edit and says why.

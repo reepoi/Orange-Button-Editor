@@ -24,7 +24,7 @@ The bridge fetches the bundled file, or takes the text Elm read from disk.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:2023-2046
+@code src/Main.elm:2031-2054
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.
@@ -213,8 +213,13 @@ it, as for examples.
 
 @code src/Main.elm::update.ExportYaml
 
-Export YAML downloads the workspace as canonical YAML (deck 01). The bridge
-writes the file; Elm only asks.
+Export YAML downloads the workspace as canonical, sugared YAML (deck 01).
+The bridge writes the file; Elm only asks.
+
+@code src/Main.elm::exportButtons
+
+The menu beside it offers the core form too, one shape per kind, as the
+importer reads it.
 
 # Tests
 

@@ -21,7 +21,7 @@
 (def ^:private relation-words
   "What a reference adds to its parent, by the parent's kind and the relation"
   {"element allOf" "item types" "item_type allOf" "item types" "object allOf" "parents"
-   "object properties" "members" "array items" "items" "array allOf" "items"
+   "object properties" "members" "array allOf" "items"
    "array oneOf" "items" "array anyOf" "items" "object oneOf" "variants" "object anyOf" "variants"})
 
 (def ^:private singular

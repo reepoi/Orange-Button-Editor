@@ -92,7 +92,7 @@
                   :references (case kind
                                 "element" [{:relation "allOf" :child basic}]
                                 "array" (if-let [e (pick (ids "WHERE kind = 'element'") c)]
-                                          [{:relation "items" :child e}] [])
+                                          [{:relation "allOf" :child e}] [])
                                 [])})
       "rename" (when-let [id (pick (ids "") a)] {:tag "RenameSchema" :id id :name (str "Renamed" b)})
       "delete" (when-let [id (pick (ids "") a)] {:tag "DeleteSchema" :id id})

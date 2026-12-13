@@ -44,15 +44,13 @@ SELECT r.name, r.kind, r.body AS top,
 FROM temp.raw_schema r
 WHERE r.kind IS NOT NULL;
 
--- Metadata lives in the inline part for objects and arrays, at the top level otherwise
+-- Metadata is at the top level in the core form
 INSERT INTO schema (name, kind, description, usage_tips, deprecated)
 SELECT name, kind,
-  coalesce(CASE WHEN kind IN ('object', 'array') THEN own ->> '$.description'
-                ELSE top ->> '$.description' END, ''),
-  coalesce(CASE WHEN kind IN ('object', 'array') THEN own ->> '$."x-ob-usage-tips"'
-                ELSE top ->> '$."x-ob-usage-tips"' END, ''),
+  coalesce(top ->> '$.description', ''),
+  coalesce(top ->> '$."x-ob-usage-tips"', ''),
   -- deprecated: false is the same as no key, and export leaves it out
-  json_type(CASE WHEN kind IN ('object', 'array') THEN own ELSE top END, '$.deprecated') IS 'true'
+  json_type(top, '$.deprecated') IS 'true'
 FROM part
 ORDER BY name;
 
@@ -75,11 +73,7 @@ FROM part p, json_each('["oneOf","anyOf"]') rel,
      json_each(p.top, '$.' || rel.value) v
 WHERE p.kind = 'object' AND v.value -> '$."$ref"' IS NOT NULL;
 
-INSERT INTO temp.raw_reference  -- items: {$ref}
-SELECT name, 'items', own ->> '$.items."$ref"'
-FROM part WHERE kind = 'array' AND own -> '$.items."$ref"' IS NOT NULL;
-
-INSERT INTO temp.raw_reference  -- items: {allOf | oneOf | anyOf: [$ref, ...]}
+INSERT INTO temp.raw_reference  -- items: {allOf | oneOf | anyOf: [$ref, ...]}; one item schema is a one-entry allOf
 SELECT p.name, rel.value, i.value ->> '$."$ref"'
 FROM part p, json_each('["allOf","oneOf","anyOf"]') rel,
      json_each(p.own, '$.items.' || rel.value) i

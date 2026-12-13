@@ -143,8 +143,8 @@
     [(assoc e :tag (if add? "RemoveReference" "AddReference")) e [(:parent e) (:child e)]]))
 
 (defn- set-relation!
-  "Moves all of a schema's references of one relation to another: an array's items from one
-  schema to any of several, an object's variants from oneOf to anyOf. Done as one edit, since
+  "Moves all of a schema's references of one relation to another: an array's items from all
+  of to one of or any of, an object's variants from oneOf to anyOf. Done as one edit, since
   each step alone would break the rules. The parent may have none of the new relation yet,
   so the inverse moves back exactly these."
   [conn e]

@@ -1,9 +1,11 @@
 (ns taxonomy.import
-  "Import: a taxonomy YAML file to rows (design doc, Import). Parsing and the sweep for
-  unmodelled keys are here; the transform itself is sql/import.sql."
+  "Import: a taxonomy YAML file to rows (design doc, Import). Parsing, desugaring and the
+  sweep for unmodelled keys are here; the transform itself is sql/import.sql, which reads
+  only the core form (see taxonomy.sugar)."
   (:require ["js-yaml$default" :as yaml]
             ["./sql_files.mjs" :as sql]
             [taxonomy.db :as db]
+            [taxonomy.sugar :as sugar]
             [taxonomy.checks :as checks]))
 
 (defn parse
@@ -11,8 +13,9 @@
   [text]
   (yaml/load text #js {:schema yaml/CORE_SCHEMA}))
 
-;; The sweep. Each kind's known keys as paths, with every name in a properties map written
-;; as * and every list position as []. A key whose path is not known goes to unmodelled.
+;; The sweep, over the core form. Each kind's known keys as paths, with every name in a
+;; properties map written as * and every list position as []. A key whose path is not known
+;; goes to unmodelled.
 
 (def ^:private item-type-part
   (let [option ["const" "title" "description"]]
@@ -25,19 +28,20 @@
 
 (def ^:private ref-list ["allOf" "allOf/[]" "allOf/[]/$ref"])
 
+(def ^:private metadata ["description" "deprecated" "x-ob-usage-tips" "examples"])
+
 (def ^:private known-paths
-  {"element" (set (concat ["description" "deprecated" "x-ob-usage-tips" "examples"] ref-list))
-   "item_type" (set (concat ["description" "deprecated" "x-ob-usage-tips" "examples"] ref-list
+  {"element" (set (concat metadata ref-list))
+   "item_type" (set (concat metadata ref-list
                             item-type-part
                             (map #(str "allOf/[]/" %) item-type-part)))
-   "object" (set (concat ref-list
+   "object" (set (concat metadata ref-list
                          ;; variants, beside the allOf
                          (for [r ["oneOf" "anyOf"] s ["" "/[]" "/[]/$ref"]] (str r s))
-                         (for [k ["type" "description" "deprecated" "x-ob-usage-tips" "properties"
-                                  "properties/*" "properties/*/$ref"]]
+                         (for [k ["type" "properties" "properties/*" "properties/*/$ref"]]
                            (str "allOf/[]/" k))))
-   "array" (set (concat ref-list
-                        (for [k (concat ["type" "description" "deprecated" "x-ob-usage-tips" "items" "items/$ref"]
+   "array" (set (concat metadata ref-list
+                        (for [k (concat ["type" "items"]
                                         (for [r ["allOf" "oneOf" "anyOf"] s ["" "/[]" "/[]/$ref"]]
                                           (str "items/" r s)))]
                           (str "allOf/[]/" k))))})
@@ -100,7 +104,7 @@
   "A new database holding the taxonomy in text, and its problems from a full check. Throws
   when the file cannot be imported at all; nothing is kept then."
   [text]
-  (let [doc (parse text)
+  (let [doc (sugar/desugar (parse text))
         conn (js-await (db/open))]
     (try
       (db/transact! conn #(load-rows! conn doc))

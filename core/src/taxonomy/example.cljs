@@ -201,7 +201,7 @@
                          child (case relation
                                  ("oneOf" "anyOf") (:child (pick item-rnd refs))
                                  (:child (first refs)))]]
-               (if (= "allOf" relation)
+               (if (and (= "allOf" relation) (> (count refs) 1))
                  ;; every listed schema holds: their members together
                  (let [out #js {}]
                    (doseq [r refs]

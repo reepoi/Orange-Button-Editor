@@ -146,9 +146,10 @@ removed on the schema it comes from, which the row names.
 
 @code src/Main.elm::itemsAreChoice
 
-An array's items are one schema, or all, one or any of several. Choosing
-applies a SetRelation edit, which moves every item at once (deck 02). One
-schema is offered only while there is at most one.
+An array's items are all, one or any of a list of schemas. Choosing applies a
+SetRelation edit, which moves every item at once (deck 02). One schema is
+all of a list of one, so the first choice reads "one schema" until there are
+two.
 
 @code src/Main.elm::variantsSection
 
@@ -160,8 +161,7 @@ variant that leads back to the object; the picker shows why.
 
 @code src/Main.elm::newRelation
 
-In the New schema dialog an array gets the same choice; one schema keeps a
-single child.
+In the New schema dialog an array gets the same choice.
 
 # Dialogs
 

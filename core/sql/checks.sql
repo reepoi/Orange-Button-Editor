@@ -13,11 +13,10 @@ WHERE NOT EXISTS (SELECT 1 FROM allowed_reference a
                   WHERE a.parent_kind = p.kind AND a.relation = r.relation AND a.child_kind = c.kind);
 
 -- check: array_items hard
-SELECT s.name, 'needs one items reference, or allOf, oneOf or anyOf references of one kind'
+SELECT s.name, 'needs allOf, oneOf or anyOf references, all of one kind'
 FROM schema s JOIN temp.check_scope k ON k.id = s.id
 WHERE s.kind = 'array' AND NOT (
-  SELECT count(DISTINCT r.relation) = 1 AND (max(r.relation = 'items') = 0 OR count(*) = 1)
-  FROM schema_reference r WHERE r.parent_id = s.id);
+  SELECT count(DISTINCT r.relation) = 1 FROM schema_reference r WHERE r.parent_id = s.id);
 
 -- check: object_variants hard
 SELECT s.name, 'has both oneOf and anyOf variants; it may have one or the other'

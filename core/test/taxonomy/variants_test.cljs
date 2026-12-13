@@ -29,7 +29,7 @@
           (ok! {:tag "AddReference" :parent (id "Project") :relation "anyOf" :child (id "Location")})
           (let [b (body db "Project")
                 text (export/export-yaml db)]
-            (assert/deepEqual (js/Object.keys b) ["allOf" "anyOf"])
+            (assert/deepEqual (js/Object.keys b) ["description" "type" "properties" "anyOf" "x-ob-usage-tips"])
             (assert/deepEqual (.-anyOf b) [{"$ref" "#/components/schemas/Location"}
                                                      {"$ref" "#/components/schemas/Site"}])
             ;; read back: the same references, none of it unmodelled, the same text again
@@ -75,18 +75,15 @@
               before (export/export-yaml db)]
           ;; one step at a time, the rules refuse it
           (refused {:tag "AddReference" :parent (id "Devices") :relation "anyOf" :child (id "DeviceModule")})
-          (refused {:tag "RemoveReference" :parent (id "Devices") :relation "items" :child (id "Device")})
-          (let [r (ok! {:tag "SetRelation" :parent (id "Devices") :from "items" :to "anyOf"})]
-            (assert/deepEqual (:inverse r) {"tag" "SetRelation" "parent" (id "Devices") "from" "anyOf" "to" "items"}))
+          (refused {:tag "RemoveReference" :parent (id "Devices") :relation "allOf" :child (id "Device")})
+          (let [r (ok! {:tag "SetRelation" :parent (id "Devices") :from "allOf" :to "anyOf"})]
+            (assert/deepEqual (:inverse r) {"tag" "SetRelation" "parent" (id "Devices") "from" "anyOf" "to" "allOf"}))
           (ok! {:tag "AddReference" :parent (id "Devices") :relation "anyOf" :child (id "DeviceModule")})
           (ok! {:tag "AddReference" :parent (id "Devices") :relation "anyOf" :child (id "DeviceBattery")})
           (ok! {:tag "RemoveReference" :parent (id "Devices") :relation "anyOf" :child (id "Device")})
-          (assert/deepEqual (.-items (aget (.-allOf (body db "Devices")) 0))
+          (assert/deepEqual (.-items (body db "Devices"))
                             {"anyOf" [{"$ref" "#/components/schemas/DeviceBattery"}
                                       {"$ref" "#/components/schemas/DeviceModule"}]})
-          ;; one schema again only with one reference
-          (assert/match (refused {:tag "SetRelation" :parent (id "Devices") :from "anyOf" :to "items"})
-                        #"Devices needs one items reference")
           (assert/match (refused {:tag "SetRelation" :parent (id "Devices") :from "oneOf" :to "allOf"})
                         #"no oneOf references")
           (dotimes [_ 4] (assert/ok (:ok (edit/undo! db))))

@@ -52,7 +52,7 @@
   {"name": "delete a schema",
    "edit": {"tag": "DeleteSchema", "id": "FixtureTally"}},
   {"name": "make an array's items any of",
-   "edit": {"tag": "SetRelation", "parent": "Devices", "from": "items", "to": "anyOf"}},
+   "edit": {"tag": "SetRelation", "parent": "Devices", "from": "allOf", "to": "anyOf"}},
   {"name": "give an object variants",
    "edit": {"tag": "AddReference", "parent": "Project", "relation": "anyOf", "child": "Site"}},
   {"name": "make an object's variants one of",

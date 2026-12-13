@@ -18,7 +18,7 @@ CREATE TABLE schema (
 CREATE TABLE schema_reference (
   parent_id INTEGER NOT NULL REFERENCES schema(id) ON DELETE CASCADE,
   child_id  INTEGER NOT NULL REFERENCES schema(id) ON DELETE CASCADE,
-  relation  TEXT NOT NULL CHECK (relation IN ('allOf', 'oneOf', 'anyOf', 'properties', 'items')),
+  relation  TEXT NOT NULL CHECK (relation IN ('allOf', 'oneOf', 'anyOf', 'properties')),
   -- no ordinal: export orders references by the reference order rules
   PRIMARY KEY (parent_id, relation, child_id)
 );
@@ -40,9 +40,7 @@ INSERT INTO allowed_reference VALUES
   ('object',    'properties', 'object'),
   ('object',    'oneOf',      'object'),     -- variants: oneOf: [$ref, ...] beside its allOf
   ('object',    'anyOf',      'object'),     -- variants: anyOf: [$ref, ...]
-  ('array',     'items',      'element'),    -- items: {$ref}
-  ('array',     'items',      'object'),
-  ('array',     'allOf',      'element'),    -- items: {allOf: [$ref, ...]}
+  ('array',     'allOf',      'element'),    -- items: {allOf: [$ref, ...]}; one is items: {$ref}
   ('array',     'allOf',      'object'),
   ('array',     'oneOf',      'element'),    -- items: {oneOf: [$ref, ...]}
   ('array',     'oneOf',      'object'),

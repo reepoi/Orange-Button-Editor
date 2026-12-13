@@ -109,7 +109,7 @@ triggers check their kinds and keep the lineage. The new relation must have
 no references yet, so the inverse is the same move back.
 
 <!-- at core/test/taxonomy/variants_test.cljs from "(test \"an array's items change" to "          (.close db))))" -->
-@code core/test/taxonomy/variants_test.cljs:71-94
+@code core/test/taxonomy/variants_test.cljs:71-91
 
 Devices, from one Device to any of DeviceModule and DeviceBattery, and back
 by undo.

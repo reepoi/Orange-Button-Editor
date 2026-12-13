@@ -9,13 +9,13 @@ kinds: element, object, array or item type. The kind is fixed for life (a
 trigger refuses changing it); the diff turns a kind change into a delete and
 a create. Description and usage tips are never NULL: export always writes
 them. `deprecated` is 0 or 1; export writes `deprecated: true` right after the
-description, where the kind keeps its metadata, and leaves the key out when
-it is 0, so no schema says `deprecated: false`.
+description, at the top of the schema in every kind, and leaves the key out
+when it is 0, so no schema says `deprecated: false`.
 
 ## Every $ref is a reference row {#references}
 
 <!-- at core/sql/schema.sql from "-- Which schemas a schema contains" until "-- Item types the ordering" -->
-@code core/sql/schema.sql:17-50
+@code core/sql/schema.sql:17-48
 
 One table holds every reference, whatever its shape in YAML (`allOf`, object
 members, `items`, `items.oneOf`, an object's variants...), as `(parent,
@@ -30,7 +30,7 @@ its parents, they add no lineage.
 ## Item types: primitives, options, constraints {#item-types}
 
 <!-- at core/sql/schema.sql from "-- Item types: the primitives" until "-- Escape hatch" -->
-@code core/sql/schema.sql:64-107
+@code core/sql/schema.sql:62-105
 
 An item type declares primitives (`Value`, `Unit`, `Decimals`, ...), each with
 a JSON type, an optional format or pattern, array and required flags
@@ -70,7 +70,8 @@ lineage with its recomputation from scratch.
 @code core/src/taxonomy/import.cljs::import-yaml
 
 `import-yaml` parses the file with the YAML core schema (dates stay strings),
-then loads it in one transaction. If anything cannot be represented (a schema
+desugars it to the core form (see Syntax sugar), then loads it in one
+transaction. If anything cannot be represented (a schema
 of no kind, a dangling `$ref`) it throws and nothing is kept. The result
 carries a full check's problems, which the app shows as markers.
 
@@ -86,12 +87,12 @@ into rows with SQLite's JSON functions.
 <!-- at core/sql/import.sql from "-- Classify" until "-- The part of each schema" -->
 @code core/sql/import.sql:17-35
 
-Classifying a schema's kind is the interesting part: an item type's own
-`allOf` part has no `type`, which tells it apart from an object's or array's
-inline part.
+Classifying a schema's kind is the interesting part: in the core form, an
+item type's own `allOf` part has no `type`, which tells it apart from an
+object's or array's inline part.
 
 <!-- at core/sql/import.sql from "-- References, by name first" until "-- lineage in one pass" -->
-@code core/sql/import.sql:59-98
+@code core/sql/import.sql:57-92
 
 References are loaded by name, then resolved to ids. Triggers are created
 after the bulk load, so the load does not pay for them row by row. An
@@ -135,6 +136,50 @@ its time interval last.
 
 Options by const.
 
+@code core/src/taxonomy/export.cljs::export-yaml
+
+`document` builds the core form; `export-yaml` writes it sugared unless asked
+for the core form, which the app's Export menu offers.
+
+# Syntax sugar
+
+## Two forms of one file {#sugar}
+
+@code core/src/taxonomy/sugar.cljs::sugar-schema
+
+OpenAPI can write the same schema in several ways. Import and export work
+with one form per kind, the core form: metadata on top, an array's items
+always a list, every part of an object, array or composing item type in an
+`allOf`. The file is written in a compact, sugared form. `sugar-schema`
+merges a one-part `allOf` into the schema (an object without parents, an
+array, an element with one item type, which becomes a `$ref`), lifts an
+inline part beside its parents, writes a list of one item schema as a
+`$ref`, and puts an enumeration of one required primitive under it.
+
+@code core/src/taxonomy/sugar.cljs::lift
+
+Lifting puts the part's keys where the `allOf` was, and leaves the schema
+alone when a key would clash. A composing item type gets `type: object`, so
+it is not read back as an element.
+
+@code core/src/taxonomy/sugar.cljs::desugar-schema
+
+`desugar-schema` reads either form: a schema with an inline part is already
+in the core form. Otherwise the shape tells the kind: a top-level `$ref` is an element,
+`type: array` an array, `type: object` with members that are all `$ref`s an
+object, any other `type: object` an item type.
+
+@code core/src/taxonomy/sugar.cljs::required-lookup
+
+An enumeration moves under its primitive only when the primitive is required
+here or in what the schema composes; otherwise a missing field would pass
+the nested form and fail the top-level one.
+
+@code core/src/taxonomy/sugar.cljs::sugar-enum
+
+Every option must name only that primitive: one whose Unit options set a
+pattern on Value keeps the top-level form.
+
 # Rules
 
 ## Rules that span rows are SQL checks {#checks}
@@ -158,7 +203,7 @@ about lineage also cover everything below them through the `affected` view.
 ## Rules for variants {#variant-checks}
 
 <!-- at core/sql/checks.sql from "-- check: object_variants" until "-- check: element_basic_item_type" -->
-@code core/sql/checks.sql:22-52
+@code core/sql/checks.sql:21-51
 
 An object has `oneOf` or `anyOf` variants, not both. An object checks a value
 against its variants and each variant against what it inherits; if that
@@ -169,7 +214,7 @@ the loop is followed from every object, and reported when a schema on its
 way is in scope.
 
 <!-- at core/sql/checks.sql from "-- check: oneof_objects" until "-- check: unused" -->
-@code core/sql/checks.sql:244-255
+@code core/sql/checks.sql:243-254
 
 No object requires a member, so `oneOf` over two objects fails for every
 value: one that matches one matches the other. That is a warning, since the
@@ -178,7 +223,7 @@ file is still valid OpenAPI.
 ## A rule, for example {#enum-compatible}
 
 <!-- at core/sql/checks.sql from "-- check: enum_compatible" until "-- check: option_field" -->
-@code core/sql/checks.sql:98-132
+@code core/sql/checks.sql:97-131
 
 Enumerations along a lineage must be compatible: a descendant offers only
 options its ancestor has, and two unrelated item types in one lineage (two
@@ -209,3 +254,16 @@ The master file imports with no hard problems and exports byte for byte.
 Properties sample canonical files from the taxonomy, shuffle the order of
 everything in a file, and put arbitrary text in descriptions, and the round
 trip must hold for each.
+
+<!-- at core/test/taxonomy/sugar_test.cljs from "(test \"property: sugar and desugar" until ";; The two forms accept" -->
+@code core/test/taxonomy/sugar_test.cljs:49-61
+
+Sugar and desugar are inverses, key order included, on any taxonomy a random
+sequence of edits makes.
+
+<!-- at core/test/taxonomy/sugar_test.cljs from "(test \"the sugared and core forms accept" until ";; Each rule's condition" -->
+@code core/test/taxonomy/sugar_test.cljs:92-108
+
+And the two forms mean the same: for every schema, its examples and every
+value one step from them (a key left out, a value replaced) pass or fail
+ajv alike under both. A fixture per rule covers each condition's edge.
