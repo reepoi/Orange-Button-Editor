@@ -6,6 +6,7 @@ view's fields into inputs in the same layout (design doc, Workspace UI, Editing)
 -}
 
 import Browser
+import Browser.Dom as Dom
 import Browser.Navigation as Nav
 import Dict exposing (Dict)
 import Edit exposing (Edit, Relation(..))
@@ -203,6 +204,7 @@ type alias ListState =
     , loading : Bool
     , compiled : Search.Compiled
     , error : Maybe String
+    , replacing : Bool
     }
 
 
@@ -262,7 +264,7 @@ type alias Model =
 
 emptyList : ListState
 emptyList =
-    { rows = [], count = Nothing, loading = False, compiled = { where_ = "1", params = [] }, error = Nothing }
+    { rows = [], count = Nothing, loading = False, compiled = { where_ = "1", params = [] }, error = Nothing, replacing = False }
 
 
 emptyDetail : Detail
@@ -405,8 +407,12 @@ loadList db q model =
 
         cleared =
             dropPending (\p -> p == PListPage || p == PListCount) model
+
+        list =
+            model.list
     in
-    ( { cleared | list = { emptyList | loading = True, compiled = compiled } }, Cmd.none )
+    -- the rows and count on screen stay until the new ones arrive, so typing does not flash
+    ( { cleared | list = { list | loading = True, compiled = compiled, error = Nothing, replacing = True } }, Cmd.none )
         |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
         |> andThen (query PListPage db (T.pageSql compiled.where_ T.pageSize) (compiled.params ++ [ E.string "" ]))
 
@@ -830,6 +836,7 @@ type Msg
     | SetTab Tab
     | ToggleUsers String
     | OpenLevel
+    | ListScrolledToTop
     | Shuffle
     | NewSeed Int
     | Deliver String
@@ -967,7 +974,8 @@ update msg model =
                 ( model, Cmd.none )
 
         Select name ->
-            setParams True (\p -> { p | selected = Just name }) model
+            -- picking a schema shows it, so the Changes view closes
+            setParams True (\p -> { p | selected = Just name, changes = False }) model
 
         Drill q name ->
             case currentParams model of
@@ -1013,6 +1021,9 @@ update msg model =
 
                     _ ->
                         ( opened, Cmd.none )
+
+        ListScrolledToTop ->
+            ( model, Cmd.none )
 
         OpenLevel ->
             case ( currentDb model, currentParams model ) of
@@ -1686,7 +1697,17 @@ respond purpose tag value model =
                     list =
                         model.list
                 in
-                ( { model | list = { list | loading = False, error = Just err } }, Cmd.none )
+                ( { model
+                    | list =
+                        if list.replacing then
+                            -- a failed search shows no rows from the one before
+                            { list | rows = [], count = Nothing, loading = False, replacing = False, error = Just err }
+
+                        else
+                            { list | loading = False, error = Just err }
+                  }
+                , Cmd.none
+                )
 
             PListCount ->
                 let
@@ -1749,8 +1770,17 @@ respond purpose tag value model =
                 let
                     list =
                         model.list
+
+                    page =
+                        rowsOf T.listRowDecoder value
                 in
-                ( { model | list = { list | rows = list.rows ++ rowsOf T.listRowDecoder value, loading = False } }, Cmd.none )
+                if list.replacing then
+                    ( { model | list = { list | rows = page, loading = False, replacing = False } }
+                    , Task.attempt (\_ -> ListScrolledToTop) (Dom.setViewportOf "schema-list" 0 0)
+                    )
+
+                else
+                    ( { model | list = { list | rows = list.rows ++ page, loading = False } }, Cmd.none )
 
             PListRefresh ->
                 let
@@ -2304,6 +2334,7 @@ leftPanel model ws p =
             , height fill
             , minHeightZero
             , scrollbarY
+            , htmlAttribute (Html.Attributes.id "schema-list")
             , htmlAttribute
                 (Html.Events.on "scroll"
                     (D.map3 Scroll
@@ -2315,7 +2346,8 @@ leftPanel model ws p =
                 )
             ]
             (List.map (listRow ws p) model.list.rows
-                ++ [ if model.list.loading then
+                ++ [ -- not while new rows are about to replace the ones shown
+                     if model.list.loading && not (model.list.replacing && not (List.isEmpty model.list.rows)) then
                         el [ padding 12, Font.color grey ] (text "Loading…")
 
                      else
@@ -2433,7 +2465,7 @@ rightPanel model ws p =
                         usedByView model header.name
 
                     Example ->
-                        exampleView model header.name p.seed
+                        exampleView model header.name
                 ]
         )
 
@@ -3501,23 +3533,22 @@ usersTree model name =
 -- Example
 
 
-exampleView : Model -> String -> Int -> Element Msg
-exampleView model name seed =
+exampleView : Model -> String -> Element Msg
+exampleView model name =
     let
         example =
             model.example
     in
     column [ width fill, spacing 12 ]
         [ wrappedRow [ spacing 10 ]
-            [ el [ Font.color grey ] (text ("Seed " ++ String.fromInt seed))
-            , button [] Shuffle "Shuffle"
+            [ button [] Shuffle "Shuffle"
+            , button [] (Deliver "copy") "Copy"
+            , button [] (Deliver "download") "Download"
             , if Dict.isEmpty example.collapsed then
                 none
 
               else
                 button [] OpenLevel ("Open level " ++ String.fromInt (example.depth + 1))
-            , button [] (Deliver "copy") "Copy"
-            , button [] (Deliver "download") "Download"
             ]
         , case ( example.error, example.value ) of
             ( Just err, _ ) ->

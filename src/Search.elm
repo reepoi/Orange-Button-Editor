@@ -271,9 +271,18 @@ completion word =
                     String.dropLeft (i + 1) word
             in
             if key == "kind" then
-                [ "element", "object", "array", "item_type" ]
+                [ "any", "element", "object", "array", "item_type" ]
                     |> List.filter (\k -> String.startsWith (String.toLower value) k && k /= value)
-                    |> List.map (\k -> ( "kind:" ++ k, "" ))
+                    |> List.map
+                        (\k ->
+                            ( "kind:" ++ k
+                            , if k == "any" then
+                                "every kind, item types included"
+
+                              else
+                                ""
+                            )
+                        )
                     |> Offer
 
             else if List.member key [ "in", "in*", "contains", "contains*" ] then

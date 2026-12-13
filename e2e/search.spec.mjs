@@ -39,6 +39,15 @@ test("free text stays text beside the pill", async () => {
   await box.pressSequentially("power");
   await page.waitForURL(/q=kind%3Aelement%20power/);
 });
+test("kind: offers every kind, any included", async () => {
+  await box.fill("");
+  await box.pressSequentially("kind:");
+  const list = page.getByRole("listbox", { name: "Completions" });
+  await list.getByText("kind:any", { exact: true }).waitFor();
+  await list.getByText("every kind, item types included").waitFor();
+  await list.getByText("kind:item_type", { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+});
 test("key completions, chosen with the arrow keys and Enter", async () => {
   await box.fill("");
   await box.pressSequentially("con");

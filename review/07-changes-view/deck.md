@@ -29,7 +29,7 @@ The app asks for the changes after every edit, undo and redo, so the counts
 and markers are always current.
 
 <!-- at src/Main.elm respond/PChanges#2 -->
-@code src/Main.elm:1765-1798
+@code src/Main.elm:1795-1828
 
 The answer updates the workspace's count and changed names, and refreshes
 the list if it is showing the `changed` filter.
@@ -62,7 +62,7 @@ only text, numbers and blobs.
 @code src/Main.elm::changesView
 
 `view=changes` in the URL opens the view in the right panel, so Back closes
-it. It shows the change log, Copy as Markdown, and the edits in words, each
+it. Picking a schema in the list closes it too (`update.Select`). It shows the change log, Copy as Markdown, and the edits in words, each
 with Take back.
 
 @code src/Main.elm::describeEdit

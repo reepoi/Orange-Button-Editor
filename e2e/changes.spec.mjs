@@ -95,6 +95,14 @@ test("close returns to the schema", async () => {
   await page.getByRole("button", { name: "Close" }).click();
   await page.waitForURL(u => !u.toString().includes("view=changes"));
 });
+test("picking a schema in the list closes the changes view", async () => {
+  await page.getByText(/^Changes \(/).click();
+  await page.waitForURL(/view=changes/);
+  // the list shows the changed filter: Device is in it
+  await page.locator("#schema-list").getByText("Device", { exact: true }).click();
+  await page.waitForURL(u => !u.toString().includes("view=changes") && u.searchParams.get("s") === "Device");
+  await page.getByText("Members (", { exact: false }).waitFor();
+});
 
 test("no page errors", () => {
   expect(errors).toEqual([]);

@@ -104,12 +104,12 @@ One test applies every kind of edit to the real taxonomy, checks that the
 export round-trips, and undoes them all back to the starting rows.
 
 <!-- at core/test/taxonomy/edit_test.cljs from "(test \"a rejected edit" until "(test \"property: undoing" -->
-@code core/test/taxonomy/edit_test.cljs:111-136
+@code core/test/taxonomy/edit_test.cljs:111-146
 
 A rejected edit changes nothing and says what is wrong.
 
 <!-- at core/test/taxonomy/edit_test.cljs from "(test \"property: undoing" until "\u0000" -->
-@code core/test/taxonomy/edit_test.cljs:138-157
+@code core/test/taxonomy/edit_test.cljs:148-167
 
 A property applies random sequences of edits and checks that undoing all of
 them restores the start and redoing them restores the end.

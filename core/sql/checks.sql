@@ -65,30 +65,39 @@ HAVING count(DISTINCT p.format) > 1 OR count(DISTINCT p.pattern) > 1
 
 -- check: enum_compatible hard
 -- A descendant offers only options its ancestor has, and two unrelated item types in one
--- lineage have nested option sets.
+-- lineage have nested option sets. The message names an option that does not fit.
 WITH e AS (
   SELECT DISTINCT l.id, l.ancestor_id AS t, o.field
   FROM temp.affected a
   JOIN lineage l ON l.id = a.id
   JOIN enum_option o ON o.schema_id = l.ancestor_id),
-x AS (  -- t1 has an option t2 lacks
-  SELECT DISTINCT p.id, p.field, p.t AS t1, q.t AS t2
-  FROM e p JOIN e q ON q.id = p.id AND q.field = p.field AND q.t <> p.t
-  WHERE EXISTS (
-    SELECT 1 FROM enum_option o
-    WHERE o.schema_id = p.t AND o.field = p.field
-      AND NOT EXISTS (SELECT 1 FROM enum_option k
-                      WHERE k.schema_id = q.t AND k.field = o.field AND k.const = o.const)))
-SELECT s.name, x.field || ': ' || t1.name || ' and ' || t2.name || ' have incompatible options'
+x AS (  -- t1 has an option t2 lacks: extra, the first of them
+  SELECT * FROM (
+    SELECT DISTINCT p.id, p.field, p.t AS t1, q.t AS t2,
+      (SELECT min(o.const) FROM enum_option o
+       WHERE o.schema_id = p.t AND o.field = p.field
+         AND NOT EXISTS (SELECT 1 FROM enum_option k
+                         WHERE k.schema_id = q.t AND k.field = o.field AND k.const = o.const)) AS extra
+    FROM e p JOIN e q ON q.id = p.id AND q.field = p.field AND q.t <> p.t)
+  WHERE extra IS NOT NULL)
+SELECT s.name,
+  CASE WHEN EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2)
+    THEN CASE WHEN s.id = x.t1 THEN 'offers ' ELSE 'gets from ' || t1.name || ' ' END
+         || x.field || ' option ' || x.extra || ', which ' || t2.name || ' does not offer: '
+         || t1.name || ' builds on ' || t2.name || ', so it can only narrow its options'
+    ELSE 'cannot compose both ' || t1.name || ' and ' || t2.name || ': their ' || x.field
+         || ' options differ (' || t1.name || ' has ' || x.extra || ', ' || t2.name || ' has '
+         || y.extra || '), and one list must contain the other'
+  END
 FROM x
 JOIN schema s ON s.id = x.id
 JOIN schema t1 ON t1.id = x.t1
 JOIN schema t2 ON t2.id = x.t2
+LEFT JOIN x y ON y.id = x.id AND y.field = x.field AND y.t1 = x.t2 AND y.t2 = x.t1
 WHERE EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2)
    OR (NOT EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t2 AND d.ancestor_id = x.t1)
        AND x.t1 < x.t2
-       AND EXISTS (SELECT 1 FROM x y WHERE y.id = x.id AND y.field = x.field
-                                       AND y.t1 = x.t2 AND y.t2 = x.t1));
+       AND y.id IS NOT NULL);
 
 -- check: option_field hard
 -- An enumerated field, and any property an option constrains, is declared in the lineage;

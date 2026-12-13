@@ -35,6 +35,24 @@ test("search narrows the list and goes in the URL", async () => {
   await expect(page.getByText(/^[0-9]+ schemas?$/)).not.toHaveText(/^9\d\d /);
 });
 
+test("typing keeps the list on screen until the new rows arrive", async () => {
+  await page.locator("#search").fill("");
+  await page.waitForURL(/q=kind%3Aobject(&|$)/);
+  await page.getByText("Device", { exact: true }).first().waitFor();
+  // the fewest rows the list ever shows while the search changes under it
+  await page.evaluate(() => {
+    const list = document.getElementById("schema-list");
+    const rows = () => [...list.children].filter(c => c.textContent && c.textContent !== "Loading…").length;
+    window.fewestRows = rows();
+    new MutationObserver(() => (window.fewestRows = Math.min(window.fewestRows, rows())))
+      .observe(list, { childList: true, subtree: true });
+  });
+  await page.locator("#search").pressSequentially("Dev", { delay: 30 });
+  await page.waitForURL(/q=kind%3Aobject%20Dev/);
+  await page.getByText(/^[0-9]+ schemas?$/).waitFor();
+  expect(await page.evaluate(() => window.fewestRows)).toBeGreaterThan(0);
+});
+
 test("a schema's details, example and used-by tabs", async () => {
   await page.getByText("Device", { exact: true }).first().click();
   await page.getByText(/^Members \(/).waitFor();
@@ -44,10 +62,26 @@ test("a schema's details, example and used-by tabs", async () => {
   await page.waitForURL(/tab=used/);
 });
 
-test("a URL names the schema, tab and seed", async () => {
-  await page.goto("/bundled?q=in%3AProdID&s=ProdID&tab=example&seed=7");
-  await page.getByText("Shuffle").waitFor();
-  await page.getByText("Seed 7").waitFor();
+test("a URL names the schema, tab and seed, and the seed gives the same example", async () => {
+  const shown = async () => {
+    await page.goto("/bundled?q=in%3AProdID&s=ProdID&tab=example&seed=7");
+    await page.getByText("Shuffle").waitFor();
+    await expect(page.getByText("Generating…")).toHaveCount(0);
+    return page.locator("body").innerText();
+  };
+  const first = await shown();
+  expect(await shown()).toBe(first);
+  // the seed stays in the URL, for those who look
+  await expect(page.getByText(/Seed/)).toHaveCount(0);
+});
+
+test("Open level, after Download, opens one more level", async () => {
+  await page.goto("/bundled?s=Portfolio&tab=example&seed=7");
+  const buttons = page.getByRole("button", { name: /^(Shuffle|Copy|Download|Open level \d+)$/ });
+  await page.getByRole("button", { name: "Open level 3" }).waitFor();
+  expect(await buttons.allInnerTexts()).toEqual(["Shuffle", "Copy", "Download", "Open level 3"]);
+  await page.getByRole("button", { name: "Open level 3" }).click();
+  await page.getByRole("button", { name: "Open level 4" }).waitFor();
 });
 
 test("an item type's value card", async () => {

@@ -36,7 +36,7 @@ Elm renders on the next animation frame, so a value read right after an
 action can be stale.
 
 <!-- at e2e/search.spec.mjs from "test(\"removing a pill" to "});" -->
-@code e2e/search.spec.mjs:87-90
+@code e2e/search.spec.mjs:96-99
 
 Most steps wait for what they expect (`waitFor`, `expect.poll`).
 

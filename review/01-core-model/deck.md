@@ -148,7 +148,7 @@ about lineage also cover everything below them through the `affected` view.
 ## A rule, for example {#enum-compatible}
 
 <!-- at core/sql/checks.sql from "-- check: enum_compatible" until "-- check: option_field" -->
-@code core/sql/checks.sql:66-91
+@code core/sql/checks.sql:66-100
 
 Enumerations along a lineage must be compatible: a descendant offers only
 options its ancestor has, and two unrelated item types in one lineage (two

@@ -114,6 +114,9 @@
               start (dump db)
               string (id-of db "StringItemType")
               power (id-of db "PowerACMax")
+              role (id-of db "AccountRole")
+              ahj (id-of db "AHJLevelCodeItemType")
+              ob-power (id-of db "OBElectricalPower")
               tries [[{:tag "RenameSchema" :id string :name "Text"} "fixed item types"]
                      [{:tag "DeleteSchema" :id string} "fixed item types"]
                      [{:tag "RenameSchema" :id power :name "Power AC"} "a name may use only"]
@@ -126,7 +129,14 @@
                      [{:tag "UpsertItemTypeProperty" :id string
                        :property {:prop "Value" :json_type "string" :is_array false :format nil
                                   :pattern "^[0-9" :unique_items false :required true}}
-                      "not a valid regular expression"]]]
+                      "not a valid regular expression"]
+                     [{:tag "AddReference" :parent role :relation "allOf" :child ahj}
+                      (str "AccountRole cannot compose both AHJLevelCodeItemType and AccountRoleItemType: "
+                           "their Value options differ")]
+                     [{:tag "UpsertEnumOption" :id ob-power
+                       :option {:field "Unit" :const "furlong" :title "Furlong" :description ""}}
+                      (str "OBElectricalPower offers Unit option \"furlong\", which PowerItemType does not "
+                           "offer: OBElectricalPower builds on PowerItemType, so it can only narrow its options")]]]
           (doseq [[e message] tries]
             (let [r (edit/apply! db e)]
               (assert/equal (:ok r) false (:tag e))

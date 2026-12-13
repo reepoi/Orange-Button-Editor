@@ -24,7 +24,7 @@ The bridge fetches the bundled file, or takes the text Elm read from disk.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:1716-1739
+@code src/Main.elm:1737-1760
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.
@@ -62,7 +62,9 @@ name loaded, which stays fast at any depth and cannot skip or repeat rows.
 
 @code src/Main.elm::loadList
 
-The first page.
+The first page. The rows and count on screen stay until it arrives, then are
+replaced at once and the list scrolls to the top: emptying the list at each
+keystroke made it flash while typing.
 
 @code src/Main.elm::loadMore
 
@@ -171,8 +173,9 @@ as JSON with closed nodes you can open.
 
 @code src/Main.elm::update.OpenLevel
 
-Opening a level asks again with one more level; the values do not change,
-because each node has its own generator (deck 04).
+Open level, after Download, or a click on a closed node asks again with one
+more level; the values do not change, because each node has its own
+generator (deck 04). The seed is not shown: it is in the URL.
 
 @code src/Main.elm::update.Deliver
 
