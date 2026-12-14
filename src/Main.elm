@@ -1888,7 +1888,7 @@ update msg model =
                 | dialog =
                     Just
                         (SaveDialog
-                            { onto = (currentWorkspace model |> Maybe.andThen .branch) /= Nothing
+                            { onto = (currentWorkspace model |> Maybe.andThen (commitsOnto model)) /= Nothing
                             , branch = "taxonomy-edits-" ++ stamp now
                             , message =
                                 case Maybe.map .log model.changes of
@@ -3255,10 +3255,19 @@ respond purpose tag value model =
                     ( Ok saved, Just db, Just ws ) ->
                         let
                             -- the workspace is now the branch it was saved on; a pull
-                            -- request's stays its pull request
+                            -- request's stays its pull request when the commit went onto its
+                            -- branch
+                            onto =
+                                case model.dialog of
+                                    Just (SaveDialog d) ->
+                                        d.onto
+
+                                    _ ->
+                                        False
+
                             source =
-                                case ws.source of
-                                    Pull _ ->
+                                case ( ws.source, onto ) of
+                                    ( Pull _, True ) ->
                                         ws.source
 
                                     _ ->
@@ -3285,6 +3294,13 @@ respond purpose tag value model =
                                         | unsaved = 0
                                         , origin = Just { commit = saved.sha, path = "Master-OB-OpenAPI.yaml" }
                                         , branch = Just { repo = saved.repo, branch = saved.branch }
+                                        , pull =
+                                            if onto then
+                                                ws.pull
+
+                                            else
+                                                Nothing
+                                        , baseUnreadable = ws.baseUnreadable && onto
                                     }
                                     model.workspaces
                           }
@@ -3999,6 +4015,22 @@ workspaceView model ws p =
             , rightPanel model ws p
             ]
         ]
+
+
+{-| The branch a save can commit onto: the workspace's, but for a pull request only when the
+person signed in opened it. Anyone else's edits go to a branch of their own. -}
+commitsOnto : Model -> Workspace -> Maybe { repo : String, branch : String }
+commitsOnto model ws =
+    case ws.pull of
+        Just pr ->
+            if Maybe.map .login model.gitHub == Just pr.author then
+                ws.branch
+
+            else
+                Nothing
+
+        Nothing ->
+            ws.branch
 
 
 {-| A pull request workspace's bar: what it is, where it stands, and reviewing and merging
@@ -5478,7 +5510,7 @@ dialogBody model dialog =
                 Nothing ->
                     let
                         onto =
-                            Maybe.andThen .branch ws
+                            Maybe.andThen (commitsOnto model) ws
 
                         newBranchField =
                             Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-branch") ]

@@ -383,6 +383,32 @@ test("a review asks for a comment when it requests changes, and is sent", async 
   expect(review.body).toEqual({ event: "APPROVE", body: "Looks right." });
 });
 
+test("on someone else's pull request edits go to a new branch, and the workspace becomes it", async () => {
+  fake.sent = [];
+  await page.locator("#schema-list").getByText("ACInput", { exact: true }).click();
+  await page.getByRole("button", { name: "Edit" }).click();
+  await page.getByLabel("Description").fill("A reviewer's idea.");
+  await page.getByText("Members", { exact: false }).first().click();
+  await page.getByRole("button", { name: "Done" }).click();
+  await page.getByRole("button", { name: "Save to GitHub…" }).click();
+  // bob's branch is not offered
+  await expect(page.locator("#save-onto")).toHaveCount(0);
+  await page.locator("#save-branch").fill("units-idea");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByText("No pull request is open for it yet.").waitFor();
+  expect(sent("PATCH", "/git/refs/")).toEqual([]);
+  expect(sent("POST", "/git/refs")[0].body.ref).toBe("refs/heads/units-idea");
+  // it starts from the pull request's head
+  expect(sent("POST", "/git/commits")[0].body.parents).toEqual(["bob-head"]);
+  await page.getByRole("dialog").getByRole("button", { name: "Done" }).click();
+  await page.waitForURL(u => u.pathname === `/gh/${repo}/tree/units-idea`);
+  await expect(page.locator("#workspace-tabs").getByRole("link", { name: "units-idea", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("#pull-bar")).toHaveCount(0);
+  // its changes are counted from the commit, as any branch's are
+  await expect(page.getByText("Changes (", { exact: false })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Open a pull request…" })).toBeVisible();
+});
+
 test("a link to a pull request pasted into a field opens it", async () => {
   await page.goto("/");
   await page.locator("#source-ref").fill(`https://github.com/${repo}/pull/9`);

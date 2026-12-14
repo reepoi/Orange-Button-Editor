@@ -101,10 +101,16 @@ editor waits until it answers.
 The branch name defaults to the time, so it is unlikely to be taken; a taken one
 is refused.
 
+@code src/Main.elm::commitsOnto
+
+On a pull request, only the person who opened it commits onto its branch; a
+reviewer's edits go to a branch of their own. The bridge refuses it too.
+
 @code bridge/bridge.cljs::saved!
 
 After a save the commit is the workspace's saved state: nothing is left to save,
-and the next save builds on it.
+and the next save builds on it. A pull request saved to a new branch becomes
+that branch's workspace, its changes counted from the commit.
 
 @code src/Main.elm::moveWorkspace
 
@@ -161,5 +167,6 @@ The browser tests answer for api.github.com in the page and record what the
 editor sent, so they never call GitHub. Commits remember the file they hold, so
 a pull request opens from what was saved: opening main from its JSON, a refused
 token, a taken branch, saving to a new branch and onto one, a branch that moved
-on, opening, merging and reviewing pull requests, saving through a fork,
+on, opening, merging and reviewing pull requests, a reviewer's edits going to a
+new branch, saving through a fork,
 signing out, and a branch still in the format from before the YAML conversion.

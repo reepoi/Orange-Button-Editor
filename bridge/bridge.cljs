@@ -24,8 +24,8 @@
   :model the taxonomy read into maps for examples and resolved definitions, kept until the
     next edit
   :github for a GitHub source the repository, commit and file it came from or was saved as
-  :branch {:repo :branch} the branch a save can commit to, :pull {:repo :number} its pull
-    request
+  :branch {:repo :branch} the branch a save can commit to, :pull {:repo :number :author} its
+    pull request
   :unsaved how many changes it holds that are not saved, as last counted; nil after an edit"
   (js/Map.))
 
@@ -200,14 +200,21 @@
   result)
 
 (defn- saved!
-  "After a save: the exported text is the workspace's saved state, at the new commit"
-  [w text {:keys [repo branch sha]}]
+  "After a save: the exported text is the workspace's saved state, at the new commit. Saved
+  to a new branch, a pull request's workspace becomes that branch's: its changes are measured
+  from the commit, as any branch's are."
+  [w text onto {:keys [repo branch sha]}]
   (some-> (:saved w) .close)
   (aset w "saved" nil)
   (aset w "text" text)
   (aset w "unsaved" 0)
   (aset w "github" {:repo repo :sha sha :path github/taxonomy-file})
-  (aset w "branch" {:repo repo :branch branch}))
+  (aset w "branch" {:repo repo :branch branch})
+  (when-not onto
+    (some-> (:base w) .close)
+    (aset w "base" nil)
+    (aset w "baseText" nil)
+    (aset w "pull" nil)))
 
 (defn ^:async open-pull!
   "Opens a pull request from the workspace's branch, with its change log since the branch
@@ -225,7 +232,7 @@
     (some-> (:base w) .close)
     (aset w "base" nil)
     (aset w "baseText" (when log text))
-    (aset w "pull" {:repo (:repo info) :number (:number info)})
+    (aset w "pull" {:repo (:repo info) :number (:number info) :author (:author info)})
     info))
 
 (defn ^:async handle
@@ -255,7 +262,7 @@
                        readable (when base baseText)]
                    (.set workspaces db {:conn (:db result) :text text :model nil :github github
                                         :branch branch :baseText readable :base base
-                                        :pull (when pull {:repo (:repo pull) :number (:number pull)})})
+                                        :pull (when pull {:repo (:repo pull) :number (:number pull) :author (:author pull)})})
                    {:tag "Opened" :id id :problems (:problems result)
                     :commit (:sha github) :path (:path github)
                     :branch (when (and branch (not default)) branch)
@@ -267,13 +274,18 @@
         "Forks" {:tag "Forks" :id id :forks (js-await (github/forks))}
         "Refs" (assoc (js-await (github/refs (.-owner req) (.-repo req))) :tag "Refs" :id id)
         "Save" (let [w (workspace db)
+                     onto (.-onto req)
+                     ;; only the author commits onto a pull request's branch; a reviewer saves
+                     ;; to a branch of their own
+                     _ (when (and onto (:pull w) (not= (:author (:pull w)) (github/signed-in)))
+                         (throw (js/Error. (str "Only " (:author (:pull w)) ", who opened the pull request, commits to its branch here. Save to a new branch instead."))))
                      text (export/export-yaml (:conn w) "sugared")
                      r (js-await (github/save! {:text text
                                                 :branch (.trim (or (.-branch req) ""))
                                                 :message (.trim (.-message req))
                                                 :from (:github w)
-                                                :onto (when (.-onto req) (:branch w))}))]
-                 (saved! w text r)
+                                                :onto (when onto (:branch w))}))]
+                 (saved! w text onto r)
                  (assoc r :tag "Saved" :id id))
         ;; a workspace is known by its source, which a save or a new pull request changes
         "Rename" (let [w (workspace db)]

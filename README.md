@@ -35,7 +35,8 @@ While working on the bridge, run `npx squint watch` next to `npm run dev`.
 The editor opens the taxonomy from GitHub, from a branch, tag or commit
 (`/gh/{owner}/{repo}/tree/{ref}`) or a pull request (`/gh/{owner}/{repo}/pull/{n}`), calling
 GitHub's REST API from the browser. Saving commits to a branch; opening a pull request from
-it is a step of its own. A pull request can be edited, reviewed and merged in the editor. Sign in with a
+it is a step of its own. A pull request can be reviewed and merged in the editor, and edited: its author's saves
+commit onto its branch, anyone else's go to a new branch. Sign in with a
 personal access token, which the editor keeps in memory only: a fine-grained one with
 Contents and Pull requests set to Read and write on the taxonomy repository (or your fork of
 it), or a classic one with the `public_repo` scope.
