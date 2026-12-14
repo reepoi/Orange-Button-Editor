@@ -3969,7 +3969,7 @@ exportButtons model =
 topBar : Model -> Element Msg
 topBar model =
     row [ width fill, paddingXY 16 10, spacing 16, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
-        ([ link [ Font.bold, Font.color ink ]
+        ([ link [ Font.semiBold, Font.color ink ]
             { url = "/"
             , label =
                 row [ spacing 8 ]
@@ -4142,7 +4142,7 @@ notices model =
 home : Model -> Element Msg
 home model =
     column [ centerX, paddingXY 24 60, spacing 20, width (fill |> maximum 720) ]
-        [ el [ Font.size 26, Font.bold ] (text "Orange Button Taxonomy Editor")
+        [ el [ Font.size 24, Font.semiBold ] (text "Orange Button Taxonomy Editor")
         , paragraph [ Font.color grey ]
             [ text "Browse and edit the Orange Button taxonomy. Open the taxonomy that comes with the editor, a file of your own, a branch from GitHub or a pull request. Edits stay in this browser tab until you export them or save them to a branch on GitHub." ]
         , row [ spacing 12 ]
@@ -4163,16 +4163,16 @@ pullsView model =
             taxonomyOwnerAndName model
     in
     column [ spacing 8, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 }, htmlAttribute (Html.Attributes.id "open-pulls") ]
-        [ el [ Font.size 16, Font.bold ] (text ("Pull requests in " ++ model.taxonomyRepo))
+        [ el [ Font.size 16, Font.semiBold ] (text ("Pull requests in " ++ model.taxonomyRepo))
         , case model.pulls of
             Nothing ->
-                el [ Font.color grey, Font.size 13 ] (text "Asking GitHub…")
+                el [ Font.color grey, Font.size 12 ] (text "Asking GitHub…")
 
             Just (Err err) ->
-                paragraph [ Font.color grey, Font.size 13 ] [ text ("Could not list them: " ++ err) ]
+                paragraph [ Font.color grey, Font.size 12 ] [ text ("Could not list them: " ++ err) ]
 
             Just (Ok []) ->
-                el [ Font.color grey, Font.size 13 ] (text "None are open.")
+                el [ Font.color grey, Font.size 12 ] (text "None are open.")
 
             Just (Ok pulls) ->
                 column [ spacing 2, width fill ]
@@ -4182,7 +4182,7 @@ pullsView model =
                                 { url = Route.toString (InWorkspace (Pull { owner = owner, repo = name, number = pr.number }) defaultParams)
                                 , label =
                                     row [ spacing 10, width fill ]
-                                        [ el [ Font.color grey, Font.size 13 ] (text ("#" ++ String.fromInt pr.number))
+                                        [ el [ Font.color grey, Font.size 12 ] (text ("#" ++ String.fromInt pr.number))
                                         , paragraph [ Font.size 14 ]
                                             [ text pr.title
                                             , if pr.draft then
@@ -4204,7 +4204,7 @@ pullsView model =
 sourceFormView : Model -> Element Msg
 sourceFormView model =
     column [ spacing 10, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 } ]
-        [ el [ Font.size 16, Font.bold ] (text "From GitHub")
+        [ el [ Font.size 16, Font.semiBold ] (text "From GitHub")
         , sourceFields model "source" "Open"
         , paragraph [ Font.color grey, Font.size 12 ]
             [ text "Suggestions are the taxonomy repository, its forks and you, when signed in. Paste a link to a GitHub branch into any field to fill all three, or a link to a pull request to open it." ]
@@ -4260,7 +4260,7 @@ sourceFields model prefix action =
                                                     []
                                                )
                                         )
-                                        [ el [ Font.size 13 ] (text v), el [ alignRight, Font.color grey, Font.size 12 ] (text note) ]
+                                        [ el [ Font.size 12 ] (text v), el [ alignRight, Font.color grey, Font.size 12 ] (text note) ]
                                 )
                                 shown
                             )
@@ -4400,9 +4400,9 @@ pullBar model ws pr =
         , htmlAttribute (Html.Attributes.id "pull-bar")
         ]
         [ el [ paddingXY 8 3, Border.rounded 10, Background.color stateColor, Font.color (rgb 1 1 1), Font.size 12 ] (text pr.state)
-        , newTabLink [ Font.bold ] { url = pr.url, label = text ("#" ++ String.fromInt pr.number ++ " " ++ pr.title) }
-        , el [ Font.color grey, Font.size 13 ] (text ("@" ++ pr.author ++ " · " ++ head ++ " → " ++ pr.baseRef))
-        , el [ Font.color grey, Font.size 13, htmlAttribute (Html.Attributes.id "pull-standing") ] (text standing)
+        , newTabLink [ Font.semiBold ] { url = pr.url, label = text ("#" ++ String.fromInt pr.number ++ " " ++ pr.title) }
+        , el [ Font.color grey, Font.size 12 ] (text ("@" ++ pr.author ++ " · " ++ head ++ " → " ++ pr.baseRef))
+        , el [ Font.color grey, Font.size 12, htmlAttribute (Html.Attributes.id "pull-standing") ] (text standing)
         , el [ width fill ] none
         , if pr.state == "open" && not mine then
             row [ spacing 8 ] [ button [] (OpenReview "APPROVE") "Approve…", button [] (OpenReview "REQUEST_CHANGES") "Request changes…" ]
@@ -4457,7 +4457,7 @@ searchBox model =
                 )
 
         pill i f =
-            row [ spacing 4, paddingXY 8 3, Background.color (rgb255 253 235 218), Border.rounded 12, Font.size 13 ]
+            row [ spacing 4, paddingXY 8 3, Background.color (rgb255 253 235 218), Border.rounded 12, Font.size 12 ]
                 [ el [ Font.family [ Font.monospace ] ] (text (Search.toText f))
                 , Input.button [ Font.color grey, mouseOver [ Font.color red ], htmlAttribute (Html.Attributes.attribute "aria-label" ("Remove " ++ Search.toText f)) ]
                     { onPress = Just (RemovePill i), label = text "×" }
@@ -4480,7 +4480,7 @@ searchBox model =
                             []
                        )
                 )
-                [ el [ Font.family [ Font.monospace ], Font.size 13 ] (text chosen)
+                [ el [ Font.family [ Font.monospace ], Font.size 12 ] (text chosen)
                 , el [ alignRight, Font.color grey, Font.size 12 ] (text note)
                 ]
 
@@ -4597,7 +4597,7 @@ leftPanel model ws p =
                     )
                 ]
             , if model.showSql then
-                paragraph [ Font.family [ Font.monospace ], Font.size 11, Font.color grey ]
+                paragraph [ Font.family [ Font.monospace ], Font.size 12, Font.color grey ]
                     [ text ("SELECT s.name FROM schema s WHERE " ++ model.list.compiled.where_ ++ " ORDER BY s.name")
                     , text ("  params: " ++ E.encode 0 (E.list identity model.list.compiled.params))
                     ]
@@ -4655,8 +4655,8 @@ crumbs model =
 badge : String -> Element msg
 badge kind =
     el
-        [ Font.size 10
-        , paddingXY 5 2
+        [ Font.size 12
+        , paddingXY 4 1
         , Border.rounded 3
         , Font.color (kindColor kind)
         , Background.color (kindTint kind)
@@ -4703,17 +4703,17 @@ listRow ws p r =
             )
             (text r.name)
         , if List.member r.name ws.changed then
-            el [ Font.color orange, Font.size 10, htmlAttribute (Html.Attributes.title "changed") ] (text "●")
+            el [ Font.color orange, Font.size 12, htmlAttribute (Html.Attributes.title "changed") ] (text "●")
 
           else
             none
         , if hard then
-            el [ Font.color (rgb255 200 30 30), Font.bold ] (text "!")
+            el [ Font.color (rgb255 200 30 30), Font.semiBold ] (text "!")
 
           else
             none
         , -- the kind, quiet and right-aligned, so the names lead (design doc, Visual design)
-          el [ width (px 32), Font.size 11, Font.color (rgb255 115 115 115), htmlAttribute (Html.Attributes.title (kindLabel r.kind)) ]
+          el [ width (px 32), Font.size 12, Font.color (rgb255 115 115 115), htmlAttribute (Html.Attributes.title (kindLabel r.kind)) ]
             (el [ alignRight ] (text (shortKind r.kind)))
         ]
 
@@ -4750,7 +4750,7 @@ rightPanel model ws p =
          else
          case ( p.selected, model.detail.header ) of
             ( Nothing, _ ) ->
-                [ el [ Font.size 22, Font.bold ] (text ws.title)
+                [ el [ Font.size 24, Font.semiBold ] (text ws.title)
                 , overview ws
                 , paragraph [ Font.color grey ] [ text "Choose a schema from the list." ]
                 ]
@@ -4838,7 +4838,7 @@ headerView : Model -> Workspace -> T.Header -> Element Msg
 headerView model ws header =
     column [ width fill, spacing 10 ]
         [ row [ spacing 12, width fill ]
-            [ el [ Font.size 24, Font.bold ] (text header.name)
+            [ el [ Font.size 24, Font.semiBold ] (text header.name)
             , kindLine model header
             , if header.deprecated then
                 deprecatedTag
@@ -4875,7 +4875,8 @@ headerView model ws header =
           else
             column [ width fill, spacing 10 ]
                 [ if header.description == "" then
-                    el [ Font.color grey, Font.italic ] (text "No description.")
+                    -- the warning, said once, where the description would be
+                    el [ Font.color amber ] (text "No description.")
 
                   else
                     paragraph [] [ text header.description ]
@@ -4883,11 +4884,13 @@ headerView model ws header =
                     none
 
                   else
-                    paragraph [ Font.color grey ] [ el [ Font.bold ] (text "Usage tips: "), text header.usageTips ]
+                    paragraph [ Font.color grey ] [ el [ Font.semiBold ] (text "Usage tips: "), text header.usageTips ]
                 ]
         , column [ spacing 4 ]
             (Dict.get header.name ws.problems
                 |> Maybe.withDefault []
+                -- said where the description would be, or by the empty field's prompt
+                |> List.filter (\x -> x.detail /= "has no description")
                 |> List.map
                     (\x ->
                         paragraph
@@ -4951,7 +4954,7 @@ kindLine model header =
                     none
                 ]
     in
-    row [ Font.size 13, Font.color grey, spacing 6 ]
+    row [ Font.size 12, Font.color grey, spacing 6 ]
         (text (kindLabel header.kind)
             :: (if List.isEmpty itemTypes then
                     []
@@ -4993,7 +4996,7 @@ oneLine attrs s =
 
 deprecatedTag : Element msg
 deprecatedTag =
-    el [ Font.size 11, paddingXY 5 2, Border.width 1, Border.rounded 3, Border.color grey, Font.color grey ]
+    el [ Font.size 12, paddingXY 5 2, Border.width 1, Border.rounded 3, Border.color grey, Font.color grey ]
         (text "deprecated")
 
 
@@ -5101,7 +5104,7 @@ tabBar editing current =
                         }
                     , Border.color orange
                     , if tab == current then
-                        Font.bold
+                        Font.semiBold
 
                       else
                         Font.regular
@@ -5126,7 +5129,7 @@ tabBar editing current =
 
 section : String -> List (Element Msg) -> Element Msg
 section title body =
-    column [ width fill, spacing 8 ] (el [ Font.bold, Font.size 15 ] (text title) :: body)
+    column [ width fill, spacing 8 ] (el [ Font.semiBold, Font.size 16 ] (text title) :: body)
 
 
 schemaLink : String -> String -> Element Msg
@@ -5564,7 +5567,7 @@ optionEditor model name field jsonType =
             List.map .const own
     in
     column [ width fill, spacing 10 ]
-        [ el [ Font.bold ] (text ("Own " ++ field ++ " options (" ++ String.fromInt (List.length own) ++ ")"))
+        [ el [ Font.semiBold ] (text ("Own " ++ field ++ " options (" ++ String.fromInt (List.length own) ++ ")"))
         , if List.isEmpty own then
             el [ Font.color grey, Font.size 12 ] (text "None of its own.")
 
@@ -5669,7 +5672,7 @@ constraintFormView model form =
             constrainable model form.field |> List.filter (\p -> not (List.member p constrained))
     in
     column [ width fill, spacing 10, padding 12, Border.width 1, Border.color line, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New constraint") ]
-        [ paragraph [ Font.size 13 ] [ text ("When " ++ form.field ++ " is " ++ T.showConst form.const ++ ", require") ]
+        [ paragraph [ Font.size 14 ] [ text ("When " ++ form.field ++ " is " ++ T.showConst form.const ++ ", require") ]
         , smallRadio "Primitive" form.prop (List.map (\p -> ( p, p )) candidates) (\p -> ConstraintFormChanged { form | prop = p })
         , smallRadio "Format" (Maybe.withDefault "" form.format) formatChoices (\f -> ConstraintFormChanged { form | format = nonEmpty f })
         , if form.format == Nothing then
@@ -5815,7 +5818,7 @@ primitiveEditor model name =
                 ]
     in
     column [ width fill, spacing 6 ]
-        [ el [ Font.semiBold, Font.size 15 ] (text ("Own primitives (" ++ String.fromInt (List.length own) ++ ")"))
+        [ el [ Font.semiBold, Font.size 16 ] (text ("Own primitives (" ++ String.fromInt (List.length own) ++ ")"))
         , if List.isEmpty own then
             el [ Font.color grey, Font.size 12 ] (text "None of its own; everything above comes from the item types it composes.")
 
@@ -6026,7 +6029,7 @@ dialogBody : Model -> Dialog -> List (Element Msg)
 dialogBody model dialog =
     case dialog of
         RenameDialog d ->
-            [ el [ Font.size 18, Font.bold ] (text ("Rename " ++ d.name))
+            [ el [ Font.size 16, Font.semiBold ] (text ("Rename " ++ d.name))
             , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), onKey "Enter" ConfirmDialog ]
                 { onChange = DialogText, text = d.text, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "New name") }
             , usersSummary d.name d.users "they will refer to the new name."
@@ -6046,7 +6049,7 @@ dialogBody model dialog =
             ]
 
         DeleteDialog d ->
-            [ el [ Font.size 18, Font.bold ] (text ("Delete " ++ d.name ++ "?"))
+            [ el [ Font.size 16, Font.semiBold ] (text ("Delete " ++ d.name ++ "?"))
             , usersSummary d.name d.users "their references to it are removed too."
             , paragraph [ Font.color grey, Font.size 12 ] [ text "Undo brings it back with its references." ]
             , dialogError d.error
@@ -6054,7 +6057,7 @@ dialogBody model dialog =
             ]
 
         SignInDialog d ->
-            [ el [ Font.size 18, Font.bold ] (text "Sign in to GitHub")
+            [ el [ Font.size 16, Font.semiBold ] (text "Sign in to GitHub")
             , paragraph []
                 [ text "Paste a personal access token. The editor keeps it in this browser tab's memory only: it is gone when the page reloads or you sign out." ]
             , paragraph [ Font.color grey, Font.size 12 ]
@@ -6081,7 +6084,7 @@ dialogBody model dialog =
             in
             case d.saved of
                 Just saved ->
-                    [ el [ Font.size 18, Font.bold ] (text "Saved to GitHub")
+                    [ el [ Font.size 16, Font.semiBold ] (text "Saved to GitHub")
                     , paragraph []
                         [ text "Committed to "
                         , newTabLink [ Font.color linkBlue, htmlAttribute (Html.Attributes.id "saved-branch-link") ] { url = saved.url, label = text saved.branch }
@@ -6112,7 +6115,7 @@ dialogBody model dialog =
                             Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-branch") ]
                                 { onChange = SetSaveBranch, text = d.branch, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "New branch") }
                     in
-                    [ el [ Font.size 18, Font.bold ] (text "Save to GitHub")
+                    [ el [ Font.size 16, Font.semiBold ] (text "Save to GitHub")
                     , paragraph []
                         [ text
                             ("The workspace is committed as Master-OB-OpenAPI.yaml"
@@ -6167,7 +6170,7 @@ dialogBody model dialog =
                 b =
                     currentWorkspace model |> Maybe.andThen .branch
             in
-            [ el [ Font.size 18, Font.bold ] (text "Open a pull request")
+            [ el [ Font.size 16, Font.semiBold ] (text "Open a pull request")
             , paragraph []
                 [ text
                     ("A pull request from "
@@ -6195,7 +6198,7 @@ dialogBody model dialog =
                 approve =
                     d.event == "APPROVE"
             in
-            [ el [ Font.size 18, Font.bold ] (text (if approve then "Approve" else "Request changes"))
+            [ el [ Font.size 16, Font.semiBold ] (text (if approve then "Approve" else "Request changes"))
             , Input.multiline [ height (px 120), htmlAttribute (Html.Attributes.id "review-body"), htmlAttribute (Html.Attributes.autofocus True) ]
                 { onChange = SetReviewBody
                 , text = d.body
@@ -6221,7 +6224,7 @@ dialogBody model dialog =
             in
             case Maybe.andThen .pull ws of
                 Just pr ->
-                    [ el [ Font.size 18, Font.bold ] (text ("Merge pull request #" ++ String.fromInt pr.number ++ "?"))
+                    [ el [ Font.size 16, Font.semiBold ] (text ("Merge pull request #" ++ String.fromInt pr.number ++ "?"))
                     , paragraph []
                         [ text
                             ("It merges "
@@ -6252,7 +6255,7 @@ dialogBody model dialog =
                     [ button [] CloseDialog "Close" ]
 
         CloseWorkspaceDialog d ->
-            [ el [ Font.size 18, Font.bold ] (text ("Close " ++ d.title ++ "?"))
+            [ el [ Font.size 16, Font.semiBold ] (text ("Close " ++ d.title ++ "?"))
             , paragraph []
                 [ text
                     ("Its "
@@ -6284,7 +6287,7 @@ dialogBody model dialog =
                         _ ->
                             Nothing
             in
-            [ el [ Font.size 18, Font.bold ] (text "New schema")
+            [ el [ Font.size 16, Font.semiBold ] (text "New schema")
             , Input.radioRow [ spacing 16 ]
                 { onChange = NewKind
                 , selected = Just d.kind
@@ -6407,7 +6410,7 @@ valueSummary header prims options =
                             ]
                                 ++ (case p.pattern of
                                         Just pat ->
-                                            [ text " matching ", el [ Font.family [ Font.monospace ], Font.size 13 ] (text pat) ]
+                                            [ text " matching ", el [ Font.family [ Font.monospace ], Font.size 12 ] (text pat) ]
 
                                         Nothing ->
                                             []
@@ -6435,7 +6438,7 @@ valueSummary header prims options =
         el [ Font.color grey ] (text "No primitives.")
 
     else
-        paragraph [ Font.size 15, spacing 8 ]
+        paragraph [ Font.size 16, spacing 8 ]
             (prims
                 |> List.map part
                 |> List.intersperse [ el [ Font.color (rgb255 170 170 170), paddingXY 10 0 ] (text "·") ]
@@ -6488,7 +6491,7 @@ optionsTable header ( field, opts ) =
                     ""
     in
     column [ width fill, spacing 10 ]
-        [ row [ spacing 8, Font.size 15 ]
+        [ row [ spacing 8, Font.size 16 ]
             [ el [ Font.semiBold ] (text (field ++ " options"))
             , el [ Font.color grey ] (text (String.fromInt (List.length opts)))
             , if header.kind == "item_type" && source /= header.name then
@@ -6533,12 +6536,12 @@ ruledTable columns rows =
 
 mono : String -> Element msg
 mono s =
-    el [ Font.family [ Font.monospace ], Font.size 13 ] (text s)
+    el [ Font.family [ Font.monospace ], Font.size 12 ] (text s)
 
 
 monoLine : String -> Element msg
 monoLine =
-    oneLine [ Font.family [ Font.monospace ], Font.size 13 ]
+    oneLine [ Font.family [ Font.monospace ], Font.size 12 ]
 
 
 {-| Wide enough for the longest option code, in monospace -}
@@ -6675,7 +6678,7 @@ exampleView model name =
 
             ( Nothing, Just value ) ->
                 codeBox "example" (Deliver "copy") "Copy the whole example" <|
-                    column [ Font.family [ Font.monospace ], Font.size 13, spacing 2 ]
+                    column [ Font.family [ Font.monospace ], Font.size 12, spacing 2 ]
                         (jsonLines example.collapsed 0 [] Nothing ( name, False ) value True)
 
             ( Nothing, Nothing ) ->
@@ -6711,7 +6714,7 @@ definitionView model =
                         (Html.div
                             [ Html.Attributes.id "definition"
                             , Html.Attributes.style "font-family" "monospace"
-                            , Html.Attributes.style "font-size" "13px"
+                            , Html.Attributes.style "font-size" "12px"
                             , Html.Attributes.style "line-height" "1.45"
                             , Html.Attributes.style "color" (cssColor ink)
                             ]
@@ -7141,7 +7144,7 @@ changesView model ws =
             currentParamsOr model
     in
     [ row [ width fill, spacing 12 ]
-        [ el [ Font.size 22, Font.bold ]
+        [ el [ Font.size 24, Font.semiBold ]
             (text
                 (if p.compare == Nothing then
                     "Changes"
@@ -7349,11 +7352,11 @@ Its own changes run from its source to the workspace; a comparison from the work
 the other side, since those are the edits Bring in applies here. -}
 fromTo : String -> String -> Element Msg
 fromTo from to =
-    paragraph [ Font.size 15, htmlAttribute (Html.Attributes.id "diff-direction") ]
+    paragraph [ Font.size 16, htmlAttribute (Html.Attributes.id "diff-direction") ]
         [ el [ Font.color grey ] (text "From ")
-        , el [ Font.bold ] (text from)
+        , el [ Font.semiBold ] (text from)
         , el [ Font.color grey ] (text " → to ")
-        , el [ Font.bold ] (text to)
+        , el [ Font.semiBold ] (text to)
         ]
 
 
