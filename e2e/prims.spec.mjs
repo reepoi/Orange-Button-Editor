@@ -110,7 +110,7 @@ test("constrain Value when Unit is Digits", async () => {
 test("Value with a pattern of its own can no longer be constrained per option", async () => {
   await page.getByLabel("Pattern of Value (empty for none)").fill("^[0-9A-Z]+$");
   await page.getByText("Own primitives (2)").click();
-  await page.getByText(/option_props_agree|has a format or pattern, so option/).first().waitFor();
+  await page.getByText(/would constrain Value both by a format or pattern and by option .*; Value may have one or the other/).first().waitFor();
   await shot("p-refused");
   await page.getByRole("button", { name: "Revert" }).click();
 });

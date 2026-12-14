@@ -105,7 +105,7 @@ test("a variant that leads back to the object is refused, and the picker says wh
   await page.getByText(/^Members \(/).waitFor();
   await page.getByRole("button", { name: "Edit" }).click();
   await pick("+ Add a variant: one of", "DeviceModule");
-  await page.getByText(/Device is reached again from its variant DeviceModule/).waitFor();
+  await page.getByText(/Device would be reached again from its variant DeviceModule/).waitFor();
   await page.getByRole("button", { name: "Cancel" }).click();
 });
 

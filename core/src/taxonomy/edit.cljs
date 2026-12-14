@@ -292,22 +292,35 @@
     "Compound" (compound! conn e)
     (fail! (str "unknown edit " (:tag e))))))
 
+(defn- names-text
+  "A, B and C; past three, the first three and how many more"
+  [names]
+  (let [n (count names)]
+    (cond (= n 1) (first names)
+          (<= n 3) (str (.join (vec (butlast names)) ", ") " and " (last names))
+          :else (str (.join (vec (take 3 names)) ", ") " and " (- n 3) " more"))))
+
 (defn- refusal
-  "The hard problems as one message. A problem found in many schemas is said once, with the
-  first three of them and how many more: an edit to a shared item type can break it in dozens,
-  and a list of every one would bury the reason."
-  [hard]
-  (let [details (distinct (map :detail hard))
-        names-of (group-by :detail hard)]
-    (.join (mapv (fn [detail]
-                   (let [names (vec (distinct (map :name (names-of detail))))
-                         n (count names)]
-                     (if (= n 1)
-                       (str (first names) " " detail)
-                       (str detail ", in " (.join (vec (take 3 names)) ", ")
-                            (if (> n 3) (str " and " (- n 3) " more") "")))))
-                 details)
-           "; ")))
+  "Why an edit was refused, said of the schema it was made on: each problem as what that schema
+  would be. Problems it would cause in schemas that use it follow, each once with three of
+  them and how many more, unless the edited schema would have the same problem itself: they
+  only inherit it."
+  [hard edited]
+  (let [own (filterv #(= (:name %) edited) hard)
+        own-woulds (set (map :would own))
+        others (remove #(contains? own-woulds (:would %)) (remove #(= (:name %) edited) hard))
+        by-would (group-by :would others)]
+    (str
+     (.join (vec (concat
+                 (map #(str edited " " %) (distinct (map :would own)))
+                 (for [would (distinct (map :would others))
+                       :let [names (vec (distinct (map :name (by-would would))))]]
+                   (str (names-text names)
+                        (when edited
+                          (str ", which " (if (= 1 (count names)) "uses " "use ") edited ","))
+                        " " would))))
+           ". ")
+         ".")))
 
 (defn- run-checked!
   "Applies an edit in a transaction and runs the hard checks over the schemas it touched.
@@ -323,7 +336,8 @@
       (if (seq hard)
         (do (.exec conn "ROLLBACK")
             {:ok false
-             :error (refusal hard)
+             :error (refusal hard (when-let [id (first live)]
+                                    (some-> (one conn "SELECT name FROM schema WHERE id = ?" [id]) .-name)))
              :problems hard})
         (do (after! inverse applied)
             (.exec conn "COMMIT")

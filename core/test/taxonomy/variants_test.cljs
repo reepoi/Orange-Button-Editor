@@ -53,19 +53,19 @@
                         #"reference not allowed between these kinds")
           (ok! {:tag "AddReference" :parent (id "Project") :relation "oneOf" :child (id "Site")})
           (assert/match (refused {:tag "AddReference" :parent (id "Project") :relation "anyOf" :child (id "Location")})
-                        #"Project has both oneOf and anyOf variants")
+                        #"Project would have both oneOf and anyOf variants")
           ;; DeviceModule inherits from Device: Device would check a value against itself again
           (assert/match (refused {:tag "AddReference" :parent (id "Device") :relation "anyOf" :child (id "DeviceModule")})
-                        #"Device is reached again from its variant DeviceModule")
+                        #"Device would be reached again from its variant DeviceModule")
           (assert/match (refused {:tag "AddReference" :parent (id "Project") :relation "oneOf" :child (id "Project")})
-                        #"Project is reached again from its variant Project")
+                        #"Project would be reached again from its variant Project")
           ;; and when the allOf that closes the loop comes last
           (ok! {:tag "CreateSchema" :name "TestBase" :kind "object" :references []})
           (ok! {:tag "CreateSchema" :name "TestLeaf" :kind "object" :references []})
           (ok! {:tag "CreateSchema" :name "TestMiddle" :kind "object" :references [{:relation "allOf" :child (id "TestBase")}]})
           (ok! {:tag "AddReference" :parent (id "TestBase") :relation "oneOf" :child (id "TestLeaf")})
           (assert/match (refused {:tag "AddReference" :parent (id "TestLeaf") :relation "allOf" :child (id "TestMiddle")})
-                        #"TestBase is reached again from its variant TestLeaf")
+                        #"TestBase, which uses TestLeaf, would be reached again from its variant TestLeaf")
           (.close db))))
 
 (test "an array's items change from one schema to any of several in one edit, which undoes in one step"

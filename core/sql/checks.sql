@@ -1,10 +1,15 @@
 -- Rules that span rows. Each check is one query after a "-- check: <name> <hard|soft>" line,
--- returning (name, detail): the schema it names and what is wrong. temp.check_scope holds the
+-- returning (name, detail): the schema it names and what is wrong. A hard check adds a third
+-- column, why an edit that leads to it is refused: a clause whose subject is that schema,
+-- told as what it would be ("would compose 2 basic item types; an element composes exactly
+-- one"), since a refused edit leaves nothing wrong. temp.check_scope holds the
 -- schemas an edit touched (all of them after import); checks over a lineage also cover every
 -- schema below those, through the affected view. The bridge runs them before commit.
 
 -- check: reference_allowed hard
-SELECT p.name, r.relation || ' ' || c.name || ' (' || p.kind || ' to ' || c.kind || ')'
+SELECT p.name, r.relation || ' ' || c.name || ' (' || p.kind || ' to ' || c.kind || ')',
+       'would refer to ' || c.name || ' by ' || r.relation || ', which a ' || replace(p.kind, '_', ' ')
+       || ' cannot do to a ' || replace(c.kind, '_', ' ')
 FROM schema_reference r
 JOIN temp.check_scope k ON k.id = r.parent_id
 JOIN schema p ON p.id = r.parent_id
@@ -13,13 +18,15 @@ WHERE NOT EXISTS (SELECT 1 FROM allowed_reference a
                   WHERE a.parent_kind = p.kind AND a.relation = r.relation AND a.child_kind = c.kind);
 
 -- check: array_items hard
-SELECT s.name, 'needs allOf, oneOf or anyOf references, all of one kind'
+SELECT s.name, 'needs allOf, oneOf or anyOf references, all of one kind',
+       'would have no references, or references of more than one kind; an array''s items are all its allOf, oneOf or anyOf references'
 FROM schema s JOIN temp.check_scope k ON k.id = s.id
 WHERE s.kind = 'array' AND NOT (
   SELECT count(DISTINCT r.relation) = 1 FROM schema_reference r WHERE r.parent_id = s.id);
 
 -- check: object_variants hard
-SELECT s.name, 'has both oneOf and anyOf variants; it may have one or the other'
+SELECT s.name, 'has both oneOf and anyOf variants; it may have one or the other',
+       'would have both oneOf and anyOf variants; an object has one or the other'
 FROM schema s JOIN temp.check_scope k ON k.id = s.id
 WHERE s.kind = 'object'
   AND EXISTS (SELECT 1 FROM schema_reference r WHERE r.parent_id = s.id AND r.relation = 'oneOf')
@@ -41,6 +48,8 @@ WITH RECURSIVE reach(start, id) AS (
   JOIN schema_reference r ON r.parent_id = l.ancestor_id AND r.relation IN ('oneOf', 'anyOf')
   JOIN schema p ON p.id = r.parent_id AND p.kind = 'object')
 SELECT s.name, 'is reached again from its variant ' || min(v.name)
+       || ', which is or inherits from it, so checking a value would never end',
+       'would be reached again from its variant ' || min(v.name)
        || ', which is or inherits from it, so checking a value would never end'
 FROM reach
 JOIN lineage l ON l.id = reach.id AND l.ancestor_id = reach.start
@@ -51,7 +60,8 @@ WHERE reach.start IN (SELECT id FROM temp.affected)
 GROUP BY s.id;
 
 -- check: element_basic_item_type hard
-SELECT s.name, 'composes ' || count(f.name) || ' basic item types; it needs exactly one'
+SELECT s.name, 'composes ' || count(f.name) || ' basic item types; it needs exactly one',
+       'would compose ' || count(f.name) || ' basic item types; an element composes exactly one'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id AND s.kind = 'element'
 LEFT JOIN lineage l ON l.id = s.id
@@ -61,14 +71,14 @@ GROUP BY s.id
 HAVING count(f.name) <> 1;
 
 -- check: allof_cycle hard
-SELECT s.name, 'is its own ancestor through ' || t.name
+SELECT s.name, 'is its own ancestor through ' || t.name, 'would be its own ancestor, through ' || t.name
 FROM temp.affected a
 JOIN lineage l ON l.id = a.id AND l.ancestor_id <> l.id
 JOIN lineage back ON back.id = l.ancestor_id AND back.ancestor_id = l.id
 JOIN schema s ON s.id = l.id
 JOIN schema t ON t.id = l.ancestor_id
 UNION ALL  -- composing itself adds no lineage row, since every schema is its own ancestor
-SELECT s.name, 'composes itself'
+SELECT s.name, 'composes itself', 'would compose itself'
 FROM schema_reference r
 JOIN temp.check_scope k ON k.id = r.parent_id
 JOIN schema s ON s.id = r.parent_id
@@ -76,7 +86,9 @@ WHERE r.relation = 'allOf' AND r.child_id = r.parent_id AND s.kind <> 'array';
 
 -- check: type_agreement hard
 SELECT s.name, p.prop || ' is declared with ' || count(DISTINCT p.json_type || p.is_array)
-       || ' different types in its lineage'
+       || ' different types in its lineage',
+       'would get ' || count(DISTINCT p.json_type || p.is_array) || ' different types for ' || p.prop
+       || ' from the item types it composes; they must agree'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
 JOIN lineage l ON l.id = a.id
@@ -85,7 +97,9 @@ GROUP BY s.id, p.prop
 HAVING count(DISTINCT p.json_type || p.is_array) > 1;
 
 -- check: format_pattern hard
-SELECT s.name, p.prop || ' has more than one format or pattern in its lineage'
+SELECT s.name, p.prop || ' has more than one format or pattern in its lineage',
+       'would get more than one format or pattern for ' || p.prop
+       || ' from the item types it composes; it may have one'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
 JOIN lineage l ON l.id = a.id
@@ -119,6 +133,14 @@ SELECT s.name,
     ELSE 'cannot compose both ' || t1.name || ' and ' || t2.name || ': their ' || x.field
          || ' options differ (' || t1.name || ' has ' || x.extra || ', ' || t2.name || ' has '
          || y.extra || '), and one list must contain the other'
+  END,
+  CASE WHEN EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2)
+    THEN CASE WHEN s.id = x.t1 THEN 'would offer ' ELSE 'would get from ' || t1.name || ' ' END
+         || x.field || ' option ' || x.extra || ', which ' || t2.name || ' does not offer: '
+         || t1.name || ' builds on ' || t2.name || ', so it can only narrow its options'
+    ELSE 'would compose both ' || t1.name || ' and ' || t2.name || ', whose ' || x.field
+         || ' options differ (' || t1.name || ' has ' || x.extra || ', ' || t2.name || ' has '
+         || y.extra || '); one list must contain the other'
   END
 FROM x
 JOIN schema s ON s.id = x.id
@@ -134,7 +156,8 @@ WHERE EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2
 -- An enumerated field, and any property an option constrains, is declared in the lineage;
 -- a constrained property is a string. An array field's options are bare values in
 -- items.oneOf, which have no place for validators, so they constrain nothing.
-SELECT s.name, o.field || ' is enumerated but not declared'
+SELECT s.name, o.field || ' is enumerated but not declared',
+       'would have ' || o.field || ' options without declaring ' || o.field
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
 JOIN enum_option o ON o.schema_id = a.id
@@ -142,7 +165,9 @@ WHERE NOT EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
                   ON p.item_type_id = l.ancestor_id AND p.prop = o.field WHERE l.id = a.id)
 GROUP BY s.id, o.field
 UNION ALL
-SELECT s.name, q.prop || ', constrained by option ' || q.const || ', is not a declared string'
+SELECT s.name, q.prop || ', constrained by option ' || q.const || ', is not a declared string',
+       'would constrain ' || q.prop || ' by option ' || q.const || ', though ' || q.prop
+       || ' is not a declared string'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
 JOIN enum_option_prop q ON q.schema_id = a.id
@@ -151,7 +176,9 @@ WHERE NOT EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
                   WHERE l.id = a.id AND p.json_type = 'string')
 UNION ALL
 SELECT DISTINCT s.name, q.field || ' is an array, so its option ' || q.const
-                || ' cannot constrain ' || q.prop
+                || ' cannot constrain ' || q.prop,
+       'would constrain ' || q.prop || ' by option ' || q.const || ' of ' || q.field
+       || ', though an array''s options constrain nothing'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
 JOIN enum_option_prop q ON q.schema_id = a.id
@@ -163,7 +190,9 @@ WHERE EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
 -- An item type's oneOf lists the options of one field. JSON Schema's oneOf needs exactly
 -- one entry to match, so with options on both Unit and Value no instance could be valid.
 -- An array field's options live in its own items.oneOf and do not count.
-SELECT s.name, 'enumerates both ' || group_concat(DISTINCT o.field) || ' in one oneOf'
+SELECT s.name, 'enumerates both ' || group_concat(DISTINCT o.field) || ' in one oneOf',
+       'would have options for both ' || replace(group_concat(DISTINCT o.field), ',', ' and ')
+       || '; an item type has options for one primitive'
 FROM temp.check_scope k
 JOIN schema s ON s.id = k.id
 JOIN enum_option o ON o.schema_id = s.id
@@ -186,7 +215,9 @@ shared AS (  -- options a schema shares with one of its ancestors
   JOIN lineage l ON l.id = a.id AND l.ancestor_id <> a.id
   JOIN enum_option o ON o.schema_id = a.id
   JOIN enum_option k ON k.schema_id = l.ancestor_id AND k.field = o.field AND k.const = o.const)
-SELECT s.name, sh.field || ' ' || sh.const || ' is constrained differently in ' || t.name
+SELECT s.name, sh.field || ' ' || sh.const || ' is constrained differently in ' || t.name,
+       'would constrain ' || sh.field || ' option ' || sh.const || ' differently from ' || t.name
+       || ', which it builds on'
 FROM shared sh
 JOIN schema s ON s.id = sh.id
 JOIN schema t ON t.id = sh.t
@@ -203,13 +234,19 @@ OR EXISTS (
   SELECT prop, format, pattern FROM enum_option_prop
   WHERE schema_id = sh.id AND field = sh.field AND const = sh.const)
 UNION ALL
-SELECT DISTINCT s.name, m.prop || ' has a format or pattern, so option ' || m.const
-                || ' cannot add one'
+SELECT s.name, m.prop || ' has a format or pattern, so '
+                || CASE WHEN count(DISTINCT m.const) > 1 THEN 'options ' ELSE 'option ' END
+                || replace(group_concat(DISTINCT m.const), ',', ', ') || ' cannot add one',
+       'would constrain ' || m.prop || ' both by a format or pattern and by '
+       || CASE WHEN count(DISTINCT m.const) > 1 THEN 'options ' ELSE 'option ' END
+       || replace(group_concat(DISTINCT m.const), ',', ', ')
+       || '; ' || m.prop || ' may have one or the other'
 FROM mine m
 JOIN schema s ON s.id = m.id
 WHERE EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
               ON p.item_type_id = l.ancestor_id AND p.prop = m.prop
-              WHERE l.id = m.id AND (p.format IS NOT NULL OR p.pattern IS NOT NULL));
+              WHERE l.id = m.id AND (p.format IS NOT NULL OR p.pattern IS NOT NULL))
+GROUP BY s.id, m.prop;
 
 -- check: const_value hard
 -- Every const has its property's type and matches its format or pattern, in every schema
@@ -236,7 +273,9 @@ judged AS (
   END AS problem
   FROM decl d)
 SELECT s.name, j.field || ' ' || j.const
-       || CASE WHEN j.owner <> j.x THEN ' (from ' || o.name || ')' ELSE '' END || j.problem
+       || CASE WHEN j.owner <> j.x THEN ' (from ' || o.name || ')' ELSE '' END || j.problem,
+       'would offer ' || j.field || ' option ' || j.const
+       || CASE WHEN j.owner <> j.x THEN ' (from ' || o.name || ')' ELSE '' END || ', which' || j.problem
 FROM judged j JOIN schema s ON s.id = j.x JOIN schema o ON o.id = j.owner
 WHERE j.problem IS NOT NULL;
 

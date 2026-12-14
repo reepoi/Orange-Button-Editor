@@ -121,21 +121,21 @@
                      [{:tag "DeleteSchema" :id string} "fixed item types"]
                      [{:tag "RenameSchema" :id power :name "Power AC"} "a name may use only"]
                      [{:tag "AddReference" :parent power :relation "allOf" :child string}
-                      "PowerACMax composes 2 basic item types"]
+                      "PowerACMax would compose 2 basic item types; an element composes exactly one"]
                      [{:tag "RemoveReference" :parent power :relation "allOf" :child string}
                       "no such reference"]
                      [{:tag "CreateSchema" :name "Bare" :kind "element" :references []}
-                      "Bare composes 0 basic item types"]
+                      "Bare would compose 0 basic item types"]
                      [{:tag "UpsertItemTypeProperty" :id string
                        :property {:prop "Value" :json_type "string" :is_array false :format nil
                                   :pattern "^[0-9" :unique_items false :required true}}
                       "not a valid regular expression"]
                      [{:tag "AddReference" :parent role :relation "allOf" :child ahj}
-                      (str "AccountRole cannot compose both AHJLevelCodeItemType and AccountRoleItemType: "
-                           "their Value options differ")]
+                      (str "AccountRole would compose both AHJLevelCodeItemType and AccountRoleItemType, "
+                           "whose Value options differ")]
                      [{:tag "UpsertEnumOption" :id ob-power
                        :option {:field "Unit" :const "furlong" :title "Furlong" :description ""}}
-                      (str "OBElectricalPower offers Unit option \"furlong\", which PowerItemType does not "
+                      (str "OBElectricalPower would offer Unit option \"furlong\", which PowerItemType does not "
                            "offer: OBElectricalPower builds on PowerItemType, so it can only narrow its options")]]]
           (doseq [[e message] tries]
             (let [r (edit/apply! db e)]

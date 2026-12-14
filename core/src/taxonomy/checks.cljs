@@ -22,12 +22,13 @@
       (db/run! conn "INSERT OR IGNORE INTO temp.check_scope VALUES (?)" [id]))))
 
 (defn run
-  "Problems [{:rule :severity :name :detail}] among the schemas with the given ids and those
-  below them in lineage; every schema when ids is nil."
+  "Problems [{:rule :severity :name :detail :would}] among the schemas with the given ids and
+  those below them in lineage; every schema when ids is nil. :would, for a hard problem, is why
+  an edit that leads to it is refused."
   [conn ids]
   (prepare-scope! conn ids)
   (vec (for [{:keys [rule severity query]} checks
-             [name detail] (.selectArrays conn query)]
-         {:rule rule :severity severity :name name :detail detail})))
+             [name detail would] (.selectArrays conn query)]
+         {:rule rule :severity severity :name name :detail detail :would (or would detail)})))
 
 (defn hard [problems] (filterv #(= "hard" (:severity %)) problems))

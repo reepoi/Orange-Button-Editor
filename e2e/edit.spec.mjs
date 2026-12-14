@@ -135,7 +135,7 @@ test("new element with two basic item types is refused", async () => {
   await page.getByRole("textbox", { name: "Find" }).fill("StringItemType");
   await page.getByRole("dialog").getByText("StringItemType", { exact: true }).click();
   await page.getByRole("button", { name: "Create" }).click();
-  await page.getByText(/composes 2 basic item types/).waitFor();
+  await page.getByText(/TestPower would compose 2 basic item types/).waitFor();
   await shot("e-new-refused");
 });
 test("new element is created and selected", async () => {
