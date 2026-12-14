@@ -424,6 +424,7 @@ type alias Model =
     , compareOther : Bool
     , compareForm : SourceForm
     , constraintForm : Maybe ConstraintForm
+    , optionsChosen : Dict String Bool -- per primitive of the open item type, whether options or another format was chosen while it has no option
     , exportMenu : Bool
     , taxonomyRepo : String
     , gitHub : Maybe { login : String, name : String }
@@ -509,6 +510,7 @@ init flags url key =
                 _ ->
                     { owner = "", repo = "", ref = "", open = Nothing, typed = False, index = 0, compare = True }
         , constraintForm = Nothing
+        , optionsChosen = Dict.empty
         , exportMenu = False
         , taxonomyRepo = taxonomyRepoOf flags
         , gitHub = Nothing
@@ -1017,7 +1019,7 @@ loadDetail db selected model =
     let
         cleared =
             -- drafts are kept per field, not per schema: another schema's form starts clean
-            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing, drafts = Dict.empty }
+            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing, optionsChosen = Dict.empty, drafts = Dict.empty }
                 |> dropPending
                     (\p ->
                         case p of
@@ -1782,6 +1784,7 @@ type Msg
     | ApplyEdit After Edit
     | AddFreeOption String String
     | SetPrimitive Edit.Property
+    | ChooseFormat String Bool (Maybe Edit.Property)
     | OpenConstraint String String String
     | ConstraintFormChanged ConstraintForm
     | SubmitConstraint
@@ -2501,6 +2504,18 @@ update msg model =
 
                 Nothing ->
                     ( model, Cmd.none )
+
+        ChooseFormat prop options property ->
+            let
+                chosen =
+                    { model | optionsChosen = Dict.insert prop options model.optionsChosen }
+            in
+            case property of
+                Just q ->
+                    update (SetPrimitive q) chosen
+
+                Nothing ->
+                    ( chosen, Cmd.none )
 
         OpenConstraint field const prop ->
             ( { model | constraintForm = Just { field = field, const = const, prop = prop, format = Nothing, pattern = "", error = Nothing } }, Cmd.none )
@@ -4773,9 +4788,9 @@ overview ws =
 headerView : Model -> Workspace -> T.Header -> Element Msg
 headerView model ws header =
     column [ width fill, spacing 10 ]
-        [ row [ spacing 10, width fill ]
+        [ row [ spacing 12, width fill ]
             [ el [ Font.size 24, Font.bold ] (text header.name)
-            , badge header.kind
+            , kindLine model header
             , if header.deprecated then
                 deprecatedTag
 
@@ -4787,6 +4802,11 @@ headerView model ws header =
               else
                 none
             ]
+        , if model.editing && header.kind == "element" then
+            adder model header AllOf "Add an item type"
+
+          else
+            none
         , if model.editing then
             column [ width fill, spacing 12 ]
                 [ textField model True "Description" FDescription
@@ -4840,6 +4860,82 @@ headerView model ws header =
                     )
             )
         ]
+
+
+{-| The schema's kind in muted text beside its name; an element's item types follow it, so
+they are shown once (design doc, Visual design). Editing, each item type has a remove
+button, and the adder under the title row adds one. -}
+kindLine : Model -> T.Header -> Element Msg
+kindLine model header =
+    let
+        itemTypes =
+            if header.kind == "element" then
+                List.filter (\r -> r.relation == "allOf") model.detail.references
+
+            else
+                []
+
+        itemType r =
+            row [ spacing 2 ]
+                [ mutedLink ("in:" ++ header.name) r.name
+                , if model.editing then
+                    Input.button
+                        [ Font.color grey
+                        , mouseOver [ Font.color red ]
+                        , paddingXY 4 0
+                        , htmlAttribute (Html.Attributes.attribute "aria-label" ("Remove " ++ r.name))
+                        , htmlAttribute (Html.Attributes.title ("Remove " ++ r.name))
+                        ]
+                        { onPress =
+                            Just
+                                (ApplyEdit AfterPlain
+                                    (Edit.RemoveReference { parent = header.name, relation = AllOf, child = r.name })
+                                )
+                        , label = text "×"
+                        }
+
+                  else
+                    none
+                ]
+    in
+    row [ Font.size 13, Font.color grey, spacing 6 ]
+        (text (kindLabel header.kind)
+            :: (if List.isEmpty itemTypes then
+                    []
+
+                else
+                    text "·" :: List.intersperse (text "+") (List.map itemType itemTypes)
+               )
+        )
+
+
+{-| A link that reads as text until hovered: for links that sit in muted lines and in
+tables where every cell links -}
+mutedLink : String -> String -> Element Msg
+mutedLink q name =
+    el [ pointer, mouseOver [ Font.color linkBlue ], Events.onClick (Drill q name) ] (text name)
+
+
+linkBlue : Color
+linkBlue =
+    rgb255 21 101 192
+
+
+{-| Text cut to one line with an ellipsis; the whole text shows on hover -}
+oneLine : List (Attribute msg) -> String -> Element msg
+oneLine attrs s =
+    el ([ width fill, htmlAttribute (Html.Attributes.style "min-width" "0"), htmlAttribute (Html.Attributes.title s) ] ++ attrs)
+        (html
+            (Html.div
+                [ Html.Attributes.style "white-space" "nowrap"
+                , Html.Attributes.style "overflow" "hidden"
+                -- elm-ui's line height is tight, so the clip would cut descenders
+                , Html.Attributes.style "line-height" "1.4"
+                , Html.Attributes.style "text-overflow" "ellipsis"
+                ]
+                [ Html.text s ]
+            )
+        )
 
 
 deprecatedTag : Element msg
@@ -5223,9 +5319,8 @@ details model header =
     column [ width fill, spacing 22 ]
         (case header.kind of
             "element" ->
-                [ valueCard model header
-                , section "Item types" [ refList (own "allOf" ++ inherited "allOf"), adder model header AllOf "Add an item type" ]
-                ]
+                -- its item types are in the header's kind line
+                [ valueCard model header ]
 
             "item_type" ->
                 [ valueCard model header
@@ -5356,19 +5451,14 @@ optionEditor model name field jsonType =
             el [ Font.color grey, Font.size 12 ] (text "None of its own.")
 
           else
-            table [ width fill, spacingXY 12 6 ]
-                { data = own
-                , columns =
-                    [ { header = none, width = shrink, view = \o -> el [ centerY, Font.family [ Font.monospace ] ] (text (T.showConst o.const)) }
-                    , { header = none, width = fillPortion 2, view = \o -> textField model False "" (FOptionTitle field o.const) }
-                    , { header = none, width = fillPortion 3, view = \o -> textField model False "" (FOptionDescription field o.const) }
-                    , { header = none, width = fillPortion 2, view = optionConstraints name field (constrainable model field) }
-                    , { header = none
-                      , width = shrink
-                      , view = \o -> el [ centerY ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
-                      }
-                    ]
-                }
+            ruledTable
+                [ RuledColumn (px (codeWidth own)) "Code" (\o -> mono (T.showConst o.const))
+                , RuledColumn (fillPortion 2) "Title" (\o -> textField model False "" (FOptionTitle field o.const))
+                , RuledColumn (fillPortion 3) "Description" (\o -> textField model False "" (FOptionDescription field o.const))
+                , RuledColumn (fillPortion 2) "Constraints" (optionConstraints name field (constrainable model field))
+                , RuledColumn (px 70) "" (\o -> actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
+                ]
+                own
         , case model.constraintForm of
             Just form ->
                 if form.field == field && List.member form.const ownConsts then
@@ -5543,8 +5633,9 @@ newPrimitive model prop =
             }
 
 
-{-| An item type's own primitives, editable in place; what it inherits shows in the table
-above and is edited on the item type it comes from -}
+{-| An item type's own primitives, editable in place, each with its options under it when its
+format is options; what it inherits shows in the table above and is edited on the item type it
+comes from. An inherited Value or Unit is listed too, so its options can be narrowed here. -}
 primitiveEditor : Model -> String -> Element Msg
 primitiveEditor model name =
     let
@@ -5554,16 +5645,24 @@ primitiveEditor model name =
         missing =
             List.filter (\prop -> not (List.member prop (List.map .prop own))) primitiveProps
 
+        inheritedEnumerable =
+            T.primitives model.detail.primitives
+                |> List.map Tuple.first
+                |> List.filter (\p -> enumerable p.prop && not (List.member p.prop (List.map .prop own)))
+
+        heading p note =
+            row [ width fill, spacing 10 ]
+                [ el [ Font.family [ Font.monospace ], Font.semiBold ] (text p.prop)
+                , note
+                ]
+
         primRow p =
             let
                 set q =
                     SetPrimitive (toProperty q)
             in
-            column [ width fill, spacing 8, paddingXY 0 8, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
-                [ row [ width fill, spacing 14 ]
-                    [ el [ Font.family [ Font.monospace ], Font.bold ] (text p.prop)
-                    , el [ alignRight ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop))
-                    ]
+            column [ width fill, spacing 8, paddingXY 0 10, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
+                [ heading p (el [ alignRight ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop)))
                 , smallRadio "Type"
                     p.jsonType
                     (List.map (\t -> ( t, t )) [ "string", "number", "integer", "boolean" ])
@@ -5584,25 +5683,21 @@ primitiveEditor model name =
                         none
                     , smallCheck "Required" p.required (\b -> set { p | required = b })
                     ]
-                , if p.jsonType == "string" then
-                    column [ width fill, spacing 8 ]
-                        [ smallRadio "Format"
-                            (Maybe.withDefault "" p.format)
-                            formatChoices
-                            (\f -> set { p | format = nonEmpty f, pattern = if f == "" then p.pattern else Nothing })
-                        , if p.format == Nothing then
-                            el [ width (fill |> maximum 480) ] (textField model False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
+                , formatEditor model name p
+                ]
 
-                          else
-                            none
-                        ]
+        inheritedRow p =
+            column [ width fill, spacing 8, paddingXY 0 10, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
+                [ heading p (row [ Font.color grey, Font.size 12, spacing 4 ] [ text "from", schemaLink ("in:" ++ name) p.source ])
+                , if hasOptions model p.prop || Dict.get p.prop model.optionsChosen == Just True then
+                    optionEditor model name p.prop p.jsonType
 
                   else
-                    none
+                    actionLink orange (ChooseFormat p.prop True Nothing) "+ Options"
                 ]
     in
     column [ width fill, spacing 6 ]
-        [ el [ Font.bold ] (text ("Own primitives (" ++ String.fromInt (List.length own) ++ ")"))
+        [ el [ Font.semiBold, Font.size 15 ] (text ("Own primitives (" ++ String.fromInt (List.length own) ++ ")"))
         , if List.isEmpty own then
             el [ Font.color grey, Font.size 12 ] (text "None of its own; everything above comes from the item types it composes.")
 
@@ -5618,7 +5713,126 @@ primitiveEditor model name =
                         (\prop -> button [ Font.size 12, paddingXY 6 3 ] (SetPrimitive (toProperty (newPrimitive model prop))) ("+ " ++ prop))
                         missing
                 )
+        , column [ width fill ] (List.map inheritedRow inheritedEnumerable)
         ]
+
+
+{-| Whether a primitive with no option, format or pattern shows the options format: as chosen
+while the item type is open, else for a Unit, since units are almost always a set -}
+optionsByDefault : String -> Model -> Bool
+optionsByDefault prop model =
+    Dict.get prop model.optionsChosen |> Maybe.withDefault (prop == "Unit")
+
+
+{-| Value and Unit may be enumerated -}
+enumerable : String -> Bool
+enumerable prop =
+    prop == "Value" || prop == "Unit"
+
+
+hasOptions : Model -> String -> Bool
+hasOptions model prop =
+    List.any (\o -> o.field == prop) model.detail.options
+
+
+{-| How a primitive's values are limited: a pattern (empty for none), a date or date-time
+format, or a set of options, which is offered as a format too. Options, once there are any,
+fix the choice until they are removed. -}
+formatEditor : Model -> String -> T.Primitive -> Element Msg
+formatEditor model name p =
+    let
+        options =
+            List.filter (\o -> o.field == p.prop) model.detail.options
+
+        ownOptions =
+            List.filter (\o -> o.source == name) options
+
+        isString =
+            p.jsonType == "string"
+
+        selected =
+            case p.format of
+                Just f ->
+                    f
+
+                Nothing ->
+                    if enumerable p.prop && (not (List.isEmpty options) || (p.pattern == Nothing && optionsByDefault p.prop model)) then
+                        "options"
+
+                    else
+                        "pattern"
+
+        choices =
+            (if isString then
+                [ ( "pattern", "pattern" ), ( "date", "date" ), ( "date-time", "date-time" ) ]
+
+             else
+                [ ( "pattern", "any" ) ]
+            )
+                ++ (if enumerable p.prop then
+                        [ ( "options", "options" ) ]
+
+                    else
+                        []
+                   )
+
+        choose f =
+            if not (List.isEmpty options) && f /= "options" then
+                -- options fix the format until they are removed
+                ChooseFormat p.prop True Nothing
+
+            else
+                case f of
+                    "options" ->
+                        ChooseFormat p.prop
+                            True
+                            (if p.format /= Nothing || p.pattern /= Nothing then
+                                Just (toProperty { p | format = Nothing, pattern = Nothing })
+
+                             else
+                                Nothing
+                            )
+
+                    "pattern" ->
+                        ChooseFormat p.prop
+                            False
+                            (if p.format /= Nothing then
+                                Just (toProperty { p | format = Nothing })
+
+                             else
+                                Nothing
+                            )
+
+                    _ ->
+                        ChooseFormat p.prop False (Just (toProperty { p | format = Just f, pattern = Nothing }))
+    in
+    if List.length choices <= 1 then
+        none
+
+    else
+        column [ width fill, spacing 8 ]
+            [ smallRadio "Format" selected choices choose
+            , if selected == "pattern" && isString then
+                el [ width (fill |> maximum 480) ] (textField model False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
+
+              else
+                none
+            , if selected == "options" then
+                column [ width fill, spacing 6 ]
+                    [ if not (List.isEmpty ownOptions) then
+                        el [ Font.color grey, Font.size 12 ] (text "Remove its options to choose another format.")
+
+                      else if not (List.isEmpty options) then
+                        el [ Font.color grey, Font.size 12 ] (text "Its options come from the item types it composes, so the format stays options.")
+
+                      else
+                        none
+                    , optionEditor model name p.prop p.jsonType
+                    ]
+
+              else
+                none
+            ]
 
 
 dialogView : Model -> Element Msg
@@ -6022,99 +6236,238 @@ valueCard model header =
                 _ ->
                     ""
     in
-    column [ width fill, spacing 16, padding 14, Border.width 1, Border.color line, Border.rounded 6 ]
-        [ el [ Font.bold, Font.size 15 ] (text "Value")
-        , table [ width fill, spacingXY 16 6 ]
-            { data = prims
-            , columns =
-                [ { header = el [ Font.color grey ] (text "Primitive"), width = shrink, view = \( p, _ ) -> el [ Font.family [ Font.monospace ] ] (text p.prop) }
-                , { header = el [ Font.color grey ] (text "Type")
-                  , width = shrink
-                  , view =
-                        \( p, _ ) ->
-                            text
-                                ((if p.isArray then
-                                    "array of " ++ p.jsonType
-
-                                  else
-                                    p.jsonType
-                                 )
-                                    ++ (if p.uniqueItems then
-                                            ", unique"
-
-                                        else
-                                            ""
-                                       )
-                                )
-                  }
-                , { header = el [ Font.color grey ] (text "Constraint"), width = fill, view = \( p, _ ) -> paragraph [ Font.family [ Font.monospace ], Font.size 12 ] [ text (constraint p) ] }
-                , { header = el [ Font.color grey ] (text "Required")
-                  , width = shrink
-                  , view =
-                        \( p, _ ) ->
-                            text
-                                (if p.required then
-                                    "yes"
-
-                                 else
-                                    ""
-                                )
-                  }
-                , { header = el [ Font.color grey ] (text "Declared by")
-                  , width = shrink
-                  , view = \( _, sources ) -> wrappedRow [ spacing 6 ] (List.map (schemaLink drillQ) sources)
-                  }
-                ]
-            }
-        , if model.editing && header.kind == "item_type" then
-            column [ width fill, spacing 18 ]
-                (primitiveEditor model name
-                    :: (prims
-                            |> List.filter (\( p, _ ) -> p.prop == "Unit" || p.prop == "Value")
-                            |> List.map (\( p, _ ) -> optionEditor model name p.prop p.jsonType)
-                       )
-                )
+    column [ width fill, spacing 28 ]
+        [ if model.editing && header.kind == "item_type" then
+            primitivesTable drillQ constraint prims
 
           else
-            column [ width fill, spacing 14 ]
-            (List.map
-                (\( field, opts ) ->
-                    let
-                        source =
-                            List.head opts |> Maybe.map .source |> Maybe.withDefault ""
-                    in
-                    column [ width fill, spacing 6 ]
-                        [ row [ spacing 6 ]
-                            [ el [ Font.bold ] (text (field ++ " options (" ++ String.fromInt (List.length opts) ++ ")"))
-                            , if source /= name then
-                                row [ Font.color grey, Font.size 12, spacing 4 ] [ text "from", schemaLink drillQ source ]
+            valueSummary header prims options
+        , if model.editing && header.kind == "item_type" then
+            primitiveEditor model name
 
-                              else
-                                none
-                            ]
-                        , table [ width fill, spacingXY 16 4 ]
-                            { data = opts
-                            , columns =
-                                [ { header = none, width = shrink, view = \o -> el [ Font.family [ Font.monospace ] ] (text (T.showConst o.const)) }
-                                , { header = none, width = shrink, view = \o -> text o.title }
-                                , { header = none
-                                  , width = fill
-                                  , view =
-                                        \o ->
-                                            paragraph [ Font.size 12, Font.color grey ]
-                                                [ text
-                                                    (String.join " · "
-                                                        (List.filter ((/=) "") [ firstLine o.description, T.showConstraints o.constraints ])
-                                                    )
-                                                ]
-                                  }
-                                ]
-                            }
-                        ]
-                )
-                options
-            )
+          else
+            column [ width fill, spacing 28 ] (List.map (optionsTable header) options)
         ]
+
+
+{-| The value in one line, a part per primitive: "Value string, required · Unit one of 11
+options". An item type says where a primitive comes from when another item type declares it;
+an element's item types are in its header already. -}
+valueSummary : T.Header -> List ( T.Primitive, List String ) -> List ( String, List T.Option ) -> Element Msg
+valueSummary header prims options =
+    let
+        part ( p, sources ) =
+            let
+                optionCount =
+                    options |> List.filter (\( f, _ ) -> f == p.prop) |> List.head |> Maybe.map (Tuple.second >> List.length)
+
+                shape =
+                    case optionCount of
+                        Just n ->
+                            [ text
+                                ((if p.isArray then
+                                    "any of "
+
+                                  else
+                                    "one of "
+                                 )
+                                    ++ String.fromInt n
+                                    ++ " options"
+                                )
+                            ]
+
+                        Nothing ->
+                            [ text
+                                ((if p.isArray then
+                                    "array of "
+
+                                  else
+                                    ""
+                                 )
+                                    ++ Maybe.withDefault p.jsonType p.format
+                                )
+                            ]
+                                ++ (case p.pattern of
+                                        Just pat ->
+                                            [ text " matching ", el [ Font.family [ Font.monospace ], Font.size 13 ] (text pat) ]
+
+                                        Nothing ->
+                                            []
+                                   )
+
+                flags =
+                    [ ( p.uniqueItems, ", unique" ), ( p.required, ", required" ) ]
+                        |> List.filter Tuple.first
+                        |> List.map (Tuple.second >> text)
+
+                others =
+                    List.filter ((/=) header.name) sources
+
+                from =
+                    if header.kind == "item_type" && not (List.isEmpty others) then
+                        el [ Font.color grey ] (text " from ")
+                            :: List.intersperse (el [ Font.color grey ] (text " and ")) (List.map (\s -> el [ Font.color grey ] (mutedLink ("in:" ++ header.name) s)) others)
+
+                    else
+                        []
+            in
+            el [ Font.semiBold ] (text p.prop) :: text " " :: shape ++ flags ++ from
+    in
+    if List.isEmpty prims then
+        el [ Font.color grey ] (text "No primitives.")
+
+    else
+        paragraph [ Font.size 15, spacing 8 ]
+            (prims
+                |> List.map part
+                |> List.intersperse [ el [ Font.color (rgb255 170 170 170), paddingXY 10 0 ] (text "·") ]
+                |> List.concat
+            )
+
+
+{-| An option set as a table of one-line rows: code, title, description and what the option
+requires of another primitive. An item type says which item type the set comes from when it
+is not its own. -}
+optionsTable : T.Header -> ( String, List T.Option ) -> Element Msg
+optionsTable header ( field, opts ) =
+    let
+        source =
+            List.head opts |> Maybe.map .source |> Maybe.withDefault ""
+
+        columns =
+            [ RuledColumn (px (codeWidth opts)) "Code" (\o -> mono (T.showConst o.const)) ]
+                ++ [ RuledColumn (fillPortion 3) "Title" (\o -> oneLine [] o.title) ]
+                ++ (if List.any (\o -> o.description /= "") opts then
+                        [ RuledColumn (fillPortion 5) "Description" (\o -> oneLine [ Font.color grey ] (firstLineWhole o.description)) ]
+
+                    else
+                        []
+                   )
+                ++ (case constrainedProps of
+                        [] ->
+                            []
+
+                        [ prop ] ->
+                            -- one primitive constrained: it names the column, and cells hold only the format or pattern
+                            [ RuledColumn (fillPortion 2) prop (\o -> monoLine (List.map constraintText o.constraints |> String.join "; ")) ]
+
+                        _ ->
+                            [ RuledColumn (fillPortion 2) "Constraint" (\o -> monoLine (T.showConstraints o.constraints)) ]
+                   )
+
+        constrainedProps =
+            opts |> List.concatMap (.constraints >> List.map .prop) |> Set.fromList |> Set.toList
+
+        constraintText c =
+            case ( c.format, c.pattern ) of
+                ( Just f, _ ) ->
+                    "format " ++ f
+
+                ( _, Just pat ) ->
+                    "matches " ++ pat
+
+                _ ->
+                    ""
+    in
+    column [ width fill, spacing 10 ]
+        [ row [ spacing 8, Font.size 15 ]
+            [ el [ Font.semiBold ] (text (field ++ " options"))
+            , el [ Font.color grey ] (text (String.fromInt (List.length opts)))
+            , if header.kind == "item_type" && source /= header.name then
+                row [ Font.color grey, Font.size 12, spacing 4 ] [ text "from", schemaLink ("in:" ++ header.name) source ]
+
+              else
+                none
+            ]
+        , ruledTable columns opts
+        ]
+
+
+firstLineWhole : String -> String
+firstLineWhole s =
+    String.lines s |> List.head |> Maybe.withDefault ""
+
+
+type alias RuledColumn a =
+    { width : Length
+    , label : String
+    , view : a -> Element Msg
+    }
+
+
+{-| A table of rows ruled by hairlines, with no box: the header in small grey over a rule, then
+a row per item. Flex rows rather than elm-ui's table, whose grid tracks do not shrink, so a
+cell's one-line text can end in an ellipsis. -}
+ruledTable : List (RuledColumn a) -> List a -> Element Msg
+ruledTable columns rows =
+    let
+        cell c pad content =
+            el [ width c.width, centerY, paddingEach pad, htmlAttribute (Html.Attributes.style "min-width" "0") ] content
+
+        rule color attrs =
+            row ([ width fill, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color color ] ++ attrs)
+    in
+    column [ width fill, Font.size 14 ]
+        (rule line [ Font.size 12, Font.color grey ] (List.map (\c -> cell c { top = 0, bottom = 6, left = 0, right = 16 } (text c.label)) columns)
+            :: List.map (\r -> rule (rgb255 241 242 244) [] (List.map (\c -> cell c { top = 5, bottom = 5, left = 0, right = 16 } (c.view r)) columns)) rows
+        )
+
+
+mono : String -> Element msg
+mono s =
+    el [ Font.family [ Font.monospace ], Font.size 13 ] (text s)
+
+
+monoLine : String -> Element msg
+monoLine =
+    oneLine [ Font.family [ Font.monospace ], Font.size 13 ]
+
+
+{-| Wide enough for the longest option code, in monospace -}
+codeWidth : List T.Option -> Int
+codeWidth opts =
+    opts |> List.map (.const >> T.showConst >> String.length) |> List.maximum |> Maybe.withDefault 4 |> (\n -> min 260 (n * 8 + 16))
+
+
+{-| The primitives merged over an item type's lineage, while editing it: what each is, and
+the item types that declare it, where an inherited one is edited -}
+primitivesTable : String -> (T.Primitive -> String) -> List ( T.Primitive, List String ) -> Element Msg
+primitivesTable drillQ constraint prims =
+    ruledTable
+        [ RuledColumn (px 110) "Primitive" (\( p, _ ) -> mono p.prop)
+        , RuledColumn (fillPortion 2)
+            "Type"
+            (\( p, _ ) ->
+                oneLine []
+                    ((if p.isArray then
+                        "array of " ++ p.jsonType
+
+                      else
+                        p.jsonType
+                     )
+                        ++ (if p.uniqueItems then
+                                ", unique"
+
+                            else
+                                ""
+                           )
+                    )
+            )
+        , RuledColumn (fillPortion 4) "Constraint" (\( p, _ ) -> monoLine (constraint p))
+        , RuledColumn (px 80)
+            "Required"
+            (\( p, _ ) ->
+                text
+                    (if p.required then
+                        "yes"
+
+                     else
+                        ""
+                    )
+            )
+        , RuledColumn (fillPortion 3) "Declared by" (\( _, sources ) -> wrappedRow [ spacing 8 ] (List.map (mutedLink drillQ) sources))
+        ]
+        prims
 
 
 usedByView : Model -> String -> Element Msg
