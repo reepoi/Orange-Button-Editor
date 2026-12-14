@@ -406,6 +406,8 @@ test("on someone else's pull request edits go to a new branch, and the workspace
   await expect(page.locator("#pull-bar")).toHaveCount(0);
   // its changes are counted from the commit, as any branch's are
   await expect(page.getByText("Changes (", { exact: false })).toHaveCount(0);
+  // the save dialog, which offers the same button, may still be closing
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Open a pull request…" })).toBeVisible();
 });
 
