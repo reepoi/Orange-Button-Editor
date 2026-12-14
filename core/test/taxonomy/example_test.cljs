@@ -62,6 +62,23 @@
               (assert/ok (< (js/Date.parse (.-StartTime v)) (js/Date.parse (.-EndTime v))) (js/JSON.stringify v))))
           (.close db))))
 
+(test "Decimals and Precision say how accurate the Value drawn is"
+      ^:async (fn []
+        (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
+              mdl (model/model db)
+              accuracy (fn [x]
+                         (let [t (str (js/Math.abs x))
+                               [whole fraction] (.split t ".")]
+                           [(count (or fraction ""))
+                            (max 1 (count (.replace (str whole (or fraction "")) #"^0+" "")))]))
+              most (fn [xs] [(apply max (map first xs)) (apply max (map second xs))])]
+          (doseq [seed (range 200)
+                  [name list?] [["NumberItemType" false] ["NumberArrayItemType" true]]]
+            (let [v (:value (example/generate-in mdl name seed nil))
+                  want (if list? (most (map accuracy (.-Value v))) (accuracy (.-Value v)))]
+              (assert/deepEqual [(.-Decimals v) (.-Precision v)] want (js/JSON.stringify v))))
+          (.close db))))
+
 (defn- fill
   "The shallow example with each collapsed node replaced by the full example's value there"
   [shallow collapsed full]

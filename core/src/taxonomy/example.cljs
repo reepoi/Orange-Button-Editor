@@ -75,9 +75,34 @@
     (= "date-time" format) (date-time-text (random-date-parts rnd) (pick rnd offsets))
     (= "string" json_type) (str (pick rnd words) "-" (int-in rnd 1 999))
     (= "integer" json_type) (int-in rnd 0 1000)
-    (= "number" json_type) (/ (int-in rnd 0 100000) 100)
+    ;; to 0 to 3 decimals, so Decimals and Precision, read off it, vary too
+    (= "number" json_type) (/ (int-in rnd 0 100000) (js/Math.pow 10 (int-in rnd 0 3)))
     (= "boolean" json_type) (< (rnd) 0.5)
     :else nil))
+
+(defn- decimals-of
+  "Digits after the decimal point: 123.45 has 2, 1200 has 0"
+  [v]
+  (let [t (str (js/Math.abs v))
+        i (.indexOf t ".")]
+    (if (neg? i) 0 (- (count t) i 1))))
+
+(defn- precision-of
+  "Significant figures, the leading zeros not counted: 123.45 has 5, 0.05 has 1, 1200 has 4"
+  [v]
+  (max 1 (count (.replace (.replace (str (js/Math.abs v)) "." "") #"^0+" ""))))
+
+(defn- accuracy!
+  "Decimals and Precision say how accurate Value is, so they are read off it: for a list,
+  what its most accurate number needs. A Value that is not a number leaves them as drawn."
+  [out decls]
+  (let [v (aget out "Value")
+        numbers (filterv number? (if (array? v) (vec v) [v]))]
+    (when (seq numbers)
+      (doseq [[prop of] [["Decimals" decimals-of] ["Precision" precision-of]]
+              :let [p (.get decls prop)]
+              :when (and p (= "integer" (:json_type p)) (not= 1 (:is_array p)))]
+        (aset out prop (apply max (map of numbers)))))))
 
 (defn- satisfies?
   "Whether a const's value meets a constraint {:format :pattern}"
@@ -134,6 +159,7 @@
       (aset out prop (if (= 1 (:is_array p))
                        (vec (for [_ (range (int-in rnd 1 3))] (scalar rnd spec)))
                        (scalar rnd spec))))
+    (accuracy! out decls)
     ;; a period ends after it starts
     (when (and (string? (aget out "StartTime")) (string? (aget out "EndTime"))
                (= "date-time" (:format (.get decls "EndTime"))))
