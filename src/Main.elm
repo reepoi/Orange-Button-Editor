@@ -3795,20 +3795,49 @@ line =
     rgb255 225 225 225
 
 
+{-| A kind's colour, for the text of its badge; the badge's ground is a pale tint of it, so
+kinds are told apart without outweighing the names beside them (design doc, Visual design) -}
 kindColor : String -> Color
 kindColor kind =
     case kind of
         "element" ->
-            rgb255 46 125 50
+            rgb255 36 100 40
 
         "object" ->
-            rgb255 21 101 192
+            rgb255 25 80 150
 
         "array" ->
-            rgb255 123 31 162
+            rgb255 105 40 140
 
         _ ->
-            rgb255 120 120 120
+            rgb255 90 90 90
+
+
+kindTint : String -> Color
+kindTint kind =
+    case kind of
+        "element" ->
+            rgb255 232 244 233
+
+        "object" ->
+            rgb255 229 238 250
+
+        "array" ->
+            rgb255 243 233 248
+
+        _ ->
+            rgb255 238 238 238
+
+
+{-| Warnings: the one colour they have -}
+amber : Color
+amber =
+    rgb255 150 110 20
+
+
+linkHover : Color
+linkHover =
+    rgb255 13 71 161
 
 
 kindLabel : String -> String
@@ -3940,7 +3969,7 @@ exportButtons model =
 topBar : Model -> Element Msg
 topBar model =
     row [ width fill, paddingXY 16 10, spacing 16, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
-        ([ link [ Font.bold, Font.color orange ]
+        ([ link [ Font.bold, Font.color ink ]
             { url = "/"
             , label =
                 row [ spacing 8 ]
@@ -4117,7 +4146,7 @@ home model =
         , paragraph [ Font.color grey ]
             [ text "Browse and edit the Orange Button taxonomy. Open the taxonomy that comes with the editor, a file of your own, a branch from GitHub or a pull request. Edits stay in this browser tab until you export them or save them to a branch on GitHub." ]
         , row [ spacing 12 ]
-            [ button [ Background.color orange, Font.color (rgb 1 1 1), Border.color orange ] OpenBundled "Open Master-OB-OpenAPI.yaml"
+            [ primaryButton OpenBundled "Open Master-OB-OpenAPI.yaml"
             , button [] PickFile "Open a file…"
             ]
         , sourceFormView model
@@ -4549,15 +4578,15 @@ leftPanel model ws p =
                     )
                 , el [ alignRight, paddingXY 10 0 ]
                     (if ws.changeCount > 0 then
-                        actionLink orange (ShowChanges True) ("Changes (" ++ String.fromInt ws.changeCount ++ ")")
+                        actionLink grey (ShowChanges True) ("Changes (" ++ String.fromInt ws.changeCount ++ ")")
 
                      else
                         -- no changes of its own: the view compares it with something else
                         el [ htmlAttribute (Html.Attributes.title "No changes. Compare it with another branch or workspace.") ]
                             (actionLink grey (ShowChanges True) "Compare…")
                     )
-                , el [ paddingXY 10 0 ] (actionLink orange OpenNew "+ New schema")
-                , el [ pointer, Events.onClick ToggleSql, Font.underline ]
+                , el [ paddingXY 10 0 ] (actionLink grey OpenNew "+ New schema")
+                , el [ pointer, Events.onClick ToggleSql, Font.color grey, mouseOver [ Font.color linkHover ] ]
                     (text
                         (if model.showSql then
                             "Hide SQL"
@@ -4618,7 +4647,7 @@ crumbs model =
     else
         wrappedRow [ spacing 6, Font.size 12 ]
             (List.indexedMap
-                (\i c -> el [ pointer, Font.color orange, Events.onClick (GoCrumb i) ] (text (c.label ++ " ›")))
+                (\i c -> el [ pointer, Font.color linkBlue, mouseOver [ Font.color linkHover ], Events.onClick (GoCrumb i) ] (text (c.label ++ " ›")))
                 model.trail
             )
 
@@ -4629,8 +4658,8 @@ badge kind =
         [ Font.size 10
         , paddingXY 5 2
         , Border.rounded 3
-        , Font.color (rgb 1 1 1)
-        , Background.color (kindColor kind)
+        , Font.color (kindColor kind)
+        , Background.color (kindTint kind)
         ]
         (text (kindLabel kind))
 
@@ -4844,7 +4873,7 @@ headerView model ws header =
                                     red
 
                                  else
-                                    rgb255 150 110 20
+                                    amber
                                 )
                             ]
                             [ text
@@ -5038,12 +5067,7 @@ tabBar editing current =
             [ ( Details, "Details" ), ( UsedBy, "Used by" ), ( Example, "Example" ), ( OpenApi, "OpenAPI" ) ]
             ++ [ el [ alignRight, paddingXY 0 4 ]
                     (button
-                        (if editing then
-                            [ Background.color orange, Font.color (rgb 1 1 1), Border.color orange ]
-
-                         else
-                            []
-                        )
+                        []
                         ToggleEditing
                         (if editing then
                             "Done"
@@ -5063,7 +5087,7 @@ section title body =
 
 schemaLink : String -> String -> Element Msg
 schemaLink q name =
-    el [ pointer, Font.color (rgb255 21 101 192), mouseOver [ Font.color orange ], Events.onClick (Drill q name) ] (text name)
+    el [ pointer, Font.color linkBlue, mouseOver [ Font.color linkHover ], Events.onClick (Drill q name) ] (text name)
 
 
 firstLine : String -> String
@@ -5081,7 +5105,7 @@ firstLine s =
 
 actionLink : Color -> Msg -> String -> Element Msg
 actionLink color msg label =
-    el [ pointer, Font.size 12, Font.color color, mouseOver [ Font.color orange ], Events.onClick msg ] (text label)
+    el [ pointer, Font.size 12, Font.color color, mouseOver [ Font.color linkHover ], Events.onClick msg ] (text label)
 
 
 {-| Remove for a reference of the schema's own; an inherited one is edited on the schema it
@@ -5101,7 +5125,7 @@ referenceAction header r =
             "Remove"
 
     else
-        actionLink orange (Drill ("in:" ++ header.name) r.via) ("edit in " ++ r.via)
+        actionLink linkBlue (Drill ("in:" ++ header.name) r.via) ("edit in " ++ r.via)
 
 
 {-| How an array's items are chosen: one schema, or all, one or any of several. One schema
@@ -5189,7 +5213,7 @@ variantsSection model header own inherited refList =
                                             OneOf
                                 in
                                 [ adder model header relation "Add a variant"
-                                , actionLink orange
+                                , actionLink linkBlue
                                     (ApplyEdit AfterPlain (Edit.SetRelation { parent = header.name, from = relation, to = other }))
                                     ("Make it " ++ String.toLower (relationLabel (Edit.relationToString other)))
                                 ]
@@ -5215,10 +5239,10 @@ adder model header relation label =
                     pickerView header picker
 
                 else
-                    actionLink orange (OpenPicker relation) ("+ " ++ label)
+                    actionLink linkBlue (OpenPicker relation) ("+ " ++ label)
 
             Nothing ->
-                actionLink orange (OpenPicker relation) ("+ " ++ label)
+                actionLink linkBlue (OpenPicker relation) ("+ " ++ label)
 
 
 pickerView : T.Header -> Picker -> Element Msg
@@ -5449,7 +5473,7 @@ membersTable model header addMember members =
                     , el [ Font.semiBold ] (schemaLink ("in:" ++ name) parent)
                     , el [ Font.color grey ] (text (String.fromInt (List.length rows)))
                     , if model.editing then
-                        actionLink orange (Drill ("in:" ++ name) parent) ("edit in " ++ parent)
+                        actionLink linkBlue (Drill ("in:" ++ name) parent) ("edit in " ++ parent)
 
                       else
                         none
@@ -5574,7 +5598,7 @@ optionConstraints name field candidates o =
             o.constraints
             ++ (case free of
                     first :: _ ->
-                        [ actionLink orange (OpenConstraint field o.const first) "+ Constraint" ]
+                        [ actionLink linkBlue (OpenConstraint field o.const first) "+ Constraint" ]
 
                     [] ->
                         []
@@ -5593,7 +5617,7 @@ constraintFormView model form =
         candidates =
             constrainable model form.field |> List.filter (\p -> not (List.member p constrained))
     in
-    column [ width fill, spacing 10, padding 12, Border.width 1, Border.color orange, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New constraint") ]
+    column [ width fill, spacing 10, padding 12, Border.width 1, Border.color line, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New constraint") ]
         [ paragraph [ Font.size 13 ] [ text ("When " ++ form.field ++ " is " ++ T.showConst form.const ++ ", require") ]
         , smallRadio "Primitive" form.prop (List.map (\p -> ( p, p )) candidates) (\p -> ConstraintFormChanged { form | prop = p })
         , smallRadio "Format" (Maybe.withDefault "" form.format) formatChoices (\f -> ConstraintFormChanged { form | format = nonEmpty f })
@@ -5736,7 +5760,7 @@ primitiveEditor model name =
                     optionEditor model name p.prop p.jsonType
 
                   else
-                    actionLink orange (ChooseFormat p.prop True Nothing) "+ Options"
+                    actionLink linkBlue (ChooseFormat p.prop True Nothing) "+ Options"
                 ]
     in
     column [ width fill, spacing 6 ]
@@ -5944,7 +5968,7 @@ dialogError err =
 
 primaryButton : Msg -> String -> Element Msg
 primaryButton =
-    button [ Background.color orange, Font.color (rgb 1 1 1), Border.color orange ]
+    button [ Background.color ink, Font.color (rgb 1 1 1), Border.color ink, mouseOver [ Background.color (rgb255 60 66 74) ] ]
 
 
 dialogBody : Model -> Dialog -> List (Element Msg)
@@ -5961,7 +5985,7 @@ dialogBody model dialog =
                         none
 
                     else
-                        paragraph [ Font.size 12, Font.color (rgb255 150 110 20) ]
+                        paragraph [ Font.size 12, Font.color amber ]
                             [ text "Property names equal schema names, so every document that uses this one as a key must change too: a breaking change." ]
 
                 Nothing ->
@@ -5984,7 +6008,7 @@ dialogBody model dialog =
                 [ text "Paste a personal access token. The editor keeps it in this browser tab's memory only: it is gone when the page reloads or you sign out." ]
             , paragraph [ Font.color grey, Font.size 12 ]
                 [ text ("A fine-grained token needs access to " ++ model.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
-                , newTabLink [ Font.color orange ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
+                , newTabLink [ Font.color linkBlue ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
                 ]
             , Input.currentPassword [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), htmlAttribute (Html.Attributes.id "github-token"), onKey "Enter" SignIn ]
                 { onChange = SetToken, text = d.token, placeholder = Just (Input.placeholder [] (text "github_pat_…")), label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Token"), show = False }
@@ -6009,7 +6033,7 @@ dialogBody model dialog =
                     [ el [ Font.size 18, Font.bold ] (text "Saved to GitHub")
                     , paragraph []
                         [ text "Committed to "
-                        , newTabLink [ Font.color orange, htmlAttribute (Html.Attributes.id "saved-branch-link") ] { url = saved.url, label = text saved.branch }
+                        , newTabLink [ Font.color linkBlue, htmlAttribute (Html.Attributes.id "saved-branch-link") ] { url = saved.url, label = text saved.branch }
                         , text (" in " ++ saved.repo ++ ".")
                         , case Maybe.andThen .pull ws of
                             Just pr ->
@@ -6517,7 +6541,7 @@ usedByView : Model -> String -> Element Msg
 usedByView model name =
     column [ width fill, spacing 12 ]
         [ row [ spacing 6, Font.size 12 ]
-            [ el [ pointer, Font.color orange, Events.onClick (Drill ("contains*:" ++ name) name) ]
+            [ el [ pointer, Font.color linkBlue, mouseOver [ Font.color linkHover ], Events.onClick (Drill ("contains*:" ++ name) name) ]
                 (text ("List every schema that contains " ++ name ++ ", at any depth"))
             ]
         , case Dict.get name model.usedBy.users of
@@ -6861,7 +6885,7 @@ yamlTokens link body =
                     ++ [ Html.text ": "
                        , case link of
                             Just (GoTo name) ->
-                                clickable orange (Select name) ("Go to " ++ name) value
+                                clickable linkBlue (Select name) ("Go to " ++ name) value
 
                             _ ->
                                 yamlValue value
@@ -6955,7 +6979,7 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
                         el
                             [ pointer
                             , Font.color schemaKeyColor
-                            , mouseOver [ Font.color orange ]
+                            , mouseOver [ Font.color linkHover ]
                             , Events.onClick
                                 (Drill
                                     ((if inArray then
@@ -7014,8 +7038,8 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
                         (keyPart
                             ++ [ el
                                 [ pointer
-                                , Font.color orange
-                                , mouseOver [ Font.color schemaKeyColor ]
+                                , Font.color linkBlue
+                                , mouseOver [ Font.color linkHover ]
                                 , htmlAttribute (Html.Attributes.title ("Open " ++ schema ++ " here"))
                                 , Events.onClick (OpenExampleAt path)
                                 ]
@@ -7317,7 +7341,7 @@ ownChangesView model ws =
                         , section ("Edits (" ++ String.fromInt (List.length c.edits) ++ ")")
                             [ case model.confirmRevert of
                                 Just indexes ->
-                                    column [ spacing 8, padding 12, width fill, Border.width 1, Border.color orange, Border.rounded 6 ]
+                                    column [ spacing 8, padding 12, width fill, Border.width 1, Border.color amber, Border.rounded 6 ]
                                         [ paragraph []
                                             [ text
                                                 (if List.length indexes == 1 then
