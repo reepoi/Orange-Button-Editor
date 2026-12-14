@@ -29,7 +29,7 @@ The app asks for the changes after every edit, undo and redo, so the counts
 and markers are always current.
 
 <!-- at src/Main.elm respond/PChanges#2 -->
-@code src/Main.elm:3393-3429
+@code src/Main.elm:3379-3415
 
 The answer updates the workspace's count and changed names, and refreshes
 the list if it is showing the `changed` filter.
@@ -112,10 +112,17 @@ one step.
 
 The view compares the workspace with its source unless you choose something
 else: the taxonomy repository's default branch, another open workspace, or a
-branch, tag, commit or pull request named in the box (`compareSourceOf`).
+branch, tag or commit named in the start screen's owner, repository and ref
+fields (`sourceFields`), which take a pasted pull request link too.
 The choice is `compare=` in the URL (`Route.sourcePath`), so Back and reload
 keep it. The markers, the `changed` filter and Changes (n) still count the
 workspace's own changes, whatever it is compared with.
+
+@code src/Main.elm::update.InCompareForm
+
+The fields are the start screen's, with their suggestions: while a message of
+Compare with's form is handled, its form stands in for the start screen's,
+and `compare` in the form makes Open compare instead.
 
 @code src/Main.elm::requestCompare
 
@@ -136,6 +143,14 @@ something else; closing the workspace closes it.
 The list is the diff from the workspace to the other taxonomy: the edits that
 would make it match. That is a two-way diff, with no common base, so it also
 lists taking back this workspace's own changes that the other side lacks.
+
+@code src/Main.elm::fromTo
+
+So the two lists run opposite ways: its own changes from its source to the
+workspace, a comparison from the workspace to the other side. Each says so
+in a From → to line above it.
+Its change log has Copy as Markdown too: a release's change log is the
+previous release's tag, opened, compared with main.
 
 ## Bringing edits in {#bring-in}
 
@@ -167,4 +182,5 @@ and the clipboard, takes back a create with its dependents, and undoes that.
 `compare.spec.mjs` compares the bundled file with a fake main: it unticks a
 create with the member that needs it, ticks the member back with the create,
 brings in the rest and undoes it, and reloads. Then it compares with a branch
-named in the box, and with another open workspace after editing it.
+named in the fields, copies its change log, and compares with another open
+workspace after editing it.

@@ -72,11 +72,13 @@ test("a workspace with no changes can still be compared", async () => {
   await page.waitForURL(/view=changes/);
   await compareWith().getByText("Where it was opened: its own changes").waitFor();
   await page.getByText("No changes.").waitFor();
+  await expect(page.locator("#diff-direction")).toHaveText("From where it was opened → to Master-OB-OpenAPI.yaml");
 });
 
 test("compared with main, it lists what main has", async () => {
   await compareWith().getByText(`main of ${repo}`).click();
   await page.waitForURL(u => u.searchParams.get("compare") === `/gh/${repo}/tree/main`);
+  await expect(page.locator("#diff-direction")).toHaveText("From Master-OB-OpenAPI.yaml → to main on GitHub");
   await page.getByText(/^The edits that would make Master-OB-OpenAPI.yaml match main on GitHub/).waitFor();
   await edit(/^Create the element MainPower/).waitFor();
   await edit(/^Describe Device/).waitFor();
@@ -116,20 +118,35 @@ test("a reload restores the comparison", async () => {
   await expect(compareWith().getByRole("radio", { name: `main of ${repo}` })).toHaveAttribute("aria-checked", "true");
 });
 
-test("a branch named in the box", async () => {
+test("a branch named in the fields, as on the start screen", async () => {
   await compareWith().getByText("Another branch, tag, commit or pull request…").click();
-  await page.locator("#compare-input").fill("feature");
-  await page.locator("#compare-input").press("Enter");
+  await expect(page.locator("#compare-owner")).toHaveValue("reepoi");
+  await expect(page.locator("#compare-repo")).toHaveValue("Orange-Button-Taxonomy");
+  await page.locator("#compare-ref").fill("feature");
+  await page.locator("#compare-ref").press("Escape");
+  await page.locator("#compare-ref").press("Enter");
   await page.waitForURL(u => u.searchParams.get("compare") === `/gh/${repo}/tree/feature`);
   await edit(/^Describe Comments/).waitFor();
   await expect(page.getByRole("checkbox")).toHaveCount(1);
+  // what it is compared with becomes a choice of its own
+  await expect(compareWith().getByRole("radio", { name: `feature of ${repo}` })).toHaveAttribute("aria-checked", "true");
 });
 
-test("what the box cannot read is said", async () => {
+test("the change log of a comparison copies as Markdown", async () => {
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.getByRole("button", { name: "Copy as Markdown" }).click();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("- Updates the description of Comments");
+});
+
+test("empty fields are said", async () => {
   await compareWith().getByText("Another branch, tag, commit or pull request…").click();
-  await page.locator("#compare-input").fill("not a ref");
+  await expect(page.locator("#compare-ref")).toHaveValue("feature");
+  await page.locator("#compare-ref").fill("");
   await page.getByRole("button", { name: "Compare", exact: true }).click();
-  await page.getByText(/^Give a branch, tag or commit/).waitFor();
+  await page.getByText("Fill in the owner, the repository and the ref to compare with.").waitFor();
+  await page.locator("#compare-ref").focus();
+  await shot("compare-fields");
+  await page.locator("#compare-ref").press("Escape");
 });
 
 test("another open workspace, as it is now", async () => {

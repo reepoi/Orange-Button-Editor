@@ -290,9 +290,10 @@ type alias SaveForm =
     }
 
 
-{-| The start screen's GitHub source: owner, repository and ref, each with a dropdown of
-suggestions while it has the focus. typed is False until the person types, so a field shows
-every suggestion when it is entered, not only the one it holds. -}
+{-| A GitHub source as the start screen and Compare with take it: owner, repository and ref,
+each with a dropdown of suggestions while it has the focus. typed is False until the person
+types, so a field shows every suggestion when it is entered, not only the one it holds.
+compare is whether it is Compare with's, which compares rather than opens. -}
 type alias SourceForm =
     { owner : String
     , repo : String
@@ -300,6 +301,7 @@ type alias SourceForm =
     , open : Maybe SourceField
     , typed : Bool
     , index : Int
+    , compare : Bool
     }
 
 
@@ -419,7 +421,8 @@ type alias Model =
     , compared : Maybe Compared
     , compareError : Maybe String
     , unticked : List Int
-    , compareInput : Maybe String
+    , compareOther : Bool
+    , compareForm : SourceForm
     , constraintForm : Maybe ConstraintForm
     , exportMenu : Bool
     , taxonomyRepo : String
@@ -497,7 +500,14 @@ init flags url key =
         , compared = Nothing
         , compareError = Nothing
         , unticked = []
-        , compareInput = Nothing
+        , compareOther = False
+        , compareForm =
+            case String.split "/" (taxonomyRepoOf flags) of
+                [ owner, repo ] ->
+                    { owner = owner, repo = repo, ref = "", open = Nothing, typed = False, index = 0, compare = True }
+
+                _ ->
+                    { owner = "", repo = "", ref = "", open = Nothing, typed = False, index = 0, compare = True }
         , constraintForm = Nothing
         , exportMenu = False
         , taxonomyRepo = taxonomyRepoOf flags
@@ -505,10 +515,10 @@ init flags url key =
         , sourceForm =
             case String.split "/" (taxonomyRepoOf flags) of
                 [ owner, repo ] ->
-                    { owner = owner, repo = repo, ref = "main", open = Nothing, typed = False, index = 0 }
+                    { owner = owner, repo = repo, ref = "main", open = Nothing, typed = False, index = 0, compare = False }
 
                 _ ->
-                    { owner = "", repo = "", ref = "main", open = Nothing, typed = False, index = 0 }
+                    { owner = "", repo = "", ref = "main", open = Nothing, typed = False, index = 0, compare = False }
         , forks = Nothing
         , refs = Dict.empty
         , pulls = Nothing
@@ -806,48 +816,6 @@ gitHubLink text =
 
     else
         Nothing
-
-
-{-| What the Compare with box names: a GitHub link, #12 for a pull request of the taxonomy
-repository, owner:branch for a branch of a fork, or a branch, tag or commit of the taxonomy
-repository -}
-compareSourceOf : Model -> String -> Maybe Source
-compareSourceOf model input =
-    let
-        t =
-            String.trim input
-
-        ( owner, repo ) =
-            taxonomyOwnerAndName model
-    in
-    case gitHubLink t of
-        Just (RepoLink o r ref) ->
-            Just (GitHub { owner = o, repo = r, ref = Maybe.withDefault (defaultBranchOf model o r |> Maybe.withDefault "main") ref })
-
-        Just (PullLink o r n) ->
-            Just (Pull { owner = o, repo = r, number = n })
-
-        Nothing ->
-            if t == "" || String.contains " " t then
-                Nothing
-
-            else if String.startsWith "#" t then
-                String.toInt (String.dropLeft 1 t) |> Maybe.map (\n -> Pull { owner = owner, repo = repo, number = n })
-
-            else
-                case String.split ":" t of
-                    [ o, ref ] ->
-                        if o == "" || ref == "" then
-                            Nothing
-
-                        else
-                            Just (GitHub { owner = o, repo = repo, ref = ref })
-
-                    [ ref ] ->
-                        Just (GitHub { owner = owner, repo = repo, ref = ref })
-
-                    _ ->
-                        Nothing
 
 
 dropPrefix : String -> String -> String
@@ -1761,6 +1729,7 @@ type Msg
     | SourceKey SourceField String
     | SourcePick SourceField String
     | OpenGitHubSource
+    | InCompareForm Msg
     | OpenSignIn
     | SetToken String
     | SignIn
@@ -1835,14 +1804,12 @@ type Msg
     | CloseDialog
     | ShowChanges Bool
     | ChooseCompare CompareChoice
-    | SetCompareInput String
-    | CompareWithInput
     | ToggleCompared Int
     | BringIn
     | AskRevert Int
     | ConfirmRevert
     | CancelRevert
-    | CopyLog
+    | CopyLog (List String)
 
 
 update : Msg -> Model -> ( Model, Cmd Msg )
@@ -1877,10 +1844,14 @@ update msg model =
             in
             case gitHubLink value of
                 Just (PullLink owner repo number) ->
-                    -- a pasted link to a pull request opens it
-                    ( { model | sourceForm = { f | open = Nothing } }
-                    , Nav.pushUrl model.key (Route.toString (InWorkspace (Pull { owner = owner, repo = repo, number = number }) defaultParams))
-                    )
+                    -- a pasted link to a pull request opens it, or compares with it
+                    if f.compare then
+                        update (ChooseCompare (CompareWith (Pull { owner = owner, repo = repo, number = number }))) { model | sourceForm = { f | open = Nothing } }
+
+                    else
+                        ( { model | sourceForm = { f | open = Nothing } }
+                        , Nav.pushUrl model.key (Route.toString (InWorkspace (Pull { owner = owner, repo = repo, number = number }) defaultParams))
+                        )
 
                 Just (RepoLink owner repo ref) ->
                     -- a pasted link fills all three
@@ -2004,13 +1975,29 @@ update msg model =
                 g =
                     { owner = String.trim f.owner, repo = String.trim f.repo, ref = String.trim f.ref }
             in
-            if g.owner == "" || g.repo == "" || g.ref == "" then
+            if f.compare then
+                if g.owner == "" || g.repo == "" || g.ref == "" then
+                    ( { model | compareError = Just "Fill in the owner, the repository and the ref to compare with." }, Cmd.none )
+
+                else
+                    update (ChooseCompare (CompareWith (GitHub g))) { model | sourceForm = { f | open = Nothing } }
+
+            else if g.owner == "" || g.repo == "" || g.ref == "" then
                 ( { model | error = Just "Fill in the owner, the repository and the ref to open from GitHub." }, Cmd.none )
 
             else
                 ( { model | sourceForm = { f | open = Nothing }, error = Nothing }
                 , Nav.pushUrl model.key (Route.toString (InWorkspace (GitHub g) defaultParams))
                 )
+
+        InCompareForm inner ->
+            -- Compare with's fields work as the start screen's: its form stands in for the
+            -- start screen's while the message is handled
+            let
+                swap m =
+                    { m | sourceForm = m.compareForm, compareForm = m.sourceForm }
+            in
+            update inner (swap model) |> Tuple.mapFirst swap
 
         OpenSignIn ->
             ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Nothing }) }, Cmd.none )
@@ -2721,24 +2708,30 @@ update msg model =
         ChooseCompare choice ->
             case choice of
                 CompareSource ->
-                    setParams True (\p -> { p | compare = Nothing }) { model | compareInput = Nothing, compareError = Nothing }
+                    setParams True (\p -> { p | compare = Nothing }) { model | compareOther = False, compareError = Nothing }
 
                 CompareWith other ->
-                    setParams True (\p -> { p | compare = Just other }) { model | compareInput = Nothing, compareError = Nothing }
+                    setParams True (\p -> { p | compare = Just other }) { model | compareOther = False, compareError = Nothing }
 
                 CompareOther ->
-                    ( { model | compareInput = Just "", compareError = Nothing }, Cmd.none )
+                    let
+                        f =
+                            model.compareForm
+                    in
+                    -- the fields start on what it is compared with, when that is on GitHub
+                    ( { model
+                        | compareOther = True
+                        , compareError = Nothing
+                        , compareForm =
+                            case Maybe.andThen .compare (currentParams model) of
+                                Just (GitHub g) ->
+                                    { f | owner = g.owner, repo = g.repo, ref = g.ref }
 
-        SetCompareInput value ->
-            ( { model | compareInput = Just value }, Cmd.none )
-
-        CompareWithInput ->
-            case Maybe.andThen (compareSourceOf model) model.compareInput of
-                Just other ->
-                    update (ChooseCompare (CompareWith other)) model
-
-                Nothing ->
-                    ( { model | compareError = Just "Give a branch, tag or commit of the taxonomy repository, owner:branch for a fork, #12 for a pull request, or a GitHub link." }, Cmd.none )
+                                _ ->
+                                    f
+                      }
+                    , Cmd.none
+                    )
 
         ToggleCompared i ->
             case model.compared of
@@ -2800,15 +2793,8 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        CopyLog ->
-            case model.changes of
-                Just c ->
-                    send (PDeliver "log")
-                        [ ( "tag", E.string "Copy" ), ( "text", E.string (changeLogMarkdown c.log) ) ]
-                        model
-
-                Nothing ->
-                    ( model, Cmd.none )
+        CopyLog log ->
+            send (PDeliver "log") [ ( "tag", E.string "Copy" ), ( "text", E.string (changeLogMarkdown log) ) ] model
 
 
 history : String -> Model -> ( Model, Cmd Msg )
@@ -4173,6 +4159,18 @@ pullsView model =
 {-| Opening from GitHub: owner, repository and ref, each with its suggestions -}
 sourceFormView : Model -> Element Msg
 sourceFormView model =
+    column [ spacing 10, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 } ]
+        [ el [ Font.size 16, Font.bold ] (text "From GitHub")
+        , sourceFields model "source" "Open"
+        , paragraph [ Font.color grey, Font.size 12 ]
+            [ text "Suggestions are the taxonomy repository, its forks and you, when signed in. Paste a link to a GitHub branch into any field to fill all three, or a link to a pull request to open it." ]
+        ]
+
+
+{-| The owner, repository and ref fields of model.sourceForm, with their suggestions, and
+the button that opens or compares; ids start with the prefix -}
+sourceFields : Model -> String -> String -> Element Msg
+sourceFields model prefix action =
     let
         f =
             model.sourceForm
@@ -4256,16 +4254,11 @@ sourceFormView model =
                     }
                 )
     in
-    column [ spacing 10, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 } ]
-        [ el [ Font.size 16, Font.bold ] (text "From GitHub")
-        , wrappedRow [ spacing 10 ]
-            [ field OwnerField "source-owner" "Owner" 170 f.owner
-            , field RepoField "source-repo" "Repository" 220 f.repo
-            , field RefField "source-ref" "Branch, tag or commit" 180 f.ref
-            , el [ alignBottom ] (primaryButton OpenGitHubSource "Open")
-            ]
-        , paragraph [ Font.color grey, Font.size 12 ]
-            [ text "Suggestions are the taxonomy repository, its forks and you, when signed in. Paste a link to a GitHub branch into any field to fill all three, or a link to a pull request to open it." ]
+    wrappedRow [ spacing 10 ]
+        [ field OwnerField (prefix ++ "-owner") "Owner" 170 f.owner
+        , field RepoField (prefix ++ "-repo") "Repository" 220 f.repo
+        , field RefField (prefix ++ "-ref") "Branch, tag or commit" 180 f.ref
+        , el [ alignBottom ] (primaryButton OpenGitHubSource action)
         ]
 
 
@@ -6730,14 +6723,14 @@ compareChooser model ws p =
                     []
 
         selected =
-            case ( model.compareInput, p.compare ) of
-                ( Just _, _ ) ->
+            case ( model.compareOther, p.compare ) of
+                ( True, _ ) ->
                     CompareOther
 
-                ( Nothing, Just c ) ->
+                ( False, Just c ) ->
                     CompareWith c
 
-                ( Nothing, Nothing ) ->
+                ( False, Nothing ) ->
                     CompareSource
     in
     column [ spacing 8, width fill ]
@@ -6750,20 +6743,16 @@ compareChooser model ws p =
                     :: List.map (\src -> Input.option (CompareWith src) (text (compareLabel model src))) others
                     ++ [ Input.option CompareOther (text "Another branch, tag, commit or pull request…") ]
             }
-        , case model.compareInput of
-            Just value ->
-                row [ spacing 8, width fill ]
-                    [ Input.text [ paddingXY 8 6, width (maximum 420 fill), htmlAttribute (Html.Attributes.id "compare-input"), htmlAttribute (Html.Attributes.autofocus True), onKey "Enter" CompareWithInput ]
-                        { onChange = SetCompareInput
-                        , text = value
-                        , placeholder = Just (Input.placeholder [] (text "feature/units, owner:branch, #12 or a GitHub link"))
-                        , label = Input.labelHidden "Branch, tag, commit or pull request"
-                        }
-                    , primaryButton CompareWithInput "Compare"
-                    ]
+        , if model.compareOther then
+            column [ spacing 6, width fill, paddingEach { top = 0, bottom = 0, left = 28, right = 0 } ]
+                [ Element.map InCompareForm
+                    (sourceFields { model | sourceForm = model.compareForm, compareForm = model.sourceForm } "compare" "Compare")
+                , paragraph [ Font.color grey, Font.size 12 ]
+                    [ text "Paste a link to a GitHub branch into any field to fill all three, or a link to a pull request to compare with it." ]
+                ]
 
-            Nothing ->
-                none
+          else
+            none
         ]
 
 
@@ -6813,7 +6802,8 @@ comparedView model ws other =
         title =
             compareTitle model other
     in
-    [ paragraph [ Font.color grey ]
+    [ fromTo ws.title title
+    , paragraph [ Font.color grey ]
         [ text ("The edits that would make " ++ ws.title ++ " match " ++ title ++ ". Untick the ones to leave out; the edits that need one go with it.") ]
     , case model.compareError of
         Just e ->
@@ -6836,7 +6826,9 @@ comparedView model ws other =
                                 List.length c.changes.edits - List.length model.unticked
                         in
                         [ section "Change log"
-                            [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.changes.log) ]
+                            [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.changes.log)
+                            , button [] (CopyLog c.changes.log) "Copy as Markdown"
+                            ]
                         , section ("Edits (" ++ String.fromInt (List.length c.changes.edits) ++ ")")
                             [ row [ spacing 12 ]
                                 [ if ticked == 0 then
@@ -6880,10 +6872,31 @@ comparedView model ws other =
            )
 
 
+{-| Which way a list of edits goes: what it starts from, and what applying them all gives.
+Its own changes run from its source to the workspace; a comparison from the workspace to
+the other side, since those are the edits Bring in applies here. -}
+fromTo : String -> String -> Element Msg
+fromTo from to =
+    paragraph [ Font.size 15, htmlAttribute (Html.Attributes.id "diff-direction") ]
+        [ el [ Font.color grey ] (text "From ")
+        , el [ Font.bold ] (text from)
+        , el [ Font.color grey ] (text " → to ")
+        , el [ Font.bold ] (text to)
+        ]
+
+
 {-| The workspace's own changes, since it was opened -}
 ownChangesView : Model -> Workspace -> List (Element Msg)
 ownChangesView model ws =
-    [ paragraph [ Font.color grey ] [ text ("Since " ++ ws.title ++ " was opened.") ]
+    [ fromTo
+        (case ( ws.pull, ws.baseUnreadable ) of
+            ( Just pr, False ) ->
+                "where its branch left " ++ pr.baseRef
+
+            _ ->
+                "where it was opened"
+        )
+        ws.title
     , case model.changesError of
         Just e ->
             paragraph [ Font.color red ] [ text e ]
@@ -6902,7 +6915,7 @@ ownChangesView model ws =
                     else
                         [ section "Change log"
                             [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.log)
-                            , button [] CopyLog "Copy as Markdown"
+                            , button [] (CopyLog c.log) "Copy as Markdown"
                             ]
                         , section ("Edits (" ++ String.fromInt (List.length c.edits) ++ ")")
                             [ case model.confirmRevert of
