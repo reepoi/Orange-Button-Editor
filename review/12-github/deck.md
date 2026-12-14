@@ -4,8 +4,8 @@
 
 @code bridge/github.cljs::taxonomy-repo
 
-The taxonomy repository is where main opens from and pull requests are opened
-against. It is set at build time, and defaults to a fork while saving is tested.
+The taxonomy repository is where main opens from, and where pull requests are
+listed from and opened against. It is set at build time, and defaults to a fork while saving is tested.
 
 @code bridge/github.cljs::sign-in!
 
@@ -20,24 +20,33 @@ says what to do about it: a refused token, a missing file, a rate limit.
 
 @code src/Main.elm::update.OpenSave
 
-Save asks to sign in first, then goes on to the save form.
+Save asks to sign in first, then goes on to the save form; so do opening,
+reviewing and merging a pull request.
 
 ## Opening a branch {#open}
 
 @code src/Route.elm::gitHubSource
 
-`/gh/{owner}/{repo}/tree/{ref}` names a branch, tag or commit. A ref can hold
-slashes, so it is the rest of the path, read by hand.
+`/gh/{owner}/{repo}/tree/{ref}` names a branch, tag or commit, and
+`/gh/{owner}/{repo}/pull/{n}` a pull request. A ref can hold slashes, so it is
+the rest of the path, read by hand.
 
 @code bridge/github.cljs::open-text
 
 The ref is resolved to its commit first, and the file read at that commit, so a
-save builds on exactly what was opened. The YAML is read if the branch has it,
-else the JSON it was converted from.
+save builds on exactly what was opened. A branch answers with its commit; a tag
+or commit is asked for by name. The workspace learns whether it is on a branch,
+which a save can commit to, unless that is the taxonomy repository's default
+branch, which changes only through pull requests.
+
+@code bridge/github.cljs::read-at
+
+The YAML is read if the commit has it, else the JSON it was converted from.
 
 @code bridge/bridge.cljs::source-text
 
-The workspace keeps the repository and commit it came from.
+The workspace keeps the repository and commit it came from, and the branch it
+is on.
 
 @code src/Main.elm::sourceFormView
 
@@ -60,43 +69,97 @@ sixty an hour.
 
 @code src/Main.elm::gitHubLink
 
-A link to a branch pasted into any field fills all three.
+A link to a branch pasted into any field fills all three; a link to a pull
+request opens it.
 
 @code src/Main.elm::gitHubTitle
 
 The tab is titled with the branch, or owner:branch for a fork.
 
-## Saving as a pull request {#save}
+## Saving to a branch {#save}
 
 @code bridge/github.cljs::save!
 
+Saving commits and opens no pull request. A workspace on a branch commits onto
+it, or onto a new branch if the person chooses; any other workspace onto a new
+branch. Someone with write access makes the branch in the taxonomy repository;
+anyone else in their fork. Committing onto a branch moves it only forward, so a
+branch someone else pushed to since is refused, not overwritten.
+
+@code bridge/github.cljs::commit-file
+
 The export is committed as Master-OB-OpenAPI.yaml, beside any JSON, through the
-Git Data API: a blob, a tree on the base commit's tree, a commit, and the new
-branch. Someone with write access saves to a branch of the taxonomy repository;
-anyone else to their fork.
+Git Data API: a blob, a tree on the parent's tree, and a commit.
 
 @code bridge/github.cljs::fork-of
 
 A fork is made if there is none. GitHub makes it in the background, so the
 editor waits until it answers.
 
-@code bridge/bridge.cljs::pull-request-body
-
-The pull request's description is the change log, as the Changes view shows it.
-
 @code src/Main.elm::stamp
 
 The branch name defaults to the time, so it is unlikely to be taken; a taken one
-is refused before a pull request is opened.
+is refused.
+
+@code bridge/bridge.cljs::saved!
+
+After a save the commit is the workspace's saved state: nothing is left to save,
+and the next save builds on it.
+
+@code src/Main.elm::moveWorkspace
+
+A workspace is known by its source, so a save to a new branch moves it there:
+its tab, its URL and its name in the bridge.
+
+## Pull requests {#pulls}
+
+@code bridge/bridge.cljs::open-pull!
+
+Open a pull request, offered after a save and on a branch with nothing to save,
+asks only for a title. The description is the change log since the branch left
+the taxonomy repository's default branch. The workspace then becomes the pull
+request's.
+
+@code bridge/github.cljs::open-pull
+
+A pull request opens at its head commit. Its changes are measured from the
+merge base, where its branch left the base, as GitHub's own diff is, so the
+Changes view shows the whole pull request. A base with no taxonomy the editor
+reads leaves them measured from the head.
+
+@code bridge/bridge.cljs::changes
+
+So a pull request's workspace has two counts: its changes since the base, and
+what is not yet saved, which Save and the warning on closing go by.
+
+@code src/Main.elm::pullBar
+
+The bar shows the pull request's state and whether it can be merged. Approve
+and Request changes send a review; they are not offered on one's own pull
+request. Merge shows only to someone who can push, when GitHub says it can be
+merged.
+
+@code bridge/github.cljs::merge!
+
+Merge names the head commit the workspace shows, so a branch that moved on is
+not merged unseen. GitHub enforces branch protection, required reviews and
+checks, and its reason is shown when it refuses.
+
+@code src/Main.elm::pullsView
+
+The start screen lists the taxonomy repository's open pull requests; a click
+opens one.
 
 # Tests
 
 ## A fake GitHub {#tests}
 
 <!-- at e2e/github.spec.mjs from "async function gitHub" until "const sent =" -->
-@code e2e/github.spec.mjs:31-93
+@code e2e/github.spec.mjs:50-154
 
 The browser tests answer for api.github.com in the page and record what the
-editor sent, so they never call GitHub: opening main from its JSON, a refused
-token, a taken branch, saving with write access and through a fork, signing out,
-and a branch still in the format from before the YAML conversion.
+editor sent, so they never call GitHub. Commits remember the file they hold, so
+a pull request opens from what was saved: opening main from its JSON, a refused
+token, a taken branch, saving to a new branch and onto one, a branch that moved
+on, opening, merging and reviewing pull requests, saving through a fork,
+signing out, and a branch still in the format from before the YAML conversion.

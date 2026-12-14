@@ -5,8 +5,8 @@
   Elm: a reload signs out.")
 
 (def taxonomy-repo
-  "owner/name of the taxonomy repository: where main is opened from and pull requests are
-  opened against. Set at build time with VITE_TAXONOMY_REPO."
+  "owner/name of the taxonomy repository: where main is opened from, pull requests are listed
+  from and opened against. Set at build time with VITE_TAXONOMY_REPO."
   (or (.. js/import.meta -env -VITE_TAXONOMY_REPO) "reepoi/Orange-Button-Taxonomy"))
 
 (def taxonomy-file
@@ -31,6 +31,10 @@
            (.endsWith path "/forks")
            (str "To make a fork, a fine-grained token needs Administration set to Read and write" on
                 ", and Contents to Read-only; or make the fork on GitHub first, and give the token access to it.")
+           (.endsWith path "/merge")
+           (str "To merge, a fine-grained token needs Contents and Pull requests set to Read and write" on ".")
+           (.endsWith path "/reviews")
+           (str "To review, a fine-grained token needs Pull requests set to Read and write" on ".")
            (.includes path "/pulls")
            (str "To open a pull request, a fine-grained token needs Pull requests set to Read and write" on ".")
            (and (not= "GET" method) (or (.includes path "/git/") (.includes path "/contents/")))
@@ -51,6 +55,8 @@
       (= 403 status) (str "The token is not allowed to do this (" method " " path ": " said "). "
                           (needed-permission method path))
       (= 404 status) (str "GitHub has nothing at " path ", or the token cannot see it.")
+      (= 405 status) (str "GitHub would not merge it: " said)
+      (= 409 status) (str "GitHub refused it: " said " Someone may have pushed to the branch since it was opened.")
       (= 422 status) (str "GitHub refused it: " said
                           (if-let [errors (some-> body .-errors)]
                             (str " " (.join (.map errors #(or (.-message %) (.-code %) "")) " "))
@@ -95,23 +101,104 @@
   (aset session "token" nil)
   (aset session "login" nil))
 
+(defn- sleep [ms] (js/Promise. (fn [resolve] (js/setTimeout resolve ms))))
+
 (defn- enc [ref] (.join (.map (.split ref "/") js/encodeURIComponent) "/"))
 
+(defn- not-found [e] (if (= 404 (.-status e)) nil (throw e)))
+
+(defn ^:async read-at
+  "{:text :path} of the taxonomy at a commit: the YAML, else the JSON it was converted from;
+  nil when there is neither"
+  [repo sha]
+  (loop [paths read-paths]
+    (when (seq paths)
+      (let [path (first paths)
+            text (try (js-await (request "GET" (str "/repos/" repo "/contents/" path "?ref=" sha) nil "application/vnd.github.raw"))
+                      (catch :default e (not-found e)))]
+        (if text {:text text :path path} (recur (rest paths)))))))
+
 (defn ^:async open-text
-  "The taxonomy at a branch, tag or commit: {:text :sha :path}. The ref is resolved to its
-  commit first, so the text and the commit a save builds on agree."
+  "The taxonomy at a branch, tag or commit: {:text :sha :path :branch}. The ref is resolved to
+  its commit first, so the text and the commit a save builds on agree. :branch is the ref when
+  it names a branch, which a save can then commit to, and :default whether it is the taxonomy
+  repository's default branch, which changes only through pull requests."
   [owner repo ref]
-  (let [base (str "/repos/" owner "/" repo)
-        sha (.trim (js-await (request "GET" (str base "/commits/" (enc ref)) nil "application/vnd.github.sha")))]
-    (loop [paths read-paths]
-      (if (empty? paths)
-        (throw (js/Error. (str owner "/" repo " has no " (.join read-paths " or ") " at " ref ".")))
-        (let [path (first paths)
-              text (try (js-await (request "GET" (str base "/contents/" path "?ref=" sha) nil "application/vnd.github.raw"))
-                        (catch :default e (if (= 404 (.-status e)) nil (throw e))))]
-          (if text
-            {:text text :sha sha :path path}
-            (recur (rest paths))))))))
+  (let [full (str owner "/" repo)
+        base (str "/repos/" full)
+        branch (try (js-await (request "GET" (str base "/branches/" (enc ref))))
+                    (catch :default e (not-found e)))
+        sha (if branch
+              (.. branch -commit -sha)
+              (.trim (js-await (request "GET" (str base "/commits/" (enc ref)) nil "application/vnd.github.sha"))))
+        found (js-await (read-at full sha))]
+    (when-not found
+      (throw (js/Error. (str full " has no " (.join read-paths " or ") " at " ref "."))))
+    (assoc found :sha sha :branch (when branch ref)
+           :default (and (some? branch) (= full taxonomy-repo)
+                         (= ref (.-default_branch (js-await (request "GET" base))))))))
+
+(defn- pull-info
+  "What the pull request bar shows, from GitHub's pull request and, when signed in, whether
+  the person can push to its repository"
+  [repo pr can-push]
+  {:repo repo
+   :number (.-number pr)
+   :title (.-title pr)
+   :url (.-html_url pr)
+   :author (or (some-> pr .-user .-login) "")
+   :state (cond (.-merged pr) "merged" (= "closed" (.-state pr)) "closed" (.-draft pr) "draft" :else "open")
+   :mergeable (.-mergeable pr)
+   :mergeableState (or (.-mergeable_state pr) "")
+   :canMerge (boolean can-push)
+   :baseRef (.. pr -base -ref)
+   :headRepo (or (some-> pr .-head .-repo .-full_name) "")
+   :headRef (.. pr -head -ref)
+   :headSha (.. pr -head -sha)})
+
+(defn ^:async can-push? [repo]
+  (when (.-login session)
+    (boolean (some-> (js-await (request "GET" (str "/repos/" repo))) .-permissions .-push))))
+
+(defn ^:async pull
+  "The pull request bar's facts about pull request number in repo. GitHub works out whether
+  it can be merged in the background, so when it has not yet this asks once more."
+  [repo number]
+  (let [path (str "/repos/" repo "/pulls/" number)
+        pr (js-await (request "GET" path))
+        pr (if (and (nil? (.-mergeable pr)) (= "open" (.-state pr)))
+             (do (js-await (sleep 1500)) (js-await (request "GET" path)))
+             pr)]
+    (pull-info repo pr (js-await (can-push? repo)))))
+
+(defn ^:async merge-base
+  "The commit a branch left base-ref of repo at, and the taxonomy there ({:sha :text}, :text nil
+  when that commit holds no taxonomy). It is what a pull request's changes are measured from."
+  [repo base-ref head]
+  (let [cmp (js-await (request "GET" (str "/repos/" repo "/compare/" (enc base-ref) "..." head)))
+        sha (.. cmp -merge_base_commit -sha)]
+    {:sha sha :text (:text (js-await (read-at repo sha)))}))
+
+(defn ^:async open-pull
+  "Pull request number of owner/repo, to open as a workspace: its head's taxonomy {:text :sha
+  :path}, the taxonomy at the commit its branch left the base at (:baseText, nil when there is
+  none), the branch a save commits to and the bar's facts"
+  [owner repo number]
+  (let [full (str owner "/" repo)
+        info (js-await (pull full number))
+        head (:headSha info)
+        found (or (js-await (read-at full head))
+                  (throw (js/Error. (str "Pull request #" number " has no " (.join read-paths " or ") "."))))
+        base (js-await (merge-base full (:baseRef info) head))]
+    (assoc found :sha head :baseText (:text base) :pull info
+           :branch (when (seq (:headRepo info)) {:repo (:headRepo info) :name (:headRef info)}))))
+
+(defn ^:async pulls
+  "The taxonomy repository's open pull requests, newest first: the first hundred"
+  []
+  (mapv (fn [p] {:number (.-number p) :title (.-title p) :author (or (some-> p .-user .-login) "")
+                 :head (or (some-> p .-head .-label) "") :draft (boolean (.-draft p))})
+        (js-await (request "GET" (str "/repos/" taxonomy-repo "/pulls?state=open&per_page=100")))))
 
 (defn ^:async forks
   "The taxonomy repository's forks, for the start screen's suggestions: [{:owner :repo
@@ -137,8 +224,6 @@
     {:branches (vec (cons default (remove #(= default %) branches)))
      :tags tags}))
 
-(defn- sleep [ms] (js/Promise. (fn [resolve] (js/setTimeout resolve ms))))
-
 (defn ^:async fork-of
   "The signed-in user's fork of the taxonomy repository, made if there is none. GitHub makes
   a fork in the background, so this waits until it answers."
@@ -161,37 +246,87 @@
 
       :else (throw (js/Error. (str mine " exists but is not a fork of " taxonomy-repo "."))))))
 
-(defn ^:async save!
-  "Commits text as the taxonomy file on a new branch and opens a pull request against the
-  taxonomy repository's default branch (design doc, GitHub integration, Save as a pull
-  request). Someone with write access saves to a branch there; anyone else to their fork.
-  from is the workspace's own commit {:repo :sha} when it was opened from GitHub: the branch
-  starts there, so the commit changes only what the workspace changed. Otherwise it starts
-  from the default branch as it is now."
-  [{:keys [text branch title body from]}]
-  (let [login (or (.-login session) (throw (js/Error. "Sign in to GitHub to save.")))
-        taxo (js-await (request "GET" (str "/repos/" taxonomy-repo)))
-        default (.-default_branch taxo)
-        target (if (some-> taxo .-permissions .-push) taxonomy-repo (js-await (fork-of login)))
-        base-sha (if (and from (contains? #{taxonomy-repo target} (:repo from)))
-                   (:sha from)
-                   (.trim (js-await (request "GET" (str "/repos/" taxonomy-repo "/commits/" (enc default)) nil
-                                             "application/vnd.github.sha"))))
-        git (str "/repos/" target "/git")
-        base-commit (js-await (request "GET" (str git "/commits/" base-sha)))
+(defn ^:async commit-file
+  "A commit of text as the taxonomy file on parent in repo, through the Git Data API: a blob,
+  a tree on the parent's tree and the commit. Its sha."
+  [repo parent text message]
+  (let [git (str "/repos/" repo "/git")
+        base-commit (js-await (request "GET" (str git "/commits/" parent)))
         blob (js-await (request "POST" (str git "/blobs") #js {:content text :encoding "utf-8"}))
         tree (js-await (request "POST" (str git "/trees")
                                 #js {:base_tree (.. base-commit -tree -sha)
-                                     :tree #js [#js {:path taxonomy-file :mode "100644" :type "blob" :sha (.-sha blob)}]}))
-        commit (js-await (request "POST" (str git "/commits")
-                                  #js {:message title :tree (.-sha tree) :parents #js [base-sha]}))
-        _ (try (js-await (request "POST" (str git "/refs") #js {:ref (str "refs/heads/" branch) :sha (.-sha commit)}))
-               (catch :default e
-                 (throw (if (= 422 (.-status e))
-                          (js/Error. (str "A branch named " branch " already exists in " target ". Choose another name."))
+                                     :tree #js [#js {:path taxonomy-file :mode "100644" :type "blob" :sha (.-sha blob)}]}))]
+    (.-sha (js-await (request "POST" (str git "/commits") #js {:message message :tree (.-sha tree) :parents #js [parent]})))))
+
+(defn- tree-url [repo branch] (str "https://github.com/" repo "/tree/" branch))
+
+(defn ^:async save!
+  "Commits text as the taxonomy file (design doc, GitHub integration, Saving). Saving opens no
+  pull request: that is a step of its own.
+  onto {:repo :branch}: a commit on that branch, whose parent is from's commit, the one the
+  workspace was opened from or last saved as. If the branch has moved on since, GitHub
+  refuses, so no one's commits are lost.
+  Otherwise a new branch: someone with write access to the taxonomy repository makes it
+  there, anyone else in their fork. It starts at from's commit when that is in the same
+  repository, so the commit changes only what the workspace changed; else at the taxonomy
+  repository's default branch as it is now.
+  {:repo :branch :sha :url}"
+  [{:keys [text branch message from onto]}]
+  (when-not (.-login session) (throw (js/Error. "Sign in to GitHub to save.")))
+  (if onto
+    (let [{:keys [repo]} onto
+          name (:branch onto)
+          sha (js-await (commit-file repo (:sha from) text message))]
+      (try (js-await (request "PATCH" (str "/repos/" repo "/git/refs/heads/" (enc name)) #js {:sha sha :force false}))
+           (catch :default e
+             (throw (if (= 422 (.-status e))
+                          (js/Error. (str name " in " repo " has commits this workspace does not have. Save to a new branch instead, or open "
+                                          name " again to work on top of them."))
                           e))))
-        pull (js-await (request "POST" (str "/repos/" taxonomy-repo "/pulls")
-                                #js {:title title :body body :base default
-                                     :head (if (= target taxonomy-repo) branch (str login ":" branch))
-                                     :maintainer_can_modify true}))]
-    {:url (.-html_url pull) :number (.-number pull) :repo target :branch branch}))
+      {:repo repo :branch name :sha sha :url (tree-url repo name)})
+    (let [login (.-login session)
+          taxo (js-await (request "GET" (str "/repos/" taxonomy-repo)))
+          target (if (some-> taxo .-permissions .-push) taxonomy-repo (js-await (fork-of login)))
+          parent (if (and from (contains? #{taxonomy-repo target} (:repo from)))
+                   (:sha from)
+                   (.trim (js-await (request "GET" (str "/repos/" taxonomy-repo "/commits/" (enc (.-default_branch taxo))) nil
+                                             "application/vnd.github.sha"))))
+          sha (js-await (commit-file target parent text message))]
+      (try (js-await (request "POST" (str "/repos/" target "/git/refs") #js {:ref (str "refs/heads/" branch) :sha sha}))
+           (catch :default e
+             (throw (if (= 422 (.-status e))
+                      (js/Error. (str "A branch named " branch " already exists in " target ". Choose another name."))
+                      e))))
+      {:repo target :branch branch :sha sha :url (tree-url target branch)})))
+
+(defn ^:async pull-base
+  "Where a pull request from branch of repo would go, and what its changes would be measured
+  from: the taxonomy repository's default branch, and the merge base with it"
+  [repo branch]
+  (let [default (.-default_branch (js-await (request "GET" (str "/repos/" taxonomy-repo))))
+        head (if (= repo taxonomy-repo) (enc branch) (str (first (.split repo "/")) ":" (enc branch)))]
+    (assoc (js-await (merge-base taxonomy-repo default head)) :base default)))
+
+(defn ^:async open-pull!
+  "Opens a pull request from branch of repo against base of the taxonomy repository, and
+  returns the bar's facts about it"
+  [{:keys [repo branch base title body]}]
+  (let [pr (js-await (request "POST" (str "/repos/" taxonomy-repo "/pulls")
+                              #js {:title title :body body :base base
+                                   :head (if (= repo taxonomy-repo) branch (str (first (.split repo "/")) ":" branch))
+                                   :maintainer_can_modify true}))]
+    (js-await (pull taxonomy-repo (.-number pr)))))
+
+(defn ^:async review!
+  "A review of pull request number: APPROVE or REQUEST_CHANGES, with a comment or not"
+  [repo number event body]
+  (js-await (request "POST" (str "/repos/" repo "/pulls/" number "/reviews")
+                     (if (seq body) #js {:event event :body body} #js {:event event})))
+  (js-await (pull repo number)))
+
+(defn ^:async merge!
+  "Merges pull request number, provided its head is still sha, the commit the workspace
+  shows; GitHub enforces branch protection, and its reason is shown when it refuses"
+  [repo number sha]
+  (js-await (request "PUT" (str "/repos/" repo "/pulls/" number "/merge") #js {:sha sha :merge_method "merge"}))
+  (js-await (pull repo number)))

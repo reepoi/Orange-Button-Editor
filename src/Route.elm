@@ -19,12 +19,14 @@ type Route
 
 
 {-| Where a workspace's file came from: the file bundled with the app, a file read from disk,
-or a branch, tag or commit of a GitHub repository (design doc, Workspace UI, Navigation)
+a branch, tag or commit of a GitHub repository, or a pull request's head (design doc,
+Workspace UI, Navigation)
 -}
 type Source
     = Bundled
     | Local Int
     | GitHub { owner : String, repo : String, ref : String }
+    | Pull { owner : String, repo : String, number : Int }
 
 
 type Tab
@@ -54,6 +56,9 @@ dbName source =
 
         GitHub g ->
             "gh:" ++ g.owner ++ "/" ++ g.repo ++ "@" ++ g.ref
+
+        Pull g ->
+            "gh:" ++ g.owner ++ "/" ++ g.repo ++ "#" ++ String.fromInt g.number
 
 
 tabs : List ( String, Tab )
@@ -92,10 +97,17 @@ fromUrl url =
                 |> Maybe.withDefault NotFound
 
 
-{-| /gh/{owner}/{repo}/tree/{ref}, where the ref is the rest of the path -}
+{-| /gh/{owner}/{repo}/tree/{ref}, where the ref is the rest of the path, and
+/gh/{owner}/{repo}/pull/{n} -}
 gitHubSource : String -> Maybe Source
 gitHubSource path =
     case List.filter ((/=) "") (String.split "/" path) of
+        [ "gh", owner, repo, "pull", n ] ->
+            Maybe.map3 (\o r num -> Pull { owner = o, repo = r, number = num })
+                (Url.percentDecode owner)
+                (Url.percentDecode repo)
+                (String.toInt n)
+
         "gh" :: owner :: repo :: "tree" :: (_ :: _ as ref) ->
             Maybe.map3 (\o r f -> GitHub { owner = o, repo = r, ref = f })
                 (Url.percentDecode owner)
@@ -127,6 +139,9 @@ toString route =
 
                         GitHub g ->
                             [ "gh", g.owner, g.repo, "tree" ] ++ String.split "/" g.ref
+
+                        Pull g ->
+                            [ "gh", g.owner, g.repo, "pull", String.fromInt g.number ]
 
                 tabName =
                     tabs |> List.filter (\( _, t ) -> t == p.tab) |> List.map Tuple.first |> List.head

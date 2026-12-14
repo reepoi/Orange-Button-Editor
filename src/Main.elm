@@ -58,8 +58,60 @@ type alias Workspace =
     , redo : Int
     , changed : List String
     , changeCount : Int
+    , unsaved : Int
     , origin : Maybe { commit : String, path : String }
+    , branch : Maybe { repo : String, branch : String }
+    , pull : Maybe PullInfo
+    , baseUnreadable : Bool
     }
+
+
+{-| A pull request, as its bar shows it (design doc, GitHub integration, Pull requests).
+mergeable is Nothing while GitHub is still working it out. canMerge is whether the person
+signed in can push to the repository, which merging needs. -}
+type alias PullInfo =
+    { repo : String
+    , number : Int
+    , title : String
+    , url : String
+    , author : String
+    , state : String
+    , mergeable : Maybe Bool
+    , mergeableState : String
+    , canMerge : Bool
+    , baseRef : String
+    , headRepo : String
+    , headRef : String
+    , headSha : String
+    }
+
+
+pullInfoDecoder : D.Decoder PullInfo
+pullInfoDecoder =
+    D.succeed PullInfo
+        |> andMap (D.field "repo" D.string)
+        |> andMap (D.field "number" D.int)
+        |> andMap (D.field "title" D.string)
+        |> andMap (D.field "url" D.string)
+        |> andMap (D.field "author" D.string)
+        |> andMap (D.field "state" D.string)
+        |> andMap (D.field "mergeable" (D.nullable D.bool))
+        |> andMap (D.field "mergeableState" D.string)
+        |> andMap (D.field "canMerge" D.bool)
+        |> andMap (D.field "baseRef" D.string)
+        |> andMap (D.field "headRepo" D.string)
+        |> andMap (D.field "headRef" D.string)
+        |> andMap (D.field "headSha" D.string)
+
+
+andMap : D.Decoder a -> D.Decoder (a -> b) -> D.Decoder b
+andMap =
+    D.map2 (|>)
+
+
+{-| An open pull request of the taxonomy repository, as the start screen lists it -}
+type alias PullSummary =
+    { number : Int, title : String, author : String, head : String, draft : Bool }
 
 
 {-| A workspace's changes since it was opened (design doc, Diff): the edits, the indexes of
@@ -98,6 +150,11 @@ type Purpose
     | PSave
     | PForks
     | PRefs String
+    | PRename
+    | POpenPull
+    | PPull String
+    | PPullAction
+    | PPulls
 
 
 {-| What to do once an edit is applied, or where to show why it was not -}
@@ -197,18 +254,24 @@ type Dialog
     = RenameDialog { name : String, text : String, users : Maybe (List T.User), error : Maybe String }
     | DeleteDialog { name : String, users : Maybe (List T.User), error : Maybe String }
     | CloseWorkspaceDialog { db : String, title : String, changes : Int }
-    | SignInDialog { token : String, error : Maybe String, checking : Bool, thenSave : Bool }
+    | SignInDialog { token : String, error : Maybe String, checking : Bool, andThen : Maybe Msg }
     | SaveDialog SaveForm
+    | PullDialog { title : String, opening : Bool, error : Maybe String }
+    | ReviewDialog { event : String, body : String, sending : Bool, error : Maybe String }
+    | MergeDialog { sending : Bool, error : Maybe String }
     | NewDialog NewSchema
 
 
-{-| Saving a workspace to GitHub as a pull request (design doc, GitHub integration) -}
+{-| Saving a workspace to GitHub: a commit on the branch it is on (onto), or on a new branch
+(design doc, GitHub integration, Saving). No pull request is opened; that is a step of its
+own. -}
 type alias SaveForm =
-    { branch : String
-    , title : String
+    { onto : Bool
+    , branch : String
+    , message : String
     , saving : Bool
     , error : Maybe String
-    , saved : Maybe { url : String, number : Int, repo : String, branch : String }
+    , saved : Maybe { repo : String, branch : String, url : String }
     }
 
 
@@ -345,6 +408,7 @@ type alias Model =
     , sourceForm : SourceForm
     , forks : Maybe (List Fork)
     , refs : Dict String { branches : List String, tags : List String }
+    , pulls : Maybe (Result String (List PullSummary))
     }
 
 
@@ -424,6 +488,7 @@ init flags url key =
                     { owner = "", repo = "", ref = "main", open = Nothing, typed = False, index = 0 }
         , forks = Nothing
         , refs = Dict.empty
+        , pulls = Nothing
         }
 
 
@@ -671,9 +736,14 @@ uniqueBy key xs =
         |> List.reverse
 
 
-{-| owner, repository and maybe a ref, from a link to a repository on GitHub, as people share
-branches: https://github.com/{owner}/{repo}, with /tree/{ref} or not -}
-gitHubLink : String -> Maybe ( String, String, Maybe String )
+{-| What a link to GitHub names, as people share branches and pull requests:
+https://github.com/{owner}/{repo}, with /tree/{ref} or not, or /pull/{n} -}
+type GitHubLink
+    = RepoLink String String (Maybe String)
+    | PullLink String String Int
+
+
+gitHubLink : String -> Maybe GitHubLink
 gitHubLink text =
     let
         bare =
@@ -695,10 +765,18 @@ gitHubLink text =
                 in
                 case rest of
                     "tree" :: (_ :: _ as ref) ->
-                        Just ( owner, name, Just (String.join "/" ref) )
+                        Just (RepoLink owner name (Just (String.join "/" ref)))
+
+                    "pull" :: n :: _ ->
+                        case String.toInt n of
+                            Just number ->
+                                Just (PullLink owner name number)
+
+                            Nothing ->
+                                Just (RepoLink owner name Nothing)
 
                     _ ->
-                        Just ( owner, name, Nothing )
+                        Just (RepoLink owner name Nothing)
 
             _ ->
                 Nothing
@@ -769,6 +847,19 @@ sourceTitle model source =
     case source of
         GitHub g ->
             gitHubTitle model g
+
+        Pull g ->
+            (if g.owner ++ "/" ++ g.repo == model.taxonomyRepo then
+                ""
+
+             else
+                g.owner ++ "/" ++ g.repo
+            )
+                ++ "#"
+                ++ String.fromInt g.number
+
+        Bundled ->
+            "Master-OB-OpenAPI.yaml"
 
         _ ->
             ""
@@ -1332,6 +1423,16 @@ sync old model =
                                 (E.object [ ( "kind", E.string "github" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "ref", E.string g.ref ) ])
                                 model
 
+                    Pull g ->
+                        if isOpeningSource source model then
+                            ( model, Cmd.none )
+
+                        else
+                            openSource source
+                                (sourceTitle model source)
+                                (E.object [ ( "kind", E.string "pull" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "number", E.int g.number ) ])
+                                model
+
             else
                 ( if oldP == Nothing then
                     { model | trail = [] }
@@ -1374,6 +1475,87 @@ sync old model =
                             else
                                 ( m, Cmd.none )
                         )
+
+        Home ->
+            loadPulls model
+
+        _ ->
+            ( model, Cmd.none )
+
+
+{-| The taxonomy repository's open pull requests, for the start screen: asked for once a
+page load -}
+loadPulls : Model -> ( Model, Cmd Msg )
+loadPulls model =
+    if model.pulls /= Nothing || List.member PPulls (Dict.values model.pending) then
+        ( model, Cmd.none )
+
+    else
+        send PPulls [ ( "tag", E.string "Pulls" ) ] model
+
+
+{-| Gives a workspace a new source, which a save to a new branch or a new pull request does:
+it is known by its source, here and in the bridge, and the URL follows when it is the open
+one. A workspace already open from that source is closed first. Its changes are counted
+again after, once the bridge knows it by its new name. -}
+moveWorkspace : String -> Source -> Model -> ( Model, Cmd Msg )
+moveWorkspace db source model =
+    let
+        to =
+            Route.dbName source
+    in
+    case Dict.get db model.workspaces of
+        Nothing ->
+            ( model, Cmd.none )
+
+        Just ws ->
+            if to == db then
+                requestChanges model
+
+            else
+                (if Dict.member to model.workspaces then
+                    send PClose [ ( "tag", E.string "Close" ), ( "db", E.string to ) ] { model | workspaces = Dict.remove to model.workspaces }
+
+                 else
+                    ( model, Cmd.none )
+                )
+                    |> andThen
+                        (send PRename [ ( "tag", E.string "Rename" ), ( "db", E.string db ), ( "to", E.string to ) ])
+                    |> andThen
+                        (\m ->
+                            let
+                                moved =
+                                    { m
+                                        | workspaces =
+                                            Dict.insert to
+                                                { ws | source = source, title = sourceTitle m source }
+                                                (Dict.remove db m.workspaces)
+                                    }
+                            in
+                            case m.route of
+                                InWorkspace s p ->
+                                    if Route.dbName s == db then
+                                        -- the route changes at once, so answers on their way find
+                                        -- the workspace, and the URL change after reloads nothing
+                                        ( { moved | route = InWorkspace source p }
+                                        , Nav.replaceUrl m.key (Route.toString (InWorkspace source p))
+                                        )
+
+                                    else
+                                        ( moved, Cmd.none )
+
+                                _ ->
+                                    ( moved, Cmd.none )
+                        )
+
+
+{-| The pull request bar's facts, asked for again: after signing in, which tells whether
+one can merge, and on Refresh -}
+refreshPull : Model -> ( Model, Cmd Msg )
+refreshPull model =
+    case ( currentDb model, currentWorkspace model |> Maybe.andThen .pull ) of
+        ( Just db, Just pr ) ->
+            send (PPull db) [ ( "tag", E.string "Pull" ), ( "repo", E.string pr.repo ), ( "number", E.int pr.number ) ] model
 
         _ ->
             ( model, Cmd.none )
@@ -1426,9 +1608,19 @@ type Msg
     | SignOut
     | OpenSave
     | SaveFormAt Time.Posix
+    | SetSaveOnto Bool
     | SetSaveBranch String
-    | SetSaveTitle String
+    | SetSaveMessage String
     | SaveToGitHub
+    | OpenPullDialog String
+    | SetPullTitle String
+    | CreatePull
+    | RefreshPull
+    | OpenReview String
+    | SetReviewBody String
+    | SubmitReview
+    | OpenMerge
+    | MergePull
     | FilePicked File
     | FileRead String String
     | SearchChanged String
@@ -1520,7 +1712,13 @@ update msg model =
                     model.sourceForm
             in
             case gitHubLink value of
-                Just ( owner, repo, ref ) ->
+                Just (PullLink owner repo number) ->
+                    -- a pasted link to a pull request opens it
+                    ( { model | sourceForm = { f | open = Nothing } }
+                    , Nav.pushUrl model.key (Route.toString (InWorkspace (Pull { owner = owner, repo = repo, number = number }) defaultParams))
+                    )
+
+                Just (RepoLink owner repo ref) ->
                     -- a pasted link fills all three
                     ( { model
                         | sourceForm =
@@ -1651,7 +1849,7 @@ update msg model =
                 )
 
         OpenSignIn ->
-            ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, thenSave = False }) }, Cmd.none )
+            ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Nothing }) }, Cmd.none )
 
         SetToken token ->
             case model.dialog of
@@ -1680,7 +1878,7 @@ update msg model =
 
         OpenSave ->
             if model.gitHub == Nothing then
-                ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, thenSave = True }) }, Cmd.none )
+                ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Just OpenSave }) }, Cmd.none )
 
             else
                 ( model, Task.perform SaveFormAt Time.now )
@@ -1690,8 +1888,9 @@ update msg model =
                 | dialog =
                     Just
                         (SaveDialog
-                            { branch = "taxonomy-edits-" ++ stamp now
-                            , title =
+                            { onto = (currentWorkspace model |> Maybe.andThen .branch) /= Nothing
+                            , branch = "taxonomy-edits-" ++ stamp now
+                            , message =
                                 case Maybe.map .log model.changes of
                                     Just [ only ] ->
                                         only
@@ -1707,6 +1906,98 @@ update msg model =
             , Cmd.none
             )
 
+        SetSaveOnto onto ->
+            case model.dialog of
+                Just (SaveDialog d) ->
+                    ( { model | dialog = Just (SaveDialog { d | onto = onto, error = Nothing }) }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        OpenPullDialog title ->
+            if model.gitHub == Nothing then
+                ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Just (OpenPullDialog title) }) }, Cmd.none )
+
+            else
+                ( { model | dialog = Just (PullDialog { title = title, opening = False, error = Nothing }) }, Cmd.none )
+
+        SetPullTitle title ->
+            case model.dialog of
+                Just (PullDialog d) ->
+                    ( { model | dialog = Just (PullDialog { d | title = title, error = Nothing }) }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        CreatePull ->
+            case ( model.dialog, currentDb model ) of
+                ( Just (PullDialog d), Just db ) ->
+                    if String.trim d.title == "" then
+                        ( { model | dialog = Just (PullDialog { d | error = Just "The title cannot be empty." }) }, Cmd.none )
+
+                    else if d.opening then
+                        ( model, Cmd.none )
+
+                    else
+                        send POpenPull
+                            [ ( "tag", E.string "OpenPull" ), ( "db", E.string db ), ( "title", E.string d.title ) ]
+                            { model | dialog = Just (PullDialog { d | opening = True, error = Nothing }) }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        RefreshPull ->
+            refreshPull model
+
+        OpenReview event ->
+            if model.gitHub == Nothing then
+                ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Just (OpenReview event) }) }, Cmd.none )
+
+            else
+                ( { model | dialog = Just (ReviewDialog { event = event, body = "", sending = False, error = Nothing }) }, Cmd.none )
+
+        SetReviewBody body ->
+            case model.dialog of
+                Just (ReviewDialog d) ->
+                    ( { model | dialog = Just (ReviewDialog { d | body = body, error = Nothing }) }, Cmd.none )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        SubmitReview ->
+            case ( model.dialog, currentWorkspace model |> Maybe.andThen .pull ) of
+                ( Just (ReviewDialog d), Just pr ) ->
+                    if d.event == "REQUEST_CHANGES" && String.trim d.body == "" then
+                        ( { model | dialog = Just (ReviewDialog { d | error = Just "Say what should change." }) }, Cmd.none )
+
+                    else if d.sending then
+                        ( model, Cmd.none )
+
+                    else
+                        send PPullAction
+                            [ ( "tag", E.string "Review" ), ( "repo", E.string pr.repo ), ( "number", E.int pr.number ), ( "event", E.string d.event ), ( "body", E.string d.body ) ]
+                            { model | dialog = Just (ReviewDialog { d | sending = True, error = Nothing }) }
+
+                _ ->
+                    ( model, Cmd.none )
+
+        OpenMerge ->
+            ( { model | dialog = Just (MergeDialog { sending = False, error = Nothing }) }, Cmd.none )
+
+        MergePull ->
+            case ( model.dialog, currentDb model, currentWorkspace model |> Maybe.andThen .pull ) of
+                ( Just (MergeDialog d), Just db, Just pr ) ->
+                    if d.sending then
+                        ( model, Cmd.none )
+
+                    else
+                        send PPullAction
+                            [ ( "tag", E.string "Merge" ), ( "db", E.string db ), ( "repo", E.string pr.repo ), ( "number", E.int pr.number ) ]
+                            { model | dialog = Just (MergeDialog { d | sending = True, error = Nothing }) }
+
+                _ ->
+                    ( model, Cmd.none )
+
         SetSaveBranch branch ->
             case model.dialog of
                 Just (SaveDialog d) ->
@@ -1715,10 +2006,10 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
-        SetSaveTitle title ->
+        SetSaveMessage message ->
             case model.dialog of
                 Just (SaveDialog d) ->
-                    ( { model | dialog = Just (SaveDialog { d | title = title, error = Nothing }) }, Cmd.none )
+                    ( { model | dialog = Just (SaveDialog { d | message = message, error = Nothing }) }, Cmd.none )
 
                 _ ->
                     ( model, Cmd.none )
@@ -1726,15 +2017,20 @@ update msg model =
         SaveToGitHub ->
             case ( model.dialog, currentDb model ) of
                 ( Just (SaveDialog d), Just db ) ->
-                    if String.trim d.branch == "" || String.trim d.title == "" then
-                        ( { model | dialog = Just (SaveDialog { d | error = Just "The branch and the title cannot be empty." }) }, Cmd.none )
+                    if (not d.onto && String.trim d.branch == "") || String.trim d.message == "" then
+                        ( { model | dialog = Just (SaveDialog { d | error = Just "The branch and the commit message cannot be empty." }) }, Cmd.none )
 
                     else if d.saving || d.saved /= Nothing then
                         ( model, Cmd.none )
 
                     else
                         send PSave
-                            [ ( "tag", E.string "Save" ), ( "db", E.string db ), ( "branch", E.string d.branch ), ( "title", E.string d.title ) ]
+                            [ ( "tag", E.string "Save" )
+                            , ( "db", E.string db )
+                            , ( "onto", E.bool d.onto )
+                            , ( "branch", E.string d.branch )
+                            , ( "message", E.string d.message )
+                            ]
                             { model | dialog = Just (SaveDialog { d | saving = True, error = Nothing }) }
 
                 _ ->
@@ -1743,8 +2039,8 @@ update msg model =
         CloseWorkspace db ->
             case Dict.get db model.workspaces of
                 Just ws ->
-                    if ws.changeCount > 0 then
-                        ( { model | dialog = Just (CloseWorkspaceDialog { db = db, title = ws.title, changes = ws.changeCount }) }, Cmd.none )
+                    if ws.unsaved > 0 then
+                        ( { model | dialog = Just (CloseWorkspaceDialog { db = db, title = ws.title, changes = ws.unsaved }) }, Cmd.none )
 
                     else
                         closeWorkspace db model
@@ -2228,6 +2524,15 @@ update msg model =
                 Just (SaveDialog _) ->
                     update SaveToGitHub model
 
+                Just (PullDialog _) ->
+                    update CreatePull model
+
+                Just (ReviewDialog _) ->
+                    update SubmitReview model
+
+                Just (MergeDialog _) ->
+                    update MergePull model
+
                 Just (NewDialog d) ->
                     let
                         references =
@@ -2468,6 +2773,15 @@ rejected after err model =
 
                 SaveDialog r ->
                     SaveDialog { r | error = Just err, saving = False }
+
+                PullDialog r ->
+                    PullDialog { r | error = Just err, opening = False }
+
+                ReviewDialog r ->
+                    ReviewDialog { r | error = Just err, sending = False }
+
+                MergeDialog r ->
+                    MergeDialog { r | error = Just err, sending = False }
     in
     case after of
         AfterDraft key ->
@@ -2704,6 +3018,31 @@ respond purpose tag value model =
                     _ ->
                         ( { model | error = Just ("Could not save to GitHub: " ++ err) }, Cmd.none )
 
+            POpenPull ->
+                case model.dialog of
+                    Just (PullDialog d) ->
+                        ( { model | dialog = Just (PullDialog { d | opening = False, error = Just err }) }, Cmd.none )
+
+                    _ ->
+                        ( { model | error = Just ("Could not open the pull request: " ++ err) }, Cmd.none )
+
+            PPullAction ->
+                case model.dialog of
+                    Just (ReviewDialog d) ->
+                        ( { model | dialog = Just (ReviewDialog { d | sending = False, error = Just err }) }, Cmd.none )
+
+                    Just (MergeDialog d) ->
+                        ( { model | dialog = Just (MergeDialog { d | sending = False, error = Just err }) }, Cmd.none )
+
+                    _ ->
+                        ( { model | error = Just err }, Cmd.none )
+
+            PPulls ->
+                ( { model | pulls = Just (Err err) }, Cmd.none )
+
+            PRename ->
+                ( { model | error = Just err }, Cmd.none )
+
             _ ->
                 ( { model | status = Nothing, error = Just err }, Cmd.none )
 
@@ -2726,9 +3065,15 @@ respond purpose tag value model =
                                     , redo = 0
                                     , changed = []
                                     , changeCount = 0
+                                    , unsaved = 0
                                     , origin =
                                         D.decodeValue (D.map2 (\c f -> { commit = c, path = f }) (D.field "commit" D.string) (D.field "path" D.string)) value
                                             |> Result.toMaybe
+                                    , branch =
+                                        D.decodeValue (D.field "branch" (D.map2 (\r b -> { repo = r, branch = b }) (D.field "repo" D.string) (D.field "branch" D.string))) value
+                                            |> Result.toMaybe
+                                    , pull = D.decodeValue (D.field "pull" pullInfoDecoder) value |> Result.toMaybe
+                                    , baseUnreadable = D.decodeValue (D.field "baseUnreadable" D.bool) value |> Result.withDefault False
                                     }
                                     model.workspaces
                         }
@@ -2791,12 +3136,15 @@ respond purpose tag value model =
                     changed =
                         D.decodeValue (D.field "changed" (D.list D.string)) value |> Result.withDefault []
 
+                    unsaved =
+                        D.decodeValue (D.field "unsaved" D.int) value |> Result.withDefault (List.length edits)
+
                     updated =
                         case currentDb model of
                             Just db ->
                                 { model
                                     | workspaces =
-                                        Dict.update db (Maybe.map (\ws -> { ws | changed = changed, changeCount = List.length edits })) model.workspaces
+                                        Dict.update db (Maybe.map (\ws -> { ws | changed = changed, changeCount = List.length edits, unsaved = unsaved })) model.workspaces
                                 }
 
                             Nothing ->
@@ -2870,39 +3218,152 @@ respond purpose tag value model =
                         D.decodeValue (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string)) value
                             |> Result.toMaybe
 
-                    thenSave =
+                    next =
                         case model.dialog of
                             Just (SignInDialog d) ->
-                                d.thenSave
+                                d.andThen
 
                             _ ->
-                                False
+                                Nothing
                 in
-                if thenSave then
-                    ( { model | gitHub = user, dialog = Nothing }, Task.perform SaveFormAt Time.now )
+                -- the pull request bar learns whether one can merge
+                refreshPull { model | gitHub = user, dialog = Nothing }
+                    |> andThen
+                        (\m ->
+                            case next of
+                                Just msg ->
+                                    update msg m
 
-                else
-                    ( { model | gitHub = user, dialog = Nothing }, Cmd.none )
+                                Nothing ->
+                                    ( m, Cmd.none )
+                        )
 
             PSave ->
-                let
-                    saved =
-                        D.decodeValue
-                            (D.map4 (\u n r b -> { url = u, number = n, repo = r, branch = b })
-                                (D.field "url" D.string)
-                                (D.field "number" D.int)
-                                (D.field "repo" D.string)
-                                (D.field "branch" D.string)
-                            )
-                            value
-                            |> Result.toMaybe
-                in
-                case model.dialog of
-                    Just (SaveDialog d) ->
-                        ( { model | dialog = Just (SaveDialog { d | saving = False, saved = saved }) }, Cmd.none )
+                case
+                    ( D.decodeValue
+                        (D.map4 (\r b sha u -> { repo = r, branch = b, sha = sha, url = u })
+                            (D.field "repo" D.string)
+                            (D.field "branch" D.string)
+                            (D.field "sha" D.string)
+                            (D.field "url" D.string)
+                        )
+                        value
+                    , currentDb model
+                    , currentWorkspace model
+                    )
+                of
+                    ( Ok saved, Just db, Just ws ) ->
+                        let
+                            -- the workspace is now the branch it was saved on; a pull
+                            -- request's stays its pull request
+                            source =
+                                case ws.source of
+                                    Pull _ ->
+                                        ws.source
+
+                                    _ ->
+                                        case String.split "/" saved.repo of
+                                            [ owner, repo ] ->
+                                                GitHub { owner = owner, repo = repo, ref = saved.branch }
+
+                                            _ ->
+                                                ws.source
+
+                            dialog =
+                                case model.dialog of
+                                    Just (SaveDialog d) ->
+                                        Just (SaveDialog { d | saving = False, saved = Just { repo = saved.repo, branch = saved.branch, url = saved.url } })
+
+                                    other ->
+                                        other
+                        in
+                        ( { model
+                            | dialog = dialog
+                            , workspaces =
+                                Dict.insert db
+                                    { ws
+                                        | unsaved = 0
+                                        , origin = Just { commit = saved.sha, path = "Master-OB-OpenAPI.yaml" }
+                                        , branch = Just { repo = saved.repo, branch = saved.branch }
+                                    }
+                                    model.workspaces
+                          }
+                        , Cmd.none
+                        )
+                            |> andThen (moveWorkspace db source)
 
                     _ ->
                         ( model, Cmd.none )
+
+            POpenPull ->
+                case ( D.decodeValue pullInfoDecoder value, currentDb model, currentWorkspace model ) of
+                    ( Ok pr, Just db, Just ws ) ->
+                        let
+                            source =
+                                case String.split "/" pr.repo of
+                                    [ owner, repo ] ->
+                                        Pull { owner = owner, repo = repo, number = pr.number }
+
+                                    _ ->
+                                        ws.source
+                        in
+                        ( { model
+                            | dialog = Nothing
+                            , workspaces = Dict.insert db { ws | pull = Just pr } model.workspaces
+                          }
+                        , Cmd.none
+                        )
+                            |> andThen (moveWorkspace db source)
+
+                    _ ->
+                        ( model, Cmd.none )
+
+            PPull db ->
+                case D.decodeValue pullInfoDecoder value of
+                    Ok pr ->
+                        ( { model | workspaces = Dict.update db (Maybe.map (\ws -> { ws | pull = Just pr })) model.workspaces }, Cmd.none )
+
+                    Err _ ->
+                        ( model, Cmd.none )
+
+            PPullAction ->
+                case ( D.decodeValue pullInfoDecoder value, currentDb model ) of
+                    ( Ok pr, Just db ) ->
+                        ( { model
+                            | dialog = Nothing
+                            , workspaces = Dict.update db (Maybe.map (\ws -> { ws | pull = Just pr })) model.workspaces
+                          }
+                        , Cmd.none
+                        )
+
+                    _ ->
+                        ( model, Cmd.none )
+
+            PPulls ->
+                ( { model
+                    | pulls =
+                        Just
+                            (D.decodeValue
+                                (D.field "pulls"
+                                    (D.list
+                                        (D.map5 PullSummary
+                                            (D.field "number" D.int)
+                                            (D.field "title" D.string)
+                                            (D.field "author" D.string)
+                                            (D.field "head" D.string)
+                                            (D.field "draft" D.bool)
+                                        )
+                                    )
+                                )
+                                value
+                                |> Result.mapError D.errorToString
+                            )
+                  }
+                , Cmd.none
+                )
+
+            PRename ->
+                requestChanges model
 
             PDialogUsers ->
                 let
@@ -3208,8 +3669,11 @@ topBar model =
                     Just ws ->
                         [ historyButton Undo "Undo" ws.undo
                         , historyButton Redo "Redo" ws.redo
-                        , if ws.changeCount > 0 then
+                        , if ws.unsaved > 0 then
                             button [] OpenSave "Save to GitHub…"
+
+                          else if ws.pull == Nothing && ws.branch /= Nothing then
+                            button [] (OpenPullDialog "Update the taxonomy") "Open a pull request…"
 
                           else
                             none
@@ -3290,7 +3754,7 @@ workspaceTabs model =
                                 , label =
                                     text
                                         (ws.title
-                                            ++ (if ws.changeCount > 0 then
+                                            ++ (if ws.unsaved > 0 then
                                                     " ●"
 
                                                 else
@@ -3366,13 +3830,59 @@ home model =
     column [ centerX, paddingXY 24 60, spacing 20, width (fill |> maximum 720) ]
         [ el [ Font.size 26, Font.bold ] (text "Orange Button Taxonomy Editor")
         , paragraph [ Font.color grey ]
-            [ text "Browse and edit the Orange Button taxonomy. Open the taxonomy that comes with the editor, main from GitHub, or a taxonomy file of your own. Edits stay in this browser tab until you export them or save them to GitHub as a pull request." ]
+            [ text "Browse and edit the Orange Button taxonomy. Open the taxonomy that comes with the editor, a file of your own, a branch from GitHub or a pull request. Edits stay in this browser tab until you export them or save them to a branch on GitHub." ]
         , row [ spacing 12 ]
             [ button [ Background.color orange, Font.color (rgb 1 1 1), Border.color orange ] OpenBundled "Open Master-OB-OpenAPI.yaml"
             , button [] PickFile "Open a file…"
             ]
         , sourceFormView model
+        , pullsView model
         , el [ Font.color grey ] (text (Maybe.withDefault "" model.status))
+        ]
+
+
+{-| The taxonomy repository's open pull requests, each opened by a click -}
+pullsView : Model -> Element Msg
+pullsView model =
+    let
+        ( owner, name ) =
+            taxonomyOwnerAndName model
+    in
+    column [ spacing 8, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 }, htmlAttribute (Html.Attributes.id "open-pulls") ]
+        [ el [ Font.size 16, Font.bold ] (text ("Pull requests in " ++ model.taxonomyRepo))
+        , case model.pulls of
+            Nothing ->
+                el [ Font.color grey, Font.size 13 ] (text "Asking GitHub…")
+
+            Just (Err err) ->
+                paragraph [ Font.color grey, Font.size 13 ] [ text ("Could not list them: " ++ err) ]
+
+            Just (Ok []) ->
+                el [ Font.color grey, Font.size 13 ] (text "None are open.")
+
+            Just (Ok pulls) ->
+                column [ spacing 2, width fill ]
+                    (List.map
+                        (\pr ->
+                            link [ width fill, paddingXY 8 5, Border.rounded 4, mouseOver [ Background.color (rgb255 245 245 245) ] ]
+                                { url = Route.toString (InWorkspace (Pull { owner = owner, repo = name, number = pr.number }) defaultParams)
+                                , label =
+                                    row [ spacing 10, width fill ]
+                                        [ el [ Font.color grey, Font.size 13 ] (text ("#" ++ String.fromInt pr.number))
+                                        , paragraph [ Font.size 14 ]
+                                            [ text pr.title
+                                            , if pr.draft then
+                                                el [ Font.color grey ] (text " (draft)")
+
+                                              else
+                                                none
+                                            ]
+                                        , el [ alignRight, Font.color grey, Font.size 12 ] (text ("@" ++ pr.author ++ " · " ++ pr.head))
+                                        ]
+                                }
+                        )
+                        pulls
+                    )
         ]
 
 
@@ -3471,15 +3981,103 @@ sourceFormView model =
             , el [ alignBottom ] (primaryButton OpenGitHubSource "Open")
             ]
         , paragraph [ Font.color grey, Font.size 12 ]
-            [ text "Suggestions are the taxonomy repository, its forks and you, when signed in. Paste a link to a GitHub branch into any field to fill all three." ]
+            [ text "Suggestions are the taxonomy repository, its forks and you, when signed in. Paste a link to a GitHub branch into any field to fill all three, or a link to a pull request to open it." ]
         ]
 
 
 workspaceView : Model -> Workspace -> Params -> Element Msg
 workspaceView model ws p =
-    row [ width fill, height fill, minHeightZero, clip ]
-        [ leftPanel model ws p
-        , rightPanel model ws p
+    column [ width fill, height fill, minHeightZero ]
+        [ case ws.pull of
+            Just pr ->
+                pullBar model ws pr
+
+            Nothing ->
+                none
+        , row [ width fill, height fill, minHeightZero, clip ]
+            [ leftPanel model ws p
+            , rightPanel model ws p
+            ]
+        ]
+
+
+{-| A pull request workspace's bar: what it is, where it stands, and reviewing and merging
+it (design doc, GitHub integration, Pull requests) -}
+pullBar : Model -> Workspace -> PullInfo -> Element Msg
+pullBar model ws pr =
+    let
+        mine =
+            Maybe.map .login model.gitHub == Just pr.author
+
+        stateColor =
+            case pr.state of
+                "open" ->
+                    rgb255 26 127 55
+
+                "merged" ->
+                    rgb255 130 80 223
+
+                _ ->
+                    grey
+
+        standing =
+            if pr.state /= "open" then
+                ""
+
+            else
+                case ( pr.mergeable, pr.mergeableState ) of
+                    ( Nothing, _ ) ->
+                        "GitHub is still working out whether it can be merged."
+
+                    ( Just False, _ ) ->
+                        "It conflicts with " ++ pr.baseRef ++ "."
+
+                    ( _, "blocked" ) ->
+                        "Merging is blocked: a review or check that " ++ pr.baseRef ++ " requires is missing."
+
+                    ( _, "behind" ) ->
+                        "It is behind " ++ pr.baseRef ++ "."
+
+                    ( _, "unstable" ) ->
+                        "Some checks are failing."
+
+                    _ ->
+                        ""
+
+        head =
+            (if pr.headRepo == pr.repo then
+                ""
+
+             else
+                (List.head (String.split "/" pr.headRepo) |> Maybe.withDefault pr.headRepo) ++ ":"
+            )
+                ++ pr.headRef
+    in
+    row
+        [ width fill
+        , paddingXY 16 8
+        , spacing 12
+        , Background.color (rgb255 250 250 250)
+        , Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }
+        , Border.color line
+        , htmlAttribute (Html.Attributes.id "pull-bar")
+        ]
+        [ el [ paddingXY 8 3, Border.rounded 10, Background.color stateColor, Font.color (rgb 1 1 1), Font.size 12 ] (text pr.state)
+        , newTabLink [ Font.bold ] { url = pr.url, label = text ("#" ++ String.fromInt pr.number ++ " " ++ pr.title) }
+        , el [ Font.color grey, Font.size 13 ] (text ("@" ++ pr.author ++ " · " ++ head ++ " → " ++ pr.baseRef))
+        , el [ Font.color grey, Font.size 13, htmlAttribute (Html.Attributes.id "pull-standing") ] (text standing)
+        , el [ width fill ] none
+        , if pr.state == "open" && not mine then
+            row [ spacing 8 ] [ button [] (OpenReview "APPROVE") "Approve…", button [] (OpenReview "REQUEST_CHANGES") "Request changes…" ]
+
+          else
+            none
+        , if pr.state == "open" && pr.canMerge && pr.mergeable == Just True && model.gitHub /= Nothing then
+            primaryButton OpenMerge "Merge…"
+
+          else
+            none
+        , button [] RefreshPull "Refresh"
         ]
 
 
@@ -3849,6 +4447,27 @@ overview ws =
         , case ( ws.source, ws.origin ) of
             ( GitHub g, Just o ) ->
                 text (" Opened from " ++ o.path ++ " in " ++ g.owner ++ "/" ++ g.repo ++ " at " ++ g.ref ++ " (" ++ String.left 7 o.commit ++ ").")
+
+            ( Pull g, Just o ) ->
+                text
+                    (" Opened from "
+                        ++ o.path
+                        ++ " in "
+                        ++ g.owner
+                        ++ "/"
+                        ++ g.repo
+                        ++ " at pull request #"
+                        ++ String.fromInt g.number
+                        ++ " ("
+                        ++ String.left 7 o.commit
+                        ++ ")."
+                        ++ (if ws.baseUnreadable then
+                                " Its base holds no taxonomy the editor reads, so changes are counted from here."
+
+                            else
+                                " Changes are counted from where its branch left the base."
+                           )
+                    )
 
             _ ->
                 none
@@ -4828,32 +5447,82 @@ dialogBody model dialog =
             ]
 
         SaveDialog d ->
+            let
+                ws =
+                    currentWorkspace model
+            in
             case d.saved of
                 Just saved ->
                     [ el [ Font.size 18, Font.bold ] (text "Saved to GitHub")
                     , paragraph []
-                        [ text "Opened "
-                        , newTabLink [ Font.color orange, htmlAttribute (Html.Attributes.id "pull-request-link") ] { url = saved.url, label = text ("pull request #" ++ String.fromInt saved.number) }
-                        , text (". The branch " ++ saved.branch ++ " in " ++ saved.repo ++ " holds the change.")
+                        [ text "Committed to "
+                        , newTabLink [ Font.color orange, htmlAttribute (Html.Attributes.id "saved-branch-link") ] { url = saved.url, label = text saved.branch }
+                        , text (" in " ++ saved.repo ++ ".")
+                        , case Maybe.andThen .pull ws of
+                            Just pr ->
+                                text (" Pull request #" ++ String.fromInt pr.number ++ " has the commit.")
+
+                            Nothing ->
+                                text " No pull request is open for it yet."
                         ]
-                    , row [ spacing 8, alignRight ] [ primaryButton CloseDialog "Done" ]
+                    , row [ spacing 8, alignRight ]
+                        (case Maybe.andThen .pull ws of
+                            Just _ ->
+                                [ primaryButton CloseDialog "Done" ]
+
+                            Nothing ->
+                                [ button [] CloseDialog "Done", primaryButton (OpenPullDialog d.message) "Open a pull request…" ]
+                        )
                     ]
 
                 Nothing ->
+                    let
+                        onto =
+                            Maybe.andThen .branch ws
+
+                        newBranchField =
+                            Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-branch") ]
+                                { onChange = SetSaveBranch, text = d.branch, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "New branch") }
+                    in
                     [ el [ Font.size 18, Font.bold ] (text "Save to GitHub")
                     , paragraph []
                         [ text
-                            ("The workspace is committed as Master-OB-OpenAPI.yaml on a new branch, in "
-                                ++ model.taxonomyRepo
-                                ++ " if you can write to it, or else in your fork, and a pull request is opened against "
-                                ++ model.taxonomyRepo
-                                ++ ". Its description is the change log."
+                            ("The workspace is committed as Master-OB-OpenAPI.yaml"
+                                ++ (if d.onto && onto /= Nothing then
+                                        "."
+
+                                    else
+                                        (", on a new branch in " ++ model.taxonomyRepo ++ " if you can write to it, or else in your fork.")
+                                   )
+                                ++ (if Maybe.andThen .pull ws /= Nothing then
+                                        ""
+
+                                    else
+                                        " No pull request is opened; that is a step of its own."
+                                   )
                             )
                         ]
-                    , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-branch") ]
-                        { onChange = SetSaveBranch, text = d.branch, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Branch") }
-                    , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-title"), onKey "Enter" SaveToGitHub ]
-                        { onChange = SetSaveTitle, text = d.title, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Title, of the pull request and the commit") }
+                    , case onto of
+                        Just b ->
+                            Input.radio [ spacing 8, htmlAttribute (Html.Attributes.id "save-onto") ]
+                                { onChange = SetSaveOnto
+                                , selected = Just d.onto
+                                , label = Input.labelHidden "Where to commit"
+                                , options =
+                                    [ Input.option True (text ("Commit to " ++ b.branch ++ " in " ++ b.repo))
+                                    , Input.option False (text "Commit to a new branch")
+                                    ]
+                                }
+
+                        Nothing ->
+                            none
+                    , if d.onto && onto /= Nothing then
+                        none
+
+                      else
+                        newBranchField
+                    , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-message"), onKey "Enter" SaveToGitHub ]
+                        { onChange = SetSaveMessage, text = d.message, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Commit message") }
                     , dialogError d.error
                     , row [ spacing 8, alignRight ]
                         [ button [] CloseDialog "Cancel"
@@ -4864,6 +5533,95 @@ dialogBody model dialog =
                             primaryButton SaveToGitHub "Save"
                         ]
                     ]
+
+        PullDialog d ->
+            let
+                b =
+                    currentWorkspace model |> Maybe.andThen .branch
+            in
+            [ el [ Font.size 18, Font.bold ] (text "Open a pull request")
+            , paragraph []
+                [ text
+                    ("A pull request from "
+                        ++ (Maybe.map (\x -> x.branch ++ " in " ++ x.repo) b |> Maybe.withDefault "this branch")
+                        ++ " into "
+                        ++ model.taxonomyRepo
+                        ++ "'s default branch. Its description is the change log since the branch left it. Later saves to the branch become part of it."
+                    )
+                ]
+            , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "pull-title"), htmlAttribute (Html.Attributes.autofocus True), onKey "Enter" CreatePull ]
+                { onChange = SetPullTitle, text = d.title, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Title") }
+            , dialogError d.error
+            , row [ spacing 8, alignRight ]
+                [ button [] CloseDialog "Cancel"
+                , if d.opening then
+                    el [ paddingXY 10 5, Font.color grey ] (text "Opening…")
+
+                  else
+                    primaryButton CreatePull "Open pull request"
+                ]
+            ]
+
+        ReviewDialog d ->
+            let
+                approve =
+                    d.event == "APPROVE"
+            in
+            [ el [ Font.size 18, Font.bold ] (text (if approve then "Approve" else "Request changes"))
+            , Input.multiline [ height (px 120), htmlAttribute (Html.Attributes.id "review-body"), htmlAttribute (Html.Attributes.autofocus True) ]
+                { onChange = SetReviewBody
+                , text = d.body
+                , placeholder = Nothing
+                , label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text (if approve then "Comment (optional)" else "What should change"))
+                , spellcheck = True
+                }
+            , dialogError d.error
+            , row [ spacing 8, alignRight ]
+                [ button [] CloseDialog "Cancel"
+                , if d.sending then
+                    el [ paddingXY 10 5, Font.color grey ] (text "Sending…")
+
+                  else
+                    primaryButton SubmitReview (if approve then "Approve" else "Request changes")
+                ]
+            ]
+
+        MergeDialog d ->
+            let
+                ws =
+                    currentWorkspace model
+            in
+            case Maybe.andThen .pull ws of
+                Just pr ->
+                    [ el [ Font.size 18, Font.bold ] (text ("Merge pull request #" ++ String.fromInt pr.number ++ "?"))
+                    , paragraph []
+                        [ text
+                            ("It merges "
+                                ++ (Maybe.andThen .origin ws |> Maybe.map (\o -> String.left 7 o.commit) |> Maybe.withDefault "the head")
+                                ++ ", the commit open here, into "
+                                ++ pr.baseRef
+                                ++ ". If the branch has moved on since, GitHub refuses."
+                                ++ (if Maybe.map .unsaved ws |> Maybe.withDefault 0 |> (<) 0 then
+                                        " Changes not saved here are not part of it."
+
+                                    else
+                                        ""
+                                   )
+                            )
+                        ]
+                    , dialogError d.error
+                    , row [ spacing 8, alignRight ]
+                        [ button [] CloseDialog "Cancel"
+                        , if d.sending then
+                            el [ paddingXY 10 5, Font.color grey ] (text "Merging…")
+
+                          else
+                            primaryButton MergePull "Merge"
+                        ]
+                    ]
+
+                Nothing ->
+                    [ button [] CloseDialog "Close" ]
 
         CloseWorkspaceDialog d ->
             [ el [ Font.size 18, Font.bold ] (text ("Close " ++ d.title ++ "?"))

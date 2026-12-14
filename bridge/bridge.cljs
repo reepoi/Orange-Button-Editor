@@ -15,11 +15,24 @@
             ["../Master-OB-OpenAPI.yaml?url$default" :as bundled-url]))
 
 (def ^:private workspaces
-  "db name -> {:conn :text :base :model :github}: the workspace's database, the text it was
-  opened from, that text imported again as the base its changes are measured against (made on
-  first use), the taxonomy read into maps for examples and resolved definitions, kept until
-  the next edit, and for a GitHub source the repository and commit it came from"
+  "db name -> the workspace:
+  :conn its database
+  :text the text it was opened from or last saved as, and :saved that text imported again
+    (made on first use), which tells whether there is anything to save
+  :baseText for a pull request, the taxonomy where its branch left the base, and :base that
+    imported, which the Changes view measures from; without one it measures from :saved
+  :model the taxonomy read into maps for examples and resolved definitions, kept until the
+    next edit
+  :github for a GitHub source the repository, commit and file it came from or was saved as
+  :branch {:repo :branch} the branch a save can commit to, :pull {:repo :number} its pull
+    request
+  :unsaved how many changes it holds that are not saved, as last counted; nil after an edit"
   (js/Map.))
+
+(defn- close-all! [w]
+  (.close (:conn w))
+  (some-> (:saved w) .close)
+  (some-> (:base w) .close))
 
 (defn- workspace [db]
   (or (.get workspaces db) (throw (js/Error. (str "No open workspace named " db)))))
@@ -44,20 +57,31 @@
         m)))
 
 (defn ^:async source-text
-  "{:text} for a source, and for a GitHub one :github {:repo :sha :path} too"
+  "{:text} for a source, and for a GitHub one :github {:repo :sha :path} and the branch it is
+  on (:branch, :default) too; for a pull request also :baseText and :pull, the bar's facts"
   [source]
   (case (.-kind source)
     "text" {:text (.-text source)}
     "bundled" {:text (js-await (.text (js-await (js/fetch bundled-url))))}
-    "github" (let [{:keys [text sha path]} (js-await (github/open-text (.-owner source) (.-repo source) (.-ref source)))]
-               {:text text :github {:repo (str (.-owner source) "/" (.-repo source)) :sha sha :path path}})))
+    "github" (let [repo (str (.-owner source) "/" (.-repo source))
+                   {:keys [text sha path branch default]} (js-await (github/open-text (.-owner source) (.-repo source) (.-ref source)))]
+               {:text text :github {:repo repo :sha sha :path path}
+                :branch (when branch {:repo repo :branch branch}) :default default})
+    "pull" (let [repo (str (.-owner source) "/" (.-repo source))
+                 r (js-await (github/open-pull (.-owner source) (.-repo source) (.-number source)))]
+             {:text (:text r) :github {:repo repo :sha (:sha r) :path (:path r)}
+              :branch (when-let [b (:branch r)] {:repo (:repo b) :branch (:name b)})
+              :baseText (:baseText r) :pull (:pull r)})))
 
 (defn- pull-request-body
-  "The pull request's description: the change log, as the Changes view shows it"
+  "The pull request's description: the change log, as the Changes view shows it, or why there
+  is none"
   [log]
   (str "## Changes\n\n"
-       (if (seq log) (.join (.map log #(str "- " %)) "\n") "No changes to the schemas.")
-       "\n\n---\nSaved from the Orange Button Taxonomy Editor.\n"))
+       (cond (nil? log) "The change log starts with the next pull request: the base holds no taxonomy the editor reads."
+             (seq log) (.join (.map log #(str "- " %)) "\n")
+             :else "No changes to the schemas.")
+       "\n\n---\nOpened from the Orange Button Taxonomy Editor.\n"))
 
 (defn- history
   "How many edits can be undone and redone"
@@ -66,9 +90,12 @@
    :redo (.selectValue conn "SELECT count(*) FROM edit_log WHERE undone = 1")})
 
 (defn unsaved?
-  "Whether any workspace has edits in effect, for the warning before the page unloads"
+  "Whether any workspace has changes not saved, for the warning before the page unloads: as
+  last counted, or after an edit whether it has edits in effect"
   []
-  (some (fn [w] (pos? (.selectValue (:conn w) "SELECT count(*) FROM edit_log WHERE undone = 0")))
+  (some (fn [w] (if (some? (:unsaved w))
+                  (pos? (:unsaved w))
+                  (pos? (.selectValue (:conn w) "SELECT count(*) FROM edit_log WHERE undone = 0"))))
         (js/Array.from (.values workspaces))))
 
 (defn- friendly
@@ -89,13 +116,24 @@
                       :problems (checks/run conn nil) :history (history conn)}
         :else {:tag "Failed" :id id :error (friendly (:error result)) :problems (:problems result)}))
 
-(defn ^:async base-of
-  "The workspace's source as a database, to diff against; imported once"
+(defn ^:async saved-of
+  "The workspace as last saved or opened, as a database; imported once"
   [w]
-  (or (:base w)
+  (or (:saved w)
       (let [b (:db (js-await (import/import-yaml (:text w))))]
-        (aset w "base" b)
+        (aset w "saved" b)
         b)))
+
+(defn ^:async base-of
+  "What the workspace's changes are measured from, as a database: for a pull request where
+  its branch left the base, otherwise the workspace as last saved"
+  [w]
+  (if-not (:baseText w)
+    (js-await (saved-of w))
+    (or (:base w)
+        (let [b (:db (js-await (import/import-yaml (:baseText w))))]
+          (aset w "base" b)
+          b))))
 
 (defn- changed-names
   "The schemas the edits change, by their names after the edits"
@@ -118,11 +156,14 @@
   each depends on, the change log, and the names of the schemas changed"
   [w]
   (let [base (js-await (base-of w))
-        edits (diff/diff base (:conn w))]
+        edits (diff/diff base (:conn w))
+        unsaved (if (:baseText w) (count (diff/diff (js-await (saved-of w)) (:conn w))) (count edits))]
+    (aset w "unsaved" unsaved)
     {:edits edits
      :dependencies (mapv #(vec (sort %)) (diff/dependencies edits))
      :log (changelog/change-log edits (kind-in [(:conn w) base]))
-     :changed (changed-names edits)}))
+     :changed (changed-names edits)
+     :unsaved unsaved}))
 
 (defn ^:async revert!
   "Takes back the changes at the given indexes, and every change that depends on them, as
@@ -133,7 +174,7 @@
         edits (diff/diff base (:conn w))]
     (if (not= expected (count edits))
       {:ok false :error "The changes have changed since they were listed; look at them again." :problems []}
-      (let [goal (:db (js-await (import/import-yaml (:text w))))]
+      (let [goal (:db (js-await (import/import-yaml (or (:baseText w) (:text w)))))]
         (try
           (let [kept (:kept (diff/drop-edits edits indexes))
                 built (diff/apply-diff! goal kept)]
@@ -151,10 +192,41 @@
     (js/setTimeout #(js/URL.revokeObjectURL url) 1000)))
 
 (defn- changed!
-  "After an edit, undo or redo: the taxonomy model no longer matches"
+  "After an edit, undo or redo: the taxonomy model no longer matches, and what is unsaved is
+  to be counted again"
   [w result]
   (aset w "model" nil)
+  (aset w "unsaved" nil)
   result)
+
+(defn- saved!
+  "After a save: the exported text is the workspace's saved state, at the new commit"
+  [w text {:keys [repo branch sha]}]
+  (some-> (:saved w) .close)
+  (aset w "saved" nil)
+  (aset w "text" text)
+  (aset w "unsaved" 0)
+  (aset w "github" {:repo repo :sha sha :path github/taxonomy-file})
+  (aset w "branch" {:repo repo :branch branch}))
+
+(defn ^:async open-pull!
+  "Opens a pull request from the workspace's branch, with its change log since the branch
+  left the taxonomy repository's default branch as the description. From then on the
+  workspace measures its changes from there."
+  [w title]
+  (let [{:keys [repo branch]} (:branch w)
+        {:keys [text base]} (js-await (github/pull-base repo branch))
+        base-db (when text (try (:db (js-await (import/import-yaml text))) (catch :default _ nil)))
+        log (when base-db
+              (try (changelog/change-log (diff/diff base-db (:conn w)) (kind-in [(:conn w) base-db]))
+                   (finally (.close base-db))))
+        info (js-await (github/open-pull! {:repo repo :branch branch :base base :title title
+                                           :body (pull-request-body log)}))]
+    (some-> (:base w) .close)
+    (aset w "base" nil)
+    (aset w "baseText" (when log text))
+    (aset w "pull" {:repo (:repo info) :number (:number info)})
+    info))
 
 (defn ^:async handle
   "The response to one request"
@@ -163,7 +235,8 @@
         db (.-db req)]
     (try
       (case (.-tag req)
-        "Open" (let [{:keys [text github]} (js-await (source-text (.-source req)))
+        "Open" (let [src (js-await (source-text (.-source req)))
+                     {:keys [text github]} src
                      result (try (js-await (import/import-yaml text))
                                  (catch :default e
                                    (throw (if (and github (.endsWith (:path github) ".json"))
@@ -172,28 +245,49 @@
                                                             "). Open the bundled file and save it to GitHub to add "
                                                             github/taxonomy-file " beside it."))
                                             e))))]
-                 (when-let [old (.get workspaces db)]
-                   (.close (:conn old))
-                   (some-> (:base old) .close))
-                 (.set workspaces db {:conn (:db result) :text text :base nil :model nil :github github})
-                 {:tag "Opened" :id id :problems (:problems result)
-                  :commit (:sha github) :path (:path github)})
+                 (when-let [old (.get workspaces db)] (close-all! old))
+                 (let [{:keys [branch default baseText pull]} src
+                       ;; a base the editor cannot read (the JSON from before the YAML
+                       ;; conversion) leaves the changes measured from the head
+                       base (when baseText
+                              (try (:db (js-await (import/import-yaml baseText)))
+                                   (catch :default _ nil)))
+                       readable (when base baseText)]
+                   (.set workspaces db {:conn (:db result) :text text :model nil :github github
+                                        :branch branch :baseText readable :base base
+                                        :pull (when pull {:repo (:repo pull) :number (:number pull)})})
+                   {:tag "Opened" :id id :problems (:problems result)
+                    :commit (:sha github) :path (:path github)
+                    :branch (when (and branch (not default)) branch)
+                    :pull pull
+                    :baseUnreadable (and (some? baseText) (nil? readable))}))
         "SignIn" (let [user (js-await (github/sign-in! (.-token req)))]
                    (assoc user :tag "SignedIn" :id id))
         "SignOut" (do (github/sign-out!) {:tag "SignedOut" :id id})
         "Forks" {:tag "Forks" :id id :forks (js-await (github/forks))}
         "Refs" (assoc (js-await (github/refs (.-owner req) (.-repo req))) :tag "Refs" :id id)
         "Save" (let [w (workspace db)
-                     {:keys [log]} (js-await (changes w))
-                     r (js-await (github/save! {:text (export/export-yaml (:conn w) "sugared")
-                                                :branch (.trim (.-branch req))
-                                                :title (.trim (.-title req))
-                                                :body (pull-request-body log)
-                                                :from (:github w)}))]
+                     text (export/export-yaml (:conn w) "sugared")
+                     r (js-await (github/save! {:text text
+                                                :branch (.trim (or (.-branch req) ""))
+                                                :message (.trim (.-message req))
+                                                :from (:github w)
+                                                :onto (when (.-onto req) (:branch w))}))]
+                 (saved! w text r)
                  (assoc r :tag "Saved" :id id))
-        "Close" (do (when-let [w (.get workspaces db)]
-                      (.close (:conn w))
-                      (some-> (:base w) .close))
+        ;; a workspace is known by its source, which a save or a new pull request changes
+        "Rename" (let [w (workspace db)]
+                   (.delete workspaces db)
+                   (.set workspaces (.-to req) w)
+                   {:tag "Renamed" :id id})
+        "OpenPull" (assoc (js-await (open-pull! (workspace db) (.trim (.-title req)))) :tag "Pull" :id id)
+        "Pull" (assoc (js-await (github/pull (.-repo req) (.-number req))) :tag "Pull" :id id)
+        "Pulls" {:tag "Pulls" :id id :pulls (js-await (github/pulls))}
+        "Review" (assoc (js-await (github/review! (.-repo req) (.-number req) (.-event req) (.trim (or (.-body req) ""))))
+                        :tag "Pull" :id id)
+        "Merge" (let [w (workspace db)]
+                  (assoc (js-await (github/merge! (.-repo req) (.-number req) (:sha (:github w)))) :tag "Pull" :id id))
+        "Close" (do (when-let [w (.get workspaces db)] (close-all! w))
                     (.delete workspaces db)
                     {:tag "Closed" :id id})
         "Query" {:tag "Rows" :id id

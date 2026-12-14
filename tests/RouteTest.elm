@@ -48,4 +48,21 @@ suite =
             \_ ->
                 Route.dbName (GitHub { owner = "o", repo = "r", ref = "a" })
                     |> Expect.notEqual (Route.dbName (GitHub { owner = "o", repo = "r", ref = "b" }))
+        , test "a pull request, by its number" <|
+            \_ ->
+                route "/gh/o/r/pull/12?view=changes"
+                    |> Expect.equal (InWorkspace (Pull { owner = "o", repo = "r", number = 12 }) { params | changes = True })
+        , test "a pull request's URL is written back the same" <|
+            \_ ->
+                let
+                    r =
+                        InWorkspace (Pull { owner = "o", repo = "r", number = 3 }) { params | selected = Just "Device" }
+                in
+                route (Route.toString r) |> Expect.equal r
+        , test "a pull request with no number names nothing" <|
+            \_ -> route "/gh/o/r/pull/x" |> Expect.equal NotFound
+        , test "a pull request and a branch named like it are different databases" <|
+            \_ ->
+                Route.dbName (Pull { owner = "o", repo = "r", number = 1 })
+                    |> Expect.notEqual (Route.dbName (GitHub { owner = "o", repo = "r", ref = "1" }))
         ]
