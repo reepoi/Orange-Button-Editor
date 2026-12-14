@@ -155,24 +155,45 @@ headerDecoder =
 
 
 {-| A schema this one refers to, through its own references or one it inherits (via names
-the schema the reference belongs to) -}
+the schema the reference belongs to). Its value says what a document holds there: for an
+element its Value's type and how many options its Value and Unit have ("string · 11 unit
+options"), for an array what it is an array of. -}
 type alias Reference =
     { relation : String
     , name : String
     , kind : String
     , description : String
     , via : String
-    , itemTypes : String
+    , value : String
     }
 
 
+{-| An element's option counts are those of the narrowest set in its lineage, the set with the
+fewest options, since descendants only narrow -}
 referencesSql : String
 referencesSql =
     """SELECT r.relation, c.name, c.kind, c.description, p.name AS via,
-  CASE c.kind WHEN 'element' THEN
-    (SELECT group_concat(x.name, ', ') FROM schema_reference r2 JOIN schema x ON x.id = r2.child_id
-     WHERE r2.parent_id = c.id AND r2.relation = 'allOf')
-  ELSE '' END AS item_types
+  CASE WHEN c.kind = 'element' THEN
+    (SELECT CASE WHEN ip.is_array THEN 'array of ' ELSE '' END || COALESCE(ip.format, ip.json_type)
+     FROM lineage l2 JOIN item_type_property ip ON ip.item_type_id = l2.ancestor_id
+     WHERE l2.id = c.id AND ip.prop = 'Value'
+     ORDER BY ip.format IS NULL, ip.is_array DESC LIMIT 1)
+  END AS value_type,
+  CASE WHEN c.kind = 'element' THEN
+    (SELECT count(*) FROM lineage l2 JOIN enum_option o ON o.schema_id = l2.ancestor_id
+     WHERE l2.id = c.id AND o.field = 'Value' GROUP BY o.schema_id ORDER BY count(*) LIMIT 1)
+  END AS value_options,
+  CASE WHEN c.kind = 'element' THEN
+    (SELECT count(*) FROM lineage l2 JOIN enum_option o ON o.schema_id = l2.ancestor_id
+     WHERE l2.id = c.id AND o.field = 'Unit' GROUP BY o.schema_id ORDER BY count(*) LIMIT 1)
+  END AS unit_options,
+  CASE WHEN c.kind = 'array' THEN
+    (SELECT group_concat(x.name, ', ' ORDER BY x.name) FROM schema_reference r2 JOIN schema x ON x.id = r2.child_id
+     WHERE r2.parent_id = c.id)
+  END AS array_items,
+  CASE WHEN c.kind = 'array' THEN
+    (SELECT r2.relation FROM schema_reference r2 WHERE r2.parent_id = c.id LIMIT 1)
+  END AS array_relation
 FROM lineage l
 JOIN schema p ON p.id = l.ancestor_id
 JOIN schema_reference r ON r.parent_id = p.id
@@ -189,7 +210,51 @@ referenceDecoder =
         (D.field "kind" D.string)
         (D.field "description" D.string)
         (D.field "via" D.string)
-        (D.field "item_types" (D.map (Maybe.withDefault "") (D.nullable D.string)))
+        (D.map2 referenceValue
+            (D.field "kind" D.string)
+            (D.map5 (\t v u items rel -> { valueType = t, valueOptions = v, unitOptions = u, arrayItems = items, arrayRelation = rel })
+                (D.field "value_type" (D.nullable D.string))
+                (D.field "value_options" (D.nullable D.int))
+                (D.field "unit_options" (D.nullable D.int))
+                (D.field "array_items" (D.nullable D.string))
+                (D.field "array_relation" (D.nullable D.string))
+            )
+        )
+
+
+referenceValue :
+    String
+    -> { valueType : Maybe String, valueOptions : Maybe Int, unitOptions : Maybe Int, arrayItems : Maybe String, arrayRelation : Maybe String }
+    -> String
+referenceValue kind v =
+    case kind of
+        "element" ->
+            [ v.valueType
+            , Maybe.map (\n -> String.fromInt n ++ " options") v.valueOptions
+            , Maybe.map (\n -> String.fromInt n ++ " unit options") v.unitOptions
+            ]
+                |> List.filterMap identity
+                |> String.join " · "
+
+        "array" ->
+            "array of "
+                ++ (case v.arrayRelation of
+                        Just "oneOf" ->
+                            "one of "
+
+                        Just "anyOf" ->
+                            "any of "
+
+                        _ ->
+                            ""
+                   )
+                ++ Maybe.withDefault "" v.arrayItems
+
+        "item_type" ->
+            "item type"
+
+        _ ->
+            kind
 
 
 {-| One declaration of a primitive by an item type in the lineage -}

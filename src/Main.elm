@@ -5381,48 +5381,50 @@ details model header =
         )
 
 
+{-| An object's members, one line each: the name links and reads as text until hovered; the
+value says what a document holds there ("string · 11 unit options", "array of Warranty"); an
+inherited member names the object it comes from. -}
 membersTable : Model -> T.Header -> List T.Reference -> Element Msg
 membersTable model header members =
     let
         name =
             header.name
     in
-    table [ width fill, spacingXY 16 8 ]
-        { data = members
-        , columns =
-            [ { header = el [ Font.color grey ] (text "Name")
-              , width = shrink
-              , view = \r -> schemaLink ("in:" ++ name) r.name
-              }
-            , { header = el [ Font.color grey ] (text "Kind")
-              , width = shrink
-              , view = \r -> badge r.kind
-              }
-            , { header = el [ Font.color grey ] (text "Value")
-              , width = shrink
-              , view = \r -> el [ Font.size 12 ] (text r.itemTypes)
-              }
-            , { header = el [ Font.color grey ] (text "Description")
-              , width = fill
-              , view =
-                    \r ->
-                        paragraph [ Font.size 12 ]
-                            [ text (firstLine r.description)
-                            , if r.via /= name then
-                                el [ Font.color grey ] (text (" (from " ++ r.via ++ ")"))
+    ruledTable
+        ([ RuledColumn (fillPortion 4)
+            "Name"
+            (\r ->
+                row [ width fill, spacing 8 ]
+                    [ el [ width fill, pointer, mouseOver [ Font.color linkBlue ], Events.onClick (Drill ("in:" ++ name) r.name), htmlAttribute (Html.Attributes.style "min-width" "0") ] (oneLine [] r.name)
+                    , if r.via /= name then
+                        el [ Font.color grey, Font.size 12 ] (text ("from " ++ r.via))
 
-                              else
-                                none
-                            ]
-              }
-            ]
-                ++ (if model.editing then
-                        [ { header = none, width = shrink, view = referenceAction header } ]
-
-                    else
+                      else
+                        none
+                    ]
+            )
+         , RuledColumn (fillPortion 3)
+            "Value"
+            (\r ->
+                oneLine
+                    (if r.kind == "element" then
                         []
-                   )
-        }
+
+                     else
+                        [ Font.color grey ]
+                    )
+                    r.value
+            )
+         , RuledColumn (fillPortion 5) "Description" (\r -> oneLine [ Font.color grey ] (firstLineWhole r.description))
+         ]
+            ++ (if model.editing then
+                    [ RuledColumn (px 110) "" (referenceAction header) ]
+
+                else
+                    []
+               )
+        )
+        members
 
 
 {-| An item type's own options of one field, editable in place. When something in its
