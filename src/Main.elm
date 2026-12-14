@@ -5595,7 +5595,7 @@ membersTable model header addMember members =
             column [ width fill, spacing 6 ]
                 [ row [ spacing 8, Font.size 14 ]
                     [ el [ Font.color grey ] (text "From")
-                    , el [ Font.semiBold ] (schemaLink ("in:" ++ name) parent)
+                    , schemaLink ("in:" ++ name) parent
                     , el [ Font.color grey ] (text (String.fromInt (List.length rows)))
                     ]
                 , ruledRows (columns (\_ -> none)) rows
@@ -5645,10 +5645,9 @@ optionEditor model name field jsonType =
             List.map .const own
     in
     column [ width fill, spacing 10 ]
-        [ -- a label under the primitive's heading, as Type and Format are, not a heading of its own
-          el [ Font.color grey, Font.size 12 ] (text ("Own " ++ field ++ " options (" ++ String.fromInt (List.length own) ++ ")"))
-        , if List.isEmpty own then
-            el [ Font.color grey, Font.size 12 ] (text "None of its own.")
+        [ -- under the primitive's heading and its Format, the table needs no title
+          if List.isEmpty own then
+            el [ Font.color grey, Font.size 12 ] (text "No options of its own yet.")
 
           else
             ruledTable
@@ -5911,13 +5910,31 @@ primitiveEditor model name =
                 , note
                 ]
 
+        others p =
+            List.filter (\d -> d.prop == p.prop && d.source /= name) model.detail.primitives
+
+        names ds =
+            List.intersperse (text " and ") (List.map (\d -> schemaLink ("in:" ++ name) d.source) ds)
+
         primRow p =
             let
                 set q =
                     SetPrimitive (toProperty q)
+
+                requiredElsewhere =
+                    List.filter .required (others p)
             in
             column [ width fill, spacing 8, paddingXY 0 10, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
-                [ heading p (el [ alignRight ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop)))
+                [ heading p
+                    (row [ width fill, spacing 4 ]
+                        [ if List.isEmpty (others p) then
+                            none
+
+                          else
+                            row [ Font.color grey, Font.size 12, spacing 4 ] (text "also declared by" :: names (others p))
+                        , el [ alignRight ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop))
+                        ]
+                    )
                 , smallRadio "Type"
                     p.jsonType
                     (List.map (\t -> ( t, t )) [ "string", "number", "integer", "boolean" ])
@@ -5937,6 +5954,11 @@ primitiveEditor model name =
                       else
                         none
                     , smallCheck "Required" p.required (\b -> set { p | required = b })
+                    , if p.required || List.isEmpty requiredElsewhere then
+                        none
+
+                      else
+                        row [ Font.color grey, Font.size 12, spacing 4 ] (text "required anyway by" :: names requiredElsewhere)
                     ]
                 , formatEditor model name p
                 ]
@@ -6478,26 +6500,10 @@ valueCard model header =
         options =
             T.effectiveOptions model.detail.options
 
-        drillQ =
-            "in:" ++ name
-
-        constraint p =
-            case ( p.format, p.pattern ) of
-                ( Just f, _ ) ->
-                    "format " ++ f
-
-                ( _, Just pat ) ->
-                    "matches " ++ pat
-
-                _ ->
-                    ""
     in
     column [ width fill, spacing 28 ]
-        [ if model.editing && header.kind == "item_type" then
-            primitivesTable drillQ constraint prims
-
-          else
-            valueSummary header prims options
+        [ -- the same line in Edit mode: the editor below has each primitive's own part
+          valueSummary header model.detail.primitives prims options
         , if model.editing && header.kind == "item_type" then
             primitiveEditor model name
 
@@ -6509,9 +6515,12 @@ valueCard model header =
 {-| The value in one line, a part per primitive: "Value string, required · Unit one of 11
 options". An item type says where a primitive comes from when another item type declares it;
 an element's item types are in its header already. -}
-valueSummary : T.Header -> List ( T.Primitive, List String ) -> List ( String, List T.Option ) -> Element Msg
-valueSummary header prims options =
+valueSummary : T.Header -> List T.Primitive -> List ( T.Primitive, List String ) -> List ( String, List T.Option ) -> Element Msg
+valueSummary header declared prims options =
     let
+        links names =
+            List.intersperse (el [ Font.color grey ] (text " and ")) (List.map (schemaLink ("in:" ++ header.name)) names)
+
         part ( p, sources ) =
             let
                 optionCount =
@@ -6551,23 +6560,42 @@ valueSummary header prims options =
                                             []
                                    )
 
-                flags =
-                    [ ( p.uniqueItems, ", unique" ), ( p.required, ", required" ) ]
-                        |> List.filter Tuple.first
-                        |> List.map (Tuple.second >> text)
+                itemType =
+                    header.kind == "item_type"
 
-                others =
-                    List.filter ((/=) header.name) sources
+                -- an item type says which item types require it, when it does not itself
+                requiredBy =
+                    declared |> List.filter (\d -> d.prop == p.prop && d.required) |> List.map .source
 
+                required =
+                    if not p.required then
+                        []
+
+                    else if itemType && not (List.member header.name requiredBy) then
+                        el [ Font.color grey ] (text ", required by ") :: links requiredBy
+
+                    else
+                        [ text ", required" ]
+
+                -- and where a primitive it does not declare comes from
                 from =
-                    if header.kind == "item_type" && not (List.isEmpty others) then
-                        el [ Font.color grey ] (text " from ")
-                            :: List.intersperse (el [ Font.color grey ] (text " and ")) (List.map (\s -> el [ Font.color grey ] (mutedLink ("in:" ++ header.name) s)) others)
+                    if itemType && not (List.member header.name sources) then
+                        el [ Font.color grey ] (text " from ") :: links sources
 
                     else
                         []
             in
-            el [ Font.semiBold ] (text p.prop) :: text " " :: shape ++ flags ++ from
+            el [ Font.semiBold ] (text p.prop)
+                :: text " "
+                :: shape
+                ++ (if p.uniqueItems then
+                        [ text ", unique" ]
+
+                    else
+                        []
+                   )
+                ++ required
+                ++ from
     in
     if List.isEmpty prims then
         el [ Font.color grey ] (text "No primitives.")
@@ -6707,45 +6735,6 @@ codeWidth opts =
 
 {-| The primitives merged over an item type's lineage, while editing it: what each is, and
 the item types that declare it, where an inherited one is edited -}
-primitivesTable : String -> (T.Primitive -> String) -> List ( T.Primitive, List String ) -> Element Msg
-primitivesTable drillQ constraint prims =
-    ruledTable
-        [ RuledColumn (px 110) "Primitive" (\( p, _ ) -> mono p.prop)
-        , RuledColumn (fillPortion 2)
-            "Type"
-            (\( p, _ ) ->
-                oneLine []
-                    ((if p.isArray then
-                        "array of " ++ p.jsonType
-
-                      else
-                        p.jsonType
-                     )
-                        ++ (if p.uniqueItems then
-                                ", unique"
-
-                            else
-                                ""
-                           )
-                    )
-            )
-        , RuledColumn (fillPortion 4) "Constraint" (\( p, _ ) -> monoLine (constraint p))
-        , RuledColumn (px 80)
-            "Required"
-            (\( p, _ ) ->
-                text
-                    (if p.required then
-                        "yes"
-
-                     else
-                        ""
-                    )
-            )
-        , RuledColumn (fillPortion 3) "Declared by" (\( _, sources ) -> wrappedRow [ spacing 8 ] (List.map (mutedLink drillQ) sources))
-        ]
-        prims
-
-
 usedByView : Model -> String -> Element Msg
 usedByView model name =
     column [ width fill, spacing 12 ]

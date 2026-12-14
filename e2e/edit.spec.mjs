@@ -157,9 +157,9 @@ test("new item type narrows inherited units by picking", async () => {
   await page.waitForURL(/s=TestSmallPowerItemType/);
   await page.getByText(/Add from PowerItemType/).waitFor();
   await page.getByRole("button", { name: "+ kW", exact: true }).click();
-  await page.getByText("Own Unit options (1)").waitFor();
+  await page.getByText("kW", { exact: true }).waitFor();
   await page.getByRole("button", { name: "+ W", exact: true }).click();
-  await page.getByText("Own Unit options (2)").waitFor();
+  await page.getByText("W", { exact: true }).waitFor();
   await shot("e-options");
 });
 test("retitle an option in place", async () => {

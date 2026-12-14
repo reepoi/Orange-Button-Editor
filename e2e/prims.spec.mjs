@@ -38,7 +38,7 @@ test("declare Value and Unit", async () => {
   await page.getByText("Own primitives (1)").waitFor();
   await page.getByRole("button", { name: "+ Unit" }).click();
   await page.getByText("Own primitives (2)").waitFor();
-  await page.getByText("Own Unit options (0)").waitFor();
+  await page.getByText("No options of its own yet.").waitFor();
 });
 test("make Value an array of unique integers, then a string again", async () => {
   await page.getByRole("radio", { name: "integer" }).first().click();
@@ -80,20 +80,21 @@ test("a refused draft stays with its schema, not the next one opened", async () 
   await page.locator("#search").fill("");
 });
 
-test("a valid pattern shows in the value table", async () => {
+test("a valid pattern shows in the value summary", async () => {
   const f = page.getByLabel("Pattern of Value (empty for none)");
+  const shown = page.getByText("^[A-Z0-9]+$", { exact: true });
   await f.fill("^[A-Z0-9]+$");
   await page.getByText("Own primitives (2)").click();
-  await page.getByText("matches ^[A-Z0-9]+$").waitFor();
+  await shown.waitFor();
   await f.fill("");
   await page.getByText("Own primitives (2)").click();
-  await page.getByText("matches ^[A-Z0-9]+$").waitFor({ state: "detached" });
+  await shown.waitFor({ state: "detached" });
 });
 test("add a Unit option", async () => {
   await page.getByLabel("New Unit", { exact: true }).fill("Digits");
   await page.getByLabel("Title", { exact: true }).last().fill("Digits only");
   await page.getByRole("button", { name: "Add", exact: true }).last().click();
-  await page.getByText("Own Unit options (1)").waitFor();
+  await page.getByText("Digits", { exact: true }).waitFor();
 });
 test("constrain Value when Unit is Digits", async () => {
   await page.getByText("+ Constraint").click();
