@@ -378,6 +378,9 @@ type alias DefinitionState =
     { for : Maybe String
     , lines : List DefinitionLine
     , error : Maybe String
+
+    -- the long descriptions opened, by line: the others are folded to one line
+    , unfolded : Set Int
     }
 
 
@@ -457,7 +460,7 @@ emptyExample =
 
 emptyDefinition : DefinitionState
 emptyDefinition =
-    { for = Nothing, lines = [], error = Nothing }
+    { for = Nothing, lines = [], error = Nothing, unfolded = Set.empty }
 
 
 defaultParams : Params
@@ -1769,6 +1772,7 @@ type Msg
     | OpenLevel
     | OpenExampleAt (List String)
     | DeliverDefinition String
+    | ToggleFold Int
     | FocusSearch
     | Ignored
     | Shuffle
@@ -2349,6 +2353,20 @@ update msg model =
 
                 _ ->
                     ( model, Cmd.none )
+
+        ToggleFold i ->
+            let
+                definition =
+                    model.definition
+
+                toggle =
+                    if Set.member i definition.unfolded then
+                        Set.remove
+
+                    else
+                        Set.insert
+            in
+            ( { model | definition = { definition | unfolded = toggle i definition.unfolded } }, Cmd.none )
 
         DeliverDefinition how ->
             case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
@@ -3743,6 +3761,7 @@ respond purpose tag value model =
                     | definition =
                         { definition
                             | lines = D.decodeValue (D.field "lines" (D.list codeAndComment)) value |> Result.withDefault []
+                            , unfolded = Set.empty
                         }
                   }
                 , Cmd.none
@@ -6670,7 +6689,8 @@ exampleView model name =
                 none
 
               else
-                button [] OpenLevel ("Open level " ++ String.fromInt (example.depth + 1))
+                -- what it does, not the level it reaches: that is for its tooltip
+                button [ htmlAttribute (Html.Attributes.title ("Opens level " ++ String.fromInt (example.depth + 1))) ] OpenLevel "Open one more level"
             ]
         , case ( example.error, example.value ) of
             ( Just err, _ ) ->
@@ -6696,9 +6716,16 @@ definitionView model =
             model.definition
     in
     column (width fill :: spacing 12 :: restOfHeight)
-        [ button [] (DeliverDefinition "download") "Download"
-        , paragraph [ Font.size 12, Font.color grey ]
-            [ text "As the file writes it, with each element it uses resolved: its item types merged. A comment names an element where its name would be lost, and where a primitive or an option set comes from."
+        [ row [ spacing 12, width fill ]
+            [ button [] (DeliverDefinition "download") "Download"
+
+            -- the gist on one line; the rest on hover
+            , el
+                [ Font.size 12
+                , Font.color grey
+                , htmlAttribute (Html.Attributes.title "With each element it uses resolved: its item types merged. A comment names an element where its name would be lost, and where a primitive or an option set comes from.")
+                ]
+                (text "As the file writes it, with item types merged")
             ]
         , case ( definition.error, definition.lines ) of
             ( Just err, _ ) ->
@@ -6718,7 +6745,7 @@ definitionView model =
                             , Html.Attributes.style "line-height" "1.45"
                             , Html.Attributes.style "color" (cssColor ink)
                             ]
-                            (yamlLines lines)
+                            (yamlLines definition.unfolded lines)
                         )
         ]
 
@@ -6844,8 +6871,8 @@ openApiKeywords =
 
 {-| The YAML lines, highlighted. A block scalar's lines (deeper than the key whose value
 ends in | or >) are all string. -}
-yamlLines : List DefinitionLine -> List (Html.Html Msg)
-yamlLines lines =
+yamlLines : Set Int -> List DefinitionLine -> List (Html.Html Msg)
+yamlLines unfolded lines =
     let
         step { code, comment, link } ( block, acc ) =
             let
@@ -6874,16 +6901,53 @@ yamlLines lines =
 
               else
                 Nothing
-            , yamlLine indent
-                (if inBlock then
-                    [ span stringColor body ]
+            , foldable (List.length acc)
+                body
+                (yamlLine indent
+                    (if inBlock then
+                        [ span stringColor body ]
 
-                 else
-                    yamlTokens link body
+                     else
+                        yamlTokens link body
+                    )
+                    comment
                 )
-                comment
                 :: acc
             )
+
+        -- a description longer than a line is folded to one, with an ellipsis; a click
+        -- opens it, and another folds it again
+        foldable i body lineOf =
+            if String.startsWith "description: " body && String.length body > 100 then
+                let
+                    open =
+                        Set.member i unfolded
+                in
+                lineOf
+                    ([ Html.Attributes.style "cursor" "pointer"
+                     , Html.Attributes.title
+                        (if open then
+                            "Fold"
+
+                         else
+                            "Show all"
+                        )
+                     , Html.Events.onClick (ToggleFold i)
+                     ]
+                        ++ (if open then
+                                []
+
+                            else
+                                [ Html.Attributes.style "display" "-webkit-box"
+                                , Html.Attributes.style "-webkit-line-clamp" "1"
+                                , Html.Attributes.style "-webkit-box-orient" "vertical"
+                                , Html.Attributes.style "overflow" "hidden"
+                                ]
+                           )
+                    )
+
+            else
+                lineOf []
     in
     List.foldl step ( Nothing, [] ) lines |> Tuple.second |> List.reverse
 
@@ -6894,18 +6958,20 @@ span color s =
 
 
 {-| One line: its indent becomes a hanging indent, so a long description wraps under itself -}
-yamlLine : Int -> List (Html.Html Msg) -> String -> Html.Html Msg
-yamlLine indent tokens comment =
+yamlLine : Int -> List (Html.Html Msg) -> String -> List (Html.Attribute Msg) -> Html.Html Msg
+yamlLine indent tokens comment attrs =
     let
         ch n =
             String.fromInt n ++ "ch"
     in
     Html.div
-        [ Html.Attributes.style "padding-left" (ch (indent + 4))
+        (attrs
+            ++ [ Html.Attributes.style "padding-left" (ch (indent + 4))
         , Html.Attributes.style "text-indent" (ch -4)
         , Html.Attributes.style "white-space" "pre-wrap"
-        , Html.Attributes.style "overflow-wrap" "anywhere"
-        ]
+               , Html.Attributes.style "overflow-wrap" "anywhere"
+               ]
+        )
         (tokens
             ++ [ if comment == "" then
                     Html.text ""

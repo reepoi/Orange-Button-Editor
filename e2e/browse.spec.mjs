@@ -82,11 +82,12 @@ test("a URL names the schema, tab and seed, and the seed gives the same example"
 
 test("Open level, after Download, opens one more level", async () => {
   await page.goto("/bundled?s=Portfolio&tab=example&seed=7");
-  const buttons = page.getByRole("button", { name: /^(Shuffle|Download|Open level \d+)$/ });
-  await page.getByRole("button", { name: "Open level 3" }).waitFor();
-  expect(await buttons.allInnerTexts()).toEqual(["Shuffle", "Download", "Open level 3"]);
-  await page.getByRole("button", { name: "Open level 3" }).click();
-  await page.getByRole("button", { name: "Open level 4" }).waitFor();
+  const buttons = page.getByRole("button", { name: /^(Shuffle|Download|Open one more level)$/ });
+  const more = page.getByRole("button", { name: "Open one more level" });
+  await expect(more).toHaveAttribute("title", "Opens level 3");
+  expect(await buttons.allInnerTexts()).toEqual(["Shuffle", "Download", "Open one more level"]);
+  await more.click();
+  await expect(more).toHaveAttribute("title", "Opens level 4");
 });
 
 test("the OpenAPI tab shows the schema as the file writes it, with the elements it uses resolved", async () => {
@@ -181,7 +182,7 @@ test("in the Example tab a click on a closed node opens only that one", async ()
   await expect.poll(() => closed.allInnerTexts()).not.toContain(before[0]);
   const after = await closed.allInnerTexts();
   for (const other of before.slice(1)) expect(after).toContain(other);
-  await page.getByRole("button", { name: "Open level 3" }).waitFor();
+  await expect(page.getByRole("button", { name: "Open one more level" })).toHaveAttribute("title", "Opens level 3");
 });
 
 test("an item type's value card", async () => {
