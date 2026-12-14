@@ -18,6 +18,9 @@ test.beforeAll(async ({ browser, baseURL }) => {
   page.setDefaultTimeout(8000);
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", m => { if (m.type() === "error") errors.push(m.text()); });
+  // the start screen lists the taxonomy repository's open pull requests: none here, so the
+  // test needs neither the network nor GitHub's 60-an-hour limit for unsigned requests
+  await page.route("https://api.github.com/**", route => route.fulfill({ json: [] }));
 });
 
 test.afterAll(async () => {
