@@ -4535,7 +4535,7 @@ searchBox model =
                         (Input.placeholder []
                             (text
                                 (if List.isEmpty box.pills then
-                                    "Search, or kind:element in:Device contains:Value…"
+                                    "Search schemas"
 
                                  else
                                     ""
@@ -4691,9 +4691,7 @@ listRow ws p r =
             )
         , mouseOver [ Background.color (rgb255 248 248 248) ]
         ]
-        [ -- a slot as wide as the widest badge ("item type"), so the names line up
-          el [ width (px 52) ] (badge r.kind)
-        , el
+        [ el
             -- clip cuts at the text's line box, so the padding inside it keeps descenders (g, y)
             ([ width fill, clip, paddingXY 0 3 ]
                 ++ (if r.deprecated then
@@ -4714,7 +4712,29 @@ listRow ws p r =
 
           else
             none
+        , -- the kind, quiet and right-aligned, so the names lead (design doc, Visual design)
+          el [ width (px 32), Font.size 11, Font.color (rgb255 115 115 115), htmlAttribute (Html.Attributes.title (kindLabel r.kind)) ]
+            (el [ alignRight ] (text (shortKind r.kind)))
         ]
+
+
+shortKind : String -> String
+shortKind kind =
+    case kind of
+        "element" ->
+            "el"
+
+        "object" ->
+            "obj"
+
+        "array" ->
+            "arr"
+
+        "item_type" ->
+            "type"
+
+        _ ->
+            kind
 
 
 
