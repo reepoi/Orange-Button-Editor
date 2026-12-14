@@ -4634,7 +4634,7 @@ listRow ws p r =
     in
     row
         [ width fill
-        , paddingXY 12 6
+        , paddingXY 12 3
         , spacing 8
         , pointer
         , Events.onClick (Select r.name)
@@ -4650,7 +4650,8 @@ listRow ws p r =
         [ -- a slot as wide as the widest badge ("item type"), so the names line up
           el [ width (px 52) ] (badge r.kind)
         , el
-            ([ width fill, clip ]
+            -- clip cuts at the text's line box, so the padding inside it keeps descenders (g, y)
+            ([ width fill, clip, paddingXY 0 3 ]
                 ++ (if r.deprecated then
                         [ Font.strike, Font.color grey, htmlAttribute (Html.Attributes.title "deprecated") ]
 
