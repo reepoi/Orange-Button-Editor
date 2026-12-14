@@ -292,6 +292,23 @@
     "Compound" (compound! conn e)
     (fail! (str "unknown edit " (:tag e))))))
 
+(defn- refusal
+  "The hard problems as one message. A problem found in many schemas is said once, with the
+  first three of them and how many more: an edit to a shared item type can break it in dozens,
+  and a list of every one would bury the reason."
+  [hard]
+  (let [details (distinct (map :detail hard))
+        names-of (group-by :detail hard)]
+    (.join (mapv (fn [detail]
+                   (let [names (vec (distinct (map :name (names-of detail))))
+                         n (count names)]
+                     (if (= n 1)
+                       (str (first names) " " detail)
+                       (str detail ", in " (.join (vec (take 3 names)) ", ")
+                            (if (> n 3) (str " and " (- n 3) " more") "")))))
+                 details)
+           "; ")))
+
 (defn- run-checked!
   "Applies an edit in a transaction and runs the hard checks over the schemas it touched.
   Returns {:ok true :inverse :edit :warnings} or, with nothing changed, {:ok false :error
@@ -306,7 +323,7 @@
       (if (seq hard)
         (do (.exec conn "ROLLBACK")
             {:ok false
-             :error (.join (mapv #(str (:name %) " " (:detail %)) hard) "; ")
+             :error (refusal hard)
              :problems hard})
         (do (after! inverse applied)
             (.exec conn "COMMIT")
