@@ -5338,9 +5338,7 @@ details model header =
                   else
                     section "All of" [ refList (own "allOf" ++ inherited "allOf"), adder model header AllOf "Inherit from an object" ]
                 , section ("Members (" ++ String.fromInt (List.length (own "properties" ++ inherited "properties")) ++ ")")
-                    [ membersTable model header (List.sortBy .name (own "properties" ++ inherited "properties"))
-                    , adder model header Properties "Add a member"
-                    ]
+                    [ membersTable model header (adder model header Properties "Add a member") (List.sortBy .name (own "properties" ++ inherited "properties")) ]
                 , variantsSection model header (own "oneOf" ++ own "anyOf") (inherited "oneOf" ++ inherited "anyOf") refList
                 ]
 
@@ -5382,49 +5380,77 @@ details model header =
 
 
 {-| An object's members, one line each: the name links and reads as text until hovered; the
-value says what a document holds there ("string · 11 unit options", "array of Warranty"); an
-inherited member names the object it comes from. -}
-membersTable : Model -> T.Header -> List T.Reference -> Element Msg
-membersTable model header members =
+value says what a document holds there ("string · 11 unit options", "array of Warranty"). Its
+own come first, with the adder under them; then those it inherits, a group per object they
+come from, whose heading links to where they are edited. The groups share their columns, so they line up. -}
+membersTable : Model -> T.Header -> Element Msg -> List T.Reference -> Element Msg
+membersTable model header addMember members =
     let
         name =
             header.name
-    in
-    ruledTable
-        ([ RuledColumn (fillPortion 4)
-            "Name"
-            (\r ->
-                row [ width fill, spacing 8 ]
-                    [ el [ width fill, pointer, mouseOver [ Font.color linkBlue ], Events.onClick (Drill ("in:" ++ name) r.name), htmlAttribute (Html.Attributes.style "min-width" "0") ] (oneLine [] r.name)
-                    , if r.via /= name then
-                        el [ Font.color grey, Font.size 12 ] (text ("from " ++ r.via))
+
+        ( own, inherited ) =
+            List.partition (\r -> r.via == name) members
+
+        parents =
+            inherited |> List.map .via |> Set.fromList |> Set.toList
+
+        table action rows =
+            ruledTable
+                ([ RuledColumn (fillPortion 4)
+                    "Name"
+                    (\r -> el [ width fill, pointer, mouseOver [ Font.color linkBlue ], Events.onClick (Drill ("in:" ++ name) r.name), htmlAttribute (Html.Attributes.style "min-width" "0") ] (oneLine [] r.name))
+                 , RuledColumn (fillPortion 3)
+                    "Value"
+                    (\r ->
+                        oneLine
+                            (if r.kind == "element" then
+                                []
+
+                             else
+                                [ Font.color grey ]
+                            )
+                            r.value
+                    )
+                 , RuledColumn (fillPortion 5) "Description" (\r -> oneLine [ Font.color grey ] (firstLineWhole r.description))
+                 ]
+                    ++ (if model.editing then
+                            [ RuledColumn (px 110) "" action ]
+
+                        else
+                            []
+                       )
+                )
+                rows
+
+        group parent =
+            let
+                rows =
+                    List.filter (\r -> r.via == parent) inherited
+            in
+            column [ width fill, spacing 8 ]
+                [ row [ spacing 8, Font.size 14 ]
+                    [ el [ Font.color grey ] (text "From")
+                    , el [ Font.semiBold ] (schemaLink ("in:" ++ name) parent)
+                    , el [ Font.color grey ] (text (String.fromInt (List.length rows)))
+                    , if model.editing then
+                        actionLink orange (Drill ("in:" ++ name) parent) ("edit in " ++ parent)
 
                       else
                         none
                     ]
-            )
-         , RuledColumn (fillPortion 3)
-            "Value"
-            (\r ->
-                oneLine
-                    (if r.kind == "element" then
-                        []
+                , table (\_ -> none) rows
+                ]
+    in
+    column [ width fill, spacing 20 ]
+        ((if List.isEmpty own then
+            addMember
 
-                     else
-                        [ Font.color grey ]
-                    )
-                    r.value
-            )
-         , RuledColumn (fillPortion 5) "Description" (\r -> oneLine [ Font.color grey ] (firstLineWhole r.description))
-         ]
-            ++ (if model.editing then
-                    [ RuledColumn (px 110) "" (referenceAction header) ]
-
-                else
-                    []
-               )
+          else
+            column [ width fill, spacing 8 ] [ table (referenceAction header) own, addMember ]
+         )
+            :: List.map group parents
         )
-        members
 
 
 {-| An item type's own options of one field, editable in place. When something in its
