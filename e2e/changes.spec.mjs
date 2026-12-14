@@ -24,7 +24,7 @@ test.afterAll(async () => {
   await page?.context().close();
 });
 
-test("no changes at first", () => page.getByText("No changes").waitFor());
+test("no changes at first: the bar offers only Compare", () => page.getByText("Compare…").waitFor());
 test("make changes", async () => {
   await page.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Description").fill("A single device.");

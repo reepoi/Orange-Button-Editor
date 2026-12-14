@@ -26,13 +26,16 @@
   :github for a GitHub source the repository, commit and file it came from or was saved as
   :branch {:repo :branch} the branch a save can commit to, :pull {:repo :number :author} its
     pull request
-  :unsaved how many changes it holds that are not saved, as last counted; nil after an edit"
+  :unsaved how many changes it holds that are not saved, as last counted; nil after an edit
+  :other {:db :conn} what it is compared with, when that is not an open workspace: imported
+    once, and kept until it is compared with something else"
   (js/Map.))
 
 (defn- close-all! [w]
   (.close (:conn w))
   (some-> (:saved w) .close)
-  (some-> (:base w) .close))
+  (some-> (:base w) .close)
+  (some-> (:other w) :conn .close))
 
 (defn- workspace [db]
   (or (.get workspaces db) (throw (js/Error. (str "No open workspace named " db)))))
@@ -183,6 +186,41 @@
               (diff/apply-diff! (:conn w) (diff/diff (:conn w) goal))))
           (finally (.close goal)))))))
 
+(defn ^:async other-of
+  "The database a workspace is compared with: the open workspace named other-db, as it is
+  now, or else the source read and imported, kept for the next comparison"
+  [w other-db source]
+  (if-let [o (.get workspaces other-db)]
+    (:conn o)
+    (if (= other-db (:db (:other w)))
+      (:conn (:other w))
+      (do
+        (when-not source
+          (throw (js/Error. "That file is no longer open. Open it again to compare with it.")))
+        (let [conn (:db (js-await (import/import-yaml (:text (js-await (source-text source))))))]
+          (some-> (:other w) :conn .close)
+          (aset w "other" {:db other-db :conn conn})
+          conn)))))
+
+(defn ^:async compare
+  "The edits that would make the workspace match the other taxonomy, what each depends on,
+  and their change log"
+  [w other-db source]
+  (let [other (js-await (other-of w other-db source))
+        edits (diff/diff (:conn w) other)]
+    {:edits edits
+     :dependencies (mapv #(vec (sort %)) (diff/dependencies edits))
+     :log (changelog/change-log edits (kind-in [other (:conn w)]))}))
+
+(defn ^:async bring-in!
+  "Applies the comparison's edits but the dropped ones, and those that depend on them, as one
+  edit, which undo takes back. Refused when either side changed since the edits were listed."
+  [w other-db source dropped expected]
+  (let [edits (diff/diff (:conn w) (js-await (other-of w other-db source)))]
+    (if (not= expected (count edits))
+      {:ok false :error "One side has changed since the edits were listed; look at them again." :problems []}
+      (diff/apply-diff! (:conn w) (:kept (diff/drop-edits edits dropped))))))
+
 (defn- download! [text filename type]
   (let [url (js/URL.createObjectURL (js/Blob. #js [text] #js {:type type}))
         a (js/document.createElement "a")]
@@ -310,6 +348,11 @@
         "Changes" (assoc (js-await (changes (workspace db))) :tag "Changes" :id id)
         "Revert" (let [w (workspace db)]
                    (edit-result id (:conn w) (changed! w (js-await (revert! w (.-indexes req) (.-expected req))))))
+        ;; source is null for a file that is no longer open, which cannot be read again
+        "Compare" (assoc (js-await (compare (workspace db) (.-otherDb req) (.-source req))) :tag "Compared" :id id)
+        "BringIn" (let [w (workspace db)]
+                    (edit-result id (:conn w)
+                                 (changed! w (js-await (bring-in! w (.-otherDb req) (.-source req) (.-dropped req) (.-expected req))))))
         "Copy" (do (js-await (.writeText js/navigator.clipboard (.-text req)))
                    {:tag "Delivered" :id id})
         "Export" (let [yaml (export/export-yaml (:conn (workspace db)) (or (.-form req) "sugared"))]

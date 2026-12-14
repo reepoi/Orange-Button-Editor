@@ -123,6 +123,19 @@ type alias Changes =
     }
 
 
+{-| What a workspace is compared with (design doc, Diff): the edits that would make it match
+the other taxonomy, listed for the workspace named db -}
+type alias Compared =
+    { db : String, with : Source, changes : Changes }
+
+
+{-| The choices of the Changes view's Compare with -}
+type CompareChoice
+    = CompareSource
+    | CompareWith Source
+    | CompareOther
+
+
 {-| What a pending request is for. A response whose request is no longer pending (the user
 moved on) is dropped, so a late answer never overwrites the current view.
 -}
@@ -141,6 +154,7 @@ type Purpose
     | PDeliver String
     | PApply After
     | PChanges
+    | PCompare String Source
     | PSuggest SuggestFor
     | PSuggestMore SuggestFor
     | PDialogUsers
@@ -168,6 +182,7 @@ type After
     | AfterPlain
     | AfterConstraint
     | AfterRevert
+    | AfterBringIn
 
 
 type SuggestFor
@@ -401,6 +416,10 @@ type alias Model =
     , changes : Maybe Changes
     , changesError : Maybe String
     , confirmRevert : Maybe (List Int)
+    , compared : Maybe Compared
+    , compareError : Maybe String
+    , unticked : List Int
+    , compareInput : Maybe String
     , constraintForm : Maybe ConstraintForm
     , exportMenu : Bool
     , taxonomyRepo : String
@@ -439,7 +458,7 @@ emptyDefinition =
 
 defaultParams : Params
 defaultParams =
-    { q = "", selected = Nothing, tab = Details, seed = 1, changes = False }
+    { q = "", selected = Nothing, tab = Details, seed = 1, changes = False, compare = Nothing }
 
 
 taxonomyRepoOf : D.Value -> String
@@ -475,6 +494,10 @@ init flags url key =
         , changes = Nothing
         , changesError = Nothing
         , confirmRevert = Nothing
+        , compared = Nothing
+        , compareError = Nothing
+        , unticked = []
+        , compareInput = Nothing
         , constraintForm = Nothing
         , exportMenu = False
         , taxonomyRepo = taxonomyRepoOf flags
@@ -783,6 +806,48 @@ gitHubLink text =
 
     else
         Nothing
+
+
+{-| What the Compare with box names: a GitHub link, #12 for a pull request of the taxonomy
+repository, owner:branch for a branch of a fork, or a branch, tag or commit of the taxonomy
+repository -}
+compareSourceOf : Model -> String -> Maybe Source
+compareSourceOf model input =
+    let
+        t =
+            String.trim input
+
+        ( owner, repo ) =
+            taxonomyOwnerAndName model
+    in
+    case gitHubLink t of
+        Just (RepoLink o r ref) ->
+            Just (GitHub { owner = o, repo = r, ref = Maybe.withDefault (defaultBranchOf model o r |> Maybe.withDefault "main") ref })
+
+        Just (PullLink o r n) ->
+            Just (Pull { owner = o, repo = r, number = n })
+
+        Nothing ->
+            if t == "" || String.contains " " t then
+                Nothing
+
+            else if String.startsWith "#" t then
+                String.toInt (String.dropLeft 1 t) |> Maybe.map (\n -> Pull { owner = owner, repo = repo, number = n })
+
+            else
+                case String.split ":" t of
+                    [ o, ref ] ->
+                        if o == "" || ref == "" then
+                            Nothing
+
+                        else
+                            Just (GitHub { owner = o, repo = repo, ref = ref })
+
+                    [ ref ] ->
+                        Just (GitHub { owner = owner, repo = repo, ref = ref })
+
+                    _ ->
+                        Nothing
 
 
 dropPrefix : String -> String -> String
@@ -1160,6 +1225,82 @@ requestChanges model =
             ( model, Cmd.none )
 
 
+{-| Asks for the edits that would make the workspace match what it is compared with, when
+the Changes view compares it with something -}
+requestCompare : Model -> ( Model, Cmd Msg )
+requestCompare model =
+    case model.route of
+        InWorkspace source p ->
+            case ( p.changes, p.compare ) of
+                ( True, Just other ) ->
+                    let
+                        db =
+                            Route.dbName source
+                    in
+                    send (PCompare db other)
+                        [ ( "tag", E.string "Compare" )
+                        , ( "db", E.string db )
+                        , ( "otherDb", E.string (Route.dbName other) )
+                        , ( "source", bridgeSource other )
+                        ]
+                        (dropPending isCompare model)
+
+                _ ->
+                    ( model, Cmd.none )
+
+        _ ->
+            ( model, Cmd.none )
+
+
+isCompare : Purpose -> Bool
+isCompare purpose =
+    case purpose of
+        PCompare _ _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| A source as the bridge reads it; null for a file from disk, which cannot be read again -}
+bridgeSource : Source -> E.Value
+bridgeSource source =
+    case source of
+        Bundled ->
+            E.object [ ( "kind", E.string "bundled" ) ]
+
+        Local _ ->
+            E.null
+
+        GitHub g ->
+            E.object [ ( "kind", E.string "github" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "ref", E.string g.ref ) ]
+
+        Pull g ->
+            E.object [ ( "kind", E.string "pull" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "number", E.int g.number ) ]
+
+
+{-| The edits the one at i needs: it, and every edit it depends on, directly or not -}
+withDependencies : List (List Int) -> Int -> List Int
+withDependencies deps i =
+    let
+        depsOf j =
+            List.drop j deps |> List.head |> Maybe.withDefault []
+
+        grow set frontier =
+            case frontier of
+                [] ->
+                    set
+
+                j :: rest ->
+                    let
+                        new =
+                            List.filter (\d -> not (Set.member d set)) (depsOf j)
+                    in
+                    grow (List.foldl Set.insert set new) (rest ++ new)
+    in
+    grow (Set.singleton i) [ i ] |> Set.toList
+
+
 {-| The edits that go with the one at i: it, and every edit that depends on those, directly
 or not -}
 withDependents : List (List Int) -> Int -> List Int
@@ -1475,6 +1616,24 @@ sync old model =
                             else
                                 ( m, Cmd.none )
                         )
+                    |> andThen
+                        (\m ->
+                            let
+                                shown =
+                                    Maybe.map (\c -> ( c.db, Just c.with )) m.compared == Just ( db, p.compare )
+                            in
+                            if p.changes && p.compare /= Nothing && (Maybe.map .compare oldP /= Just p.compare || Maybe.map .changes oldP /= Just True || not shown) then
+                                requestCompare
+                                    (if shown then
+                                        m
+
+                                     else
+                                        { m | unticked = [], compareError = Nothing }
+                                    )
+
+                            else
+                                ( m, Cmd.none )
+                        )
 
         Home ->
             loadPulls model
@@ -1675,6 +1834,11 @@ type Msg
     | ConfirmDialog
     | CloseDialog
     | ShowChanges Bool
+    | ChooseCompare CompareChoice
+    | SetCompareInput String
+    | CompareWithInput
+    | ToggleCompared Int
+    | BringIn
     | AskRevert Int
     | ConfirmRevert
     | CancelRevert
@@ -2126,7 +2290,7 @@ update msg model =
 
         Select name ->
             -- picking a schema shows it, so the Changes view closes
-            setParams True (\p -> { p | selected = Just name, changes = False }) model
+            setParams True (\p -> { p | selected = Just name, changes = False, compare = Nothing }) model
 
         Drill q name ->
             case currentParams model of
@@ -2552,7 +2716,64 @@ update msg model =
             ( { model | dialog = Nothing }, Cmd.none )
 
         ShowChanges show ->
-            setParams True (\p -> { p | changes = show }) model
+            setParams True (\p -> { p | changes = show, compare = Nothing }) model
+
+        ChooseCompare choice ->
+            case choice of
+                CompareSource ->
+                    setParams True (\p -> { p | compare = Nothing }) { model | compareInput = Nothing, compareError = Nothing }
+
+                CompareWith other ->
+                    setParams True (\p -> { p | compare = Just other }) { model | compareInput = Nothing, compareError = Nothing }
+
+                CompareOther ->
+                    ( { model | compareInput = Just "", compareError = Nothing }, Cmd.none )
+
+        SetCompareInput value ->
+            ( { model | compareInput = Just value }, Cmd.none )
+
+        CompareWithInput ->
+            case Maybe.andThen (compareSourceOf model) model.compareInput of
+                Just other ->
+                    update (ChooseCompare (CompareWith other)) model
+
+                Nothing ->
+                    ( { model | compareError = Just "Give a branch, tag or commit of the taxonomy repository, owner:branch for a fork, #12 for a pull request, or a GitHub link." }, Cmd.none )
+
+        ToggleCompared i ->
+            case model.compared of
+                Just c ->
+                    ( { model
+                        | unticked =
+                            if List.member i model.unticked then
+                                -- ticking an edit ticks the edits it needs
+                                List.filter (\j -> not (List.member j (withDependencies c.changes.dependencies i))) model.unticked
+
+                            else
+                                -- unticking it unticks the edits that need it
+                                Set.toList (Set.fromList (model.unticked ++ withDependents c.changes.dependencies i))
+                      }
+                    , Cmd.none
+                    )
+
+                Nothing ->
+                    ( model, Cmd.none )
+
+        BringIn ->
+            case ( model.compared, currentDb model ) of
+                ( Just c, Just db ) ->
+                    send (PApply AfterBringIn)
+                        [ ( "tag", E.string "BringIn" )
+                        , ( "db", E.string db )
+                        , ( "otherDb", E.string (Route.dbName c.with) )
+                        , ( "source", bridgeSource c.with )
+                        , ( "dropped", E.list E.int model.unticked )
+                        , ( "expected", E.int (List.length c.changes.edits) )
+                        ]
+                        model
+
+                _ ->
+                    ( model, Cmd.none )
 
         AskRevert i ->
             case model.changes of
@@ -2801,6 +3022,9 @@ rejected after err model =
         AfterRevert ->
             { model | changesError = Just err }
 
+        AfterBringIn ->
+            { model | compareError = Just err }
+
         AfterConstraint ->
             { model | constraintForm = Maybe.map (\f -> { f | error = Just err }) model.constraintForm }
 
@@ -2872,11 +3096,15 @@ applied after value model =
         AfterRevert ->
             refresh { updated | confirmRevert = Nothing }
 
+        AfterBringIn ->
+            refresh { updated | unticked = [], compareError = Nothing }
+
         AfterConstraint ->
             refresh { updated | constraintForm = Nothing }
     )
-        -- the markers and the changed filter follow the changes
+        -- the markers and the changed filter follow the changes, and a comparison follows both
         |> andThen requestChanges
+        |> andThen requestCompare
 
 
 refreshList : Model -> ( Model, Cmd Msg )
@@ -2994,6 +3222,9 @@ respond purpose tag value model =
 
             PChanges ->
                 ( { model | changesError = Just err }, Cmd.none )
+
+            PCompare _ _ ->
+                ( { model | compareError = Just err }, Cmd.none )
 
             PForks ->
                 -- suggestions are a help: without them the fields still take any text
@@ -3121,6 +3352,43 @@ respond purpose tag value model =
 
             PApply after ->
                 applied after value model
+
+            PCompare db other ->
+                let
+                    edits =
+                        D.decodeValue (D.field "edits" (D.list D.value)) value |> Result.withDefault []
+
+                    same =
+                        case model.compared of
+                            Just c ->
+                                c.db == db && c.with == other && List.map (E.encode 0) c.changes.edits == List.map (E.encode 0) edits
+
+                            Nothing ->
+                                False
+                in
+                ( { model
+                    | compared =
+                        Just
+                            { db = db
+                            , with = other
+                            , changes =
+                                { edits = edits
+                                , dependencies = D.decodeValue (D.field "dependencies" (D.list (D.list D.int))) value |> Result.withDefault []
+                                , log = D.decodeValue (D.field "log" (D.list D.string)) value |> Result.withDefault []
+                                }
+                            }
+                    , compareError = Nothing
+
+                    -- what is unticked keeps only while the list stays the same
+                    , unticked =
+                        if same then
+                            model.unticked
+
+                        else
+                            []
+                  }
+                , Cmd.none
+                )
 
             PChanges ->
                 let
@@ -4276,7 +4544,9 @@ leftPanel model ws p =
                         actionLink orange (ShowChanges True) ("Changes (" ++ String.fromInt ws.changeCount ++ ")")
 
                      else
-                        el [ Font.color (rgb255 190 190 190), Font.size 12 ] (text "No changes")
+                        -- no changes of its own: the view compares it with something else
+                        el [ htmlAttribute (Html.Attributes.title "No changes. Compare it with another branch or workspace.") ]
+                            (actionLink grey (ShowChanges True) "Compare…")
                     )
                 , el [ paddingXY 10 0 ] (actionLink orange OpenNew "+ New schema")
                 , el [ pointer, Events.onClick ToggleSql, Font.underline ]
@@ -6397,14 +6667,223 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
 
 
 {-| The review before saving: the change log, and the edits, any of which can be taken back
-with the edits that depend on it -}
+with the edits that depend on it. Compared with another taxonomy instead, the edits that
+would make the workspace match it, to bring in. -}
 changesView : Model -> Workspace -> List (Element Msg)
 changesView model ws =
+    let
+        p =
+            currentParamsOr model
+    in
     [ row [ width fill, spacing 12 ]
-        [ el [ Font.size 22, Font.bold ] (text "Changes")
+        [ el [ Font.size 22, Font.bold ]
+            (text
+                (if p.compare == Nothing then
+                    "Changes"
+
+                 else
+                    "Compare"
+                )
+            )
         , el [ alignRight ] (button [] (ShowChanges False) "Close")
         ]
-    , paragraph [ Font.color grey ] [ text ("Since " ++ ws.title ++ " was opened.") ]
+    , compareChooser model ws p
+    ]
+        ++ (case p.compare of
+                Just other ->
+                    comparedView model ws other
+
+                Nothing ->
+                    ownChangesView model ws
+           )
+
+
+{-| Compare with: the workspace's source (its own changes), the taxonomy repository's
+default branch, the other open workspaces, or any branch, tag, commit or pull request -}
+compareChooser : Model -> Workspace -> Params -> Element Msg
+compareChooser model ws p =
+    let
+        ( owner, repo ) =
+            taxonomyOwnerAndName model
+
+        defaultBranch =
+            GitHub { owner = owner, repo = repo, ref = defaultBranchOf model owner repo |> Maybe.withDefault "main" }
+
+        others =
+            (defaultBranch :: List.map .source (Dict.values model.workspaces))
+                ++ (case p.compare of
+                        Just c ->
+                            [ c ]
+
+                        Nothing ->
+                            []
+                   )
+                |> List.filter ((/=) ws.source)
+                |> List.foldl
+                    (\src acc ->
+                        if List.member src acc then
+                            acc
+
+                        else
+                            acc ++ [ src ]
+                    )
+                    []
+
+        selected =
+            case ( model.compareInput, p.compare ) of
+                ( Just _, _ ) ->
+                    CompareOther
+
+                ( Nothing, Just c ) ->
+                    CompareWith c
+
+                ( Nothing, Nothing ) ->
+                    CompareSource
+    in
+    column [ spacing 8, width fill ]
+        [ Input.radio [ spacing 6, Font.size 14, htmlAttribute (Html.Attributes.id "compare-with") ]
+            { onChange = ChooseCompare
+            , selected = Just selected
+            , label = Input.labelAbove [ Font.size 12, Font.color grey, paddingXY 0 4 ] (text "Compare with")
+            , options =
+                Input.option CompareSource (text "Where it was opened: its own changes")
+                    :: List.map (\src -> Input.option (CompareWith src) (text (compareLabel model src))) others
+                    ++ [ Input.option CompareOther (text "Another branch, tag, commit or pull request…") ]
+            }
+        , case model.compareInput of
+            Just value ->
+                row [ spacing 8, width fill ]
+                    [ Input.text [ paddingXY 8 6, width (maximum 420 fill), htmlAttribute (Html.Attributes.id "compare-input"), htmlAttribute (Html.Attributes.autofocus True), onKey "Enter" CompareWithInput ]
+                        { onChange = SetCompareInput
+                        , text = value
+                        , placeholder = Just (Input.placeholder [] (text "feature/units, owner:branch, #12 or a GitHub link"))
+                        , label = Input.labelHidden "Branch, tag, commit or pull request"
+                        }
+                    , primaryButton CompareWithInput "Compare"
+                    ]
+
+            Nothing ->
+                none
+        ]
+
+
+{-| What a comparison is with, in words: an open workspace by its tab's title -}
+compareTitle : Model -> Source -> String
+compareTitle model src =
+    case ( Dict.get (Route.dbName src) model.workspaces, src ) of
+        ( Just w, _ ) ->
+            w.title
+
+        ( Nothing, Local _ ) ->
+            "a file that is no longer open"
+
+        ( Nothing, Bundled ) ->
+            "the bundled file"
+
+        ( Nothing, GitHub g ) ->
+            gitHubTitle model g ++ " on GitHub"
+
+        ( Nothing, Pull _ ) ->
+            "pull request " ++ sourceTitle model src
+
+
+compareLabel : Model -> Source -> String
+compareLabel model src =
+    if Dict.member (Route.dbName src) model.workspaces then
+        compareTitle model src ++ " (open)"
+
+    else
+        case src of
+            GitHub g ->
+                if g.owner ++ "/" ++ g.repo == model.taxonomyRepo then
+                    g.ref ++ " of " ++ model.taxonomyRepo
+
+                else
+                    compareTitle model src
+
+            _ ->
+                compareTitle model src
+
+
+{-| The edits that would make the workspace match the other taxonomy, with boxes to choose
+the ones to bring in -}
+comparedView : Model -> Workspace -> Source -> List (Element Msg)
+comparedView model ws other =
+    let
+        title =
+            compareTitle model other
+    in
+    [ paragraph [ Font.color grey ]
+        [ text ("The edits that would make " ++ ws.title ++ " match " ++ title ++ ". Untick the ones to leave out; the edits that need one go with it.") ]
+    , case model.compareError of
+        Just e ->
+            paragraph [ Font.color red ] [ text e ]
+
+        Nothing ->
+            none
+    ]
+        ++ (case model.compared of
+                Just c ->
+                    if c.db /= Route.dbName ws.source || c.with /= other then
+                        [ el [ Font.color grey ] (text "Comparing…") ]
+
+                    else if List.isEmpty c.changes.edits then
+                        [ el [ Font.color grey ] (text ("Nothing to bring in: " ++ ws.title ++ " matches " ++ title ++ ".")) ]
+
+                    else
+                        let
+                            ticked =
+                                List.length c.changes.edits - List.length model.unticked
+                        in
+                        [ section "Change log"
+                            [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.changes.log) ]
+                        , section ("Edits (" ++ String.fromInt (List.length c.changes.edits) ++ ")")
+                            [ row [ spacing 12 ]
+                                [ if ticked == 0 then
+                                    el [ Font.color grey ] (text "No edits ticked.")
+
+                                  else
+                                    primaryButton BringIn
+                                        ("Bring in "
+                                            ++ (if ticked == 1 then
+                                                    "1 edit"
+
+                                                else
+                                                    String.fromInt ticked ++ " edits"
+                                               )
+                                        )
+                                , el [ Font.size 12, Font.color grey ] (text "This is one edit: Undo takes it back.")
+                                ]
+                            , column [ width fill, spacing 2 ]
+                                (List.indexedMap
+                                    (\i e ->
+                                        el [ width fill, paddingXY 8 5 ]
+                                            (Input.checkbox [ width fill ]
+                                                { onChange = \_ -> ToggleCompared i
+                                                , icon = Input.defaultCheckbox
+                                                , checked = not (List.member i model.unticked)
+                                                , label = Input.labelRight [ width fill ] (paragraph [] [ text (describeEdit e) ])
+                                                }
+                                            )
+                                    )
+                                    c.changes.edits
+                                )
+                            ]
+                        ]
+
+                Nothing ->
+                    if model.compareError == Nothing then
+                        [ el [ Font.color grey ] (text "Comparing…") ]
+
+                    else
+                        []
+           )
+
+
+{-| The workspace's own changes, since it was opened -}
+ownChangesView : Model -> Workspace -> List (Element Msg)
+ownChangesView model ws =
+    [ paragraph [ Font.color grey ] [ text ("Since " ++ ws.title ++ " was opened.") ]
     , case model.changesError of
         Just e ->
             paragraph [ Font.color red ] [ text e ]

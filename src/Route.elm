@@ -1,4 +1,4 @@
-module Route exposing (Params, Route(..), Source(..), Tab(..), dbName, fromUrl, toString)
+module Route exposing (Params, Route(..), Source(..), Tab(..), dbName, fromUrl, sourcePath, toString)
 
 {-| The URL holds the workspace, the search, the selected schema and the tab, so back and
 forward restore all four (design doc, Workspace UI, Navigation). The seed of the Example tab
@@ -42,6 +42,7 @@ type alias Params =
     , tab : Tab
     , seed : Int
     , changes : Bool
+    , compare : Maybe Source
     }
 
 
@@ -68,12 +69,13 @@ tabs =
 
 params : Query.Parser Params
 params =
-    Query.map5 Params
+    Query.map6 Params
         (Query.map (Maybe.withDefault "") (Query.string "q"))
         (Query.string "s")
         (Query.map (Maybe.withDefault Details) (Query.enum "tab" (Dict.fromList tabs)))
         (Query.map (Maybe.withDefault 1) (Query.int "seed"))
         (Query.map ((==) (Just "changes")) (Query.string "view"))
+        (Query.map (Maybe.andThen sourceFromPath) (Query.string "compare"))
 
 
 fromUrl : Url -> Route
@@ -95,6 +97,25 @@ fromUrl url =
                 )
                 url
                 |> Maybe.withDefault NotFound
+
+
+{-| A source from the path of its workspace, as the compare parameter holds it -}
+sourceFromPath : String -> Maybe Source
+sourceFromPath path =
+    case gitHubSource path of
+        Just source ->
+            Just source
+
+        Nothing ->
+            case List.filter ((/=) "") (String.split "/" path) of
+                [ "bundled" ] ->
+                    Just Bundled
+
+                [ "local", n ] ->
+                    Maybe.map Local (String.toInt n)
+
+                _ ->
+                    Nothing
 
 
 {-| /gh/{owner}/{repo}/tree/{ref}, where the ref is the rest of the path, and
@@ -129,29 +150,38 @@ toString route =
 
         InWorkspace source p ->
             let
-                path =
-                    case source of
-                        Bundled ->
-                            [ "bundled" ]
-
-                        Local n ->
-                            [ "local", String.fromInt n ]
-
-                        GitHub g ->
-                            [ "gh", g.owner, g.repo, "tree" ] ++ String.split "/" g.ref
-
-                        Pull g ->
-                            [ "gh", g.owner, g.repo, "pull", String.fromInt g.number ]
-
                 tabName =
                     tabs |> List.filter (\( _, t ) -> t == p.tab) |> List.map Tuple.first |> List.head
             in
-            Builder.absolute path
+            Builder.absolute (pathOf source)
                 (List.filterMap identity
                     [ if p.q == "" then Nothing else Just (Builder.string "q" p.q)
                     , Maybe.map (Builder.string "s") p.selected
                     , if p.tab == Details then Nothing else Maybe.map (Builder.string "tab") tabName
                     , if p.seed == 1 then Nothing else Just (Builder.int "seed" p.seed)
                     , if p.changes then Just (Builder.string "view" "changes") else Nothing
+                    , Maybe.map (Builder.string "compare" << sourcePath) p.compare
                     ]
                 )
+
+
+pathOf : Source -> List String
+pathOf source =
+    case source of
+        Bundled ->
+            [ "bundled" ]
+
+        Local n ->
+            [ "local", String.fromInt n ]
+
+        GitHub g ->
+            [ "gh", g.owner, g.repo, "tree" ] ++ String.split "/" g.ref
+
+        Pull g ->
+            [ "gh", g.owner, g.repo, "pull", String.fromInt g.number ]
+
+
+{-| The path of a source's workspace: /gh/o/r/tree/main -}
+sourcePath : Source -> String
+sourcePath source =
+    Builder.absolute (pathOf source) []

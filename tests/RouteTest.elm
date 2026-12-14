@@ -18,7 +18,7 @@ route path =
 
 params : Route.Params
 params =
-    { q = "", selected = Nothing, tab = Details, seed = 1, changes = False }
+    { q = "", selected = Nothing, tab = Details, seed = 1, changes = False, compare = Nothing }
 
 
 suite : Test
@@ -65,4 +65,16 @@ suite =
             \_ ->
                 Route.dbName (Pull { owner = "o", repo = "r", number = 1 })
                     |> Expect.notEqual (Route.dbName (GitHub { owner = "o", repo = "r", ref = "1" }))
+        , test "what a workspace is compared with is in its URL" <|
+            \_ ->
+                route "/bundled?view=changes&compare=%2Fgh%2Fo%2Fr%2Ftree%2Ffeature%2Funits"
+                    |> Expect.equal (InWorkspace Bundled { params | changes = True, compare = Just (GitHub { owner = "o", repo = "r", ref = "feature/units" }) })
+        , test "a comparison is written back the same, whatever it is with" <|
+            \_ ->
+                [ Bundled, Local 2, Pull { owner = "o", repo = "r", number = 4 }, GitHub { owner = "o", repo = "r", ref = "main" } ]
+                    |> List.map (\c -> InWorkspace (Local 1) { params | changes = True, compare = Just c })
+                    |> List.map (\r -> route (Route.toString r) == r)
+                    |> Expect.equal [ True, True, True, True ]
+        , test "a comparison with nothing it can read is dropped" <|
+            \_ -> route "/bundled?view=changes&compare=%2Fnowhere" |> Expect.equal (InWorkspace Bundled { params | changes = True })
         ]

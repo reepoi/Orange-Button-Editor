@@ -12,7 +12,7 @@ in-memory workspaces, so they cannot interfere.
 ## One page per story {#serial}
 
 <!-- at e2e/changes.spec.mjs from "import" until "test(\"no changes at first\"" -->
-@code e2e/changes.spec.mjs:3-25
+@code e2e/changes.spec.mjs:3-109
 
 The steps of a file run in order on one shared page, as a person would use
 the app: each step starts where the last one left off. `beforeAll` opens the

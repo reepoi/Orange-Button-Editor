@@ -29,7 +29,7 @@ The app asks for the changes after every edit, undo and redo, so the counts
 and markers are always current.
 
 <!-- at src/Main.elm respond/PChanges#2 -->
-@code src/Main.elm:3125-3161
+@code src/Main.elm:3393-3429
 
 The answer updates the workspace's count and changed names, and refreshes
 the list if it is showing the `changed` filter.
@@ -62,8 +62,11 @@ only text, numbers and blobs.
 @code src/Main.elm::changesView
 
 `view=changes` in the URL opens the view in the right panel, so Back closes
-it. Picking a schema in the list closes it too (`update.Select`). It shows the change log, Copy as Markdown, and the edits in words, each
-with Take back.
+it. Picking a schema in the list closes it too (`update.Select`). Above the
+list is Compare with (the last section): left on where the workspace was
+opened, it shows the change log, Copy as Markdown, and the edits in words,
+each with Take back. A workspace with no changes still offers the view, as
+Compare… in the bar.
 
 @code src/Main.elm::describeEdit
 
@@ -101,6 +104,55 @@ so it refuses and asks you to look again. Otherwise `revert!` builds the goal
 workspace to the goal as one Compound edit. So Undo brings everything back in
 one step.
 
+# Comparing with another taxonomy
+
+## Compare with {#compare-with}
+
+@code src/Main.elm::compareChooser
+
+The view compares the workspace with its source unless you choose something
+else: the taxonomy repository's default branch, another open workspace, or a
+branch, tag, commit or pull request named in the box (`compareSourceOf`).
+The choice is `compare=` in the URL (`Route.sourcePath`), so Back and reload
+keep it. The markers, the `changed` filter and Changes (n) still count the
+workspace's own changes, whatever it is compared with.
+
+@code src/Main.elm::requestCompare
+
+It is asked for when the comparison is shown and after every edit, like the
+changes. A file from disk sends no source: it can only be compared with while
+it is open.
+
+## The other side {#other}
+
+@code bridge/bridge.cljs::other-of
+
+An open workspace is compared as it is now, edits and all. Anything else is
+read and imported once and kept with the workspace until it is compared with
+something else; closing the workspace closes it.
+
+@code bridge/bridge.cljs::compare
+
+The list is the diff from the workspace to the other taxonomy: the edits that
+would make it match. That is a two-way diff, with no common base, so it also
+lists taking back this workspace's own changes that the other side lacks.
+
+## Bringing edits in {#bring-in}
+
+@code src/Main.elm::update.ToggleCompared
+
+Every edit starts ticked. Unticking one unticks the edits that depend on it
+(`withDependents`); ticking one ticks the edits it needs
+(`withDependencies`), so what is ticked always stands on its own. The list
+stays ticked as it is only while its edits stay the same.
+
+@code bridge/bridge.cljs::bring-in!
+
+Bring in sends the unticked indexes and how many edits were listed. As with
+Take back, a different count means the indexes may name other edits, so it
+refuses. Otherwise the kept edits go in as one Compound edit, which Undo
+takes back.
+
 # Tests
 
 ## In the browser {#tests}
@@ -109,3 +161,10 @@ one step.
 
 `changes.spec.mjs` makes changes, checks the markers and the filter, the log
 and the clipboard, takes back a create with its dependents, and undoes that.
+
+@code e2e/compare.spec.mjs
+
+`compare.spec.mjs` compares the bundled file with a fake main: it unticks a
+create with the member that needs it, ticks the member back with the create,
+brings in the rest and undoes it, and reloads. Then it compares with a branch
+named in the box, and with another open workspace after editing it.
