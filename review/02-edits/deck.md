@@ -66,6 +66,15 @@ over the schemas it touched (and everything below them in lineage). A hard
 problem rolls the whole edit back, so a workspace never holds a state that
 breaks a rule. Warnings (soft rules) go back with the result.
 
+@code core/src/taxonomy/edit.cljs::refusal
+
+A refused edit leaves nothing wrong, so the refusal says what the edited
+schema would be, from each hard check's third column: "IdentifierTypeItemType
+would constrain Value both by a format or pattern and by options …". Schemas
+that use it follow only for a reason of their own, said once with three of
+them: "AHJID, AssemblyID, ChecklistTemplateID and 35 more, which use
+IdentifierTypeItemType, would compose 2 basic item types; …".
+
 ## The edit log {#log}
 
 @code core/src/taxonomy/edit.cljs::apply!

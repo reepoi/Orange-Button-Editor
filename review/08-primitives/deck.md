@@ -5,9 +5,11 @@
 @code src/Main.elm::valueCard
 
 An item type declares some primitives itself and inherits the rest from the
-item types it composes. The value card's table shows them merged; in edit
-mode the item type's own ones get controls under it. Inherited ones are
-edited on the item type they come from, which the table links to.
+item types it composes. The value card's summary shows them merged, in both
+modes; in Edit mode the item type's own ones get controls under it, each
+noting the item types that also declare it and any that require it anyway.
+Inherited ones are edited on the item type they come from, which the summary
+links to.
 
 ## One edit per change {#edits}
 
@@ -25,6 +27,16 @@ pattern, which only strings may have.
 @code src/Main.elm::update.SetPrimitive
 
 The message carries the whole new declaration.
+
+## The format {#format}
+
+@code src/Main.elm::formatEditor
+
+Format is how a primitive's values are limited: a pattern, date or date-time
+for a string, and options for Value and Unit. Choosing options shows the
+primitive's own options table under it; once it has options, the other
+choices are greyed out until they are removed. With nothing set, a Unit shows
+options and a Value a pattern (`optionsByDefault`).
 
 ## The pattern field {#pattern}
 
@@ -77,7 +89,7 @@ Only string primitives with no format or pattern anywhere in the lineage. The
 form offers just those, so most refusals cannot happen.
 
 <!-- at core/sql/checks.sql from "-- check: option_props_agree" until "-- check: const_value" -->
-@code core/sql/checks.sql:175-212
+@code core/sql/checks.sql:204-249
 
 The rules let only those take a per-option one. If the primitive later gets a
 pattern of its own, this rule refuses that edit and says why.

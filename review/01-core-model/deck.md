@@ -185,7 +185,7 @@ pattern on Value keeps the top-level form.
 ## Rules that span rows are SQL checks {#checks}
 
 <!-- at core/sql/checks.sql from "-- Rules that span rows" until "-- check: array_items" -->
-@code core/sql/checks.sql:1-13
+@code core/sql/checks.sql:1-18
 
 Each rule in `checks.sql` is one query after a `-- check: <name> <hard|soft>`
 line, returning the schema it names and what is wrong. Hard problems refuse
@@ -203,7 +203,7 @@ about lineage also cover everything below them through the `affected` view.
 ## Rules for variants {#variant-checks}
 
 <!-- at core/sql/checks.sql from "-- check: object_variants" until "-- check: element_basic_item_type" -->
-@code core/sql/checks.sql:21-51
+@code core/sql/checks.sql:27-60
 
 An object has `oneOf` or `anyOf` variants, not both. An object checks a value
 against its variants and each variant against what it inherits; if that
@@ -214,7 +214,7 @@ the loop is followed from every object, and reported when a schema on its
 way is in scope.
 
 <!-- at core/sql/checks.sql from "-- check: oneof_objects" until "-- check: unused" -->
-@code core/sql/checks.sql:243-254
+@code core/sql/checks.sql:282-293
 
 No object requires a member, so `oneOf` over two objects fails for every
 value: one that matches one matches the other. That is a warning, since the
@@ -223,7 +223,7 @@ file is still valid OpenAPI.
 ## A rule, for example {#enum-compatible}
 
 <!-- at core/sql/checks.sql from "-- check: enum_compatible" until "-- check: option_field" -->
-@code core/sql/checks.sql:97-131
+@code core/sql/checks.sql:111-153
 
 Enumerations along a lineage must be compatible: a descendant offers only
 options its ancestor has, and two unrelated item types in one lineage (two

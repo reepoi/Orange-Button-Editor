@@ -68,7 +68,9 @@ Details, so Edit opens that tab.
 
 @code src/Main.elm::headerView
 
-The header, in both modes.
+The header, in both modes. Editing, the description and usage tips are
+edited where they are read (`inPlaceField`), and Deprecated joins Rename and
+Delete in the title row, so the tabs move down a line at most.
 
 ## Drafts {#drafts}
 
@@ -85,12 +87,17 @@ keyed by field, not by schema, so choosing another schema drops them
 @code src/Main.elm::textField
 
 The field applies the draft when it loses focus. A rejected edit keeps the
-text, outlined, with the reason under it and a Revert button; Escape reverts
-too.
+text, outlined, with a Revert button and the reason beside it, clamped to
+three lines; Escape reverts too.
 
 @code src/Main.elm::update.CommitDraft
 
 Committing builds the field's edit.
+
+@code src/Main.elm::settle
+
+A draft whose edit went in stays on screen until the schema has reloaded, so
+the old value never flashes between; it goes then, unless typed over since.
 
 @code src/Main.elm::fieldEdit
 
@@ -140,7 +147,9 @@ The picker.
 @code src/Main.elm::referenceAction
 
 Remove appears only on a schema's own references; an inherited one is
-removed on the schema it comes from, which the row names.
+removed on the schema it comes from, which its "From" heading links to. In a
+table, Remove shows while its row is hovered (`rowAction`, index.html), where
+there is hover.
 
 ## Items and variants {#relations}
 

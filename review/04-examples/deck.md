@@ -78,7 +78,14 @@ example never paints itself into a corner.
 @code core/src/taxonomy/example.cljs::scalar
 
 Dates and date-times are written in their format; other strings are a word
-and a number (`kestrel-42`). Decimals and Precision stay small (0 to 6).
+and a number (`kestrel-42`). A number is a whole number shifted 0 to 3
+decimal places, and is passed back with that accuracy.
+
+@code core/src/taxonomy/example.cljs::accuracy!
+
+Decimals and Precision say how accurate Value is, so they come from how it
+was drawn, not from the number as JSON writes it: 9000 shifted 3 places is
+Value `9`, Decimals 3, Precision 4, though JSON drops the zeros of 9.000.
 
 @code core/src/taxonomy/example.cljs::from-pattern
 
@@ -110,7 +117,7 @@ A full example of every schema validates against the exported file with a
 JSON Schema validator.
 
 <!-- at core/test/taxonomy/example_test.cljs from "(test \"property: opening fewer levels" until "(test \"property: examples are valid" -->
-@code core/test/taxonomy/example_test.cljs:76-102
+@code core/test/taxonomy/example_test.cljs:99-125
 
 Properties check that opening fewer levels, or a single node, shows the same
 values, that opening one node leaves the others closed, and that a seed always

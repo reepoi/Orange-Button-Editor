@@ -37,7 +37,7 @@ before, or home.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:3268-3307
+@code src/Main.elm:3340-3379
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.
@@ -92,10 +92,11 @@ rows as it had, so it does not jump back to the top.
 
 @code src/Main.elm::listRow
 
-A row shows the kind (its badge in a fixed-width slot, so every name starts
-in the same column) and the name, struck through and grey when deprecated, an orange dot when the schema changed
-since the file was opened (deck 07), and a red `!` when it breaks a hard
-rule. Warnings show only on the schema's own page.
+A row leads with the name, struck through and grey when deprecated, then an
+orange dot when the schema changed since the file was opened (deck 07) and a
+red `!` when it breaks a hard rule. The kind is a small grey label at the
+row's end (`el`, `obj`, `arr`, `type`), so the names, not the kinds, are what
+the eye scans. Warnings show only on the schema's own page.
 
 # A schema
 
@@ -131,18 +132,36 @@ rules guarantee every other set contains it.
 
 @code src/Main.elm::valueCard
 
-The card itself.
+The card itself: a one-line summary, then a table per option set. In Edit
+mode an item type keeps the summary and gets its editor under it (deck 08).
+
+@code src/Main.elm::valueSummary
+
+The summary says each fact once, a part per primitive: `Value string,
+required · Unit one of 11 options`. An item type says which item types
+require a primitive when it does not itself ("required by PowerItemType"), and
+where a primitive it does not declare comes from.
+
+@code src/Main.elm::ruledTable
+
+Tables are rows of one line each, ruled, grey while hovered; a cell too long
+for its column ends in an ellipsis and shows whole on hover (`oneLine`).
 
 ## Members and references {#details}
 
 @code src/Main.elm::details
 
-The Details tab depends on the kind: an object's members table, an element's
-item types, an array's items. Every name links further into the taxonomy.
+The Details tab depends on the kind: an object's members, an element's or
+item type's value card, an array's items. An element's item types are in the
+header's kind line (`kindLine`), not repeated here. Every name links further
+into the taxonomy.
 
 @code src/Main.elm::membersTable
 
-Inherited members are marked with their parent.
+Members say what each holds (`string · 11 unit options`, `array of Comment`).
+The object's own come first; the inherited follow in a group per parent,
+headed "From Device", whose link is where they are edited. One header stays
+while the rows scroll under it, so the table fits the window.
 
 ## Drilling, with breadcrumbs {#drill}
 
@@ -187,8 +206,8 @@ as JSON with closed nodes you can open.
 
 @code src/Main.elm::update.OpenLevel
 
-Open level, after Download, asks again with one more level; the values do
-not change, because each node has its own generator (deck 04). The seed is
+Open one more level, after Download, asks again with one more level (its
+tooltip names it); the values do not change, because each node has its own generator (deck 04). The seed is
 not shown: it is in the URL.
 
 @code src/Main.elm::update.OpenExampleAt
