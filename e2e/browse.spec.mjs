@@ -85,7 +85,7 @@ test("Open level, after Download, opens one more level", async () => {
   const buttons = page.getByRole("button", { name: /^(Shuffle|Download|Open one more level)$/ });
   const more = page.getByRole("button", { name: "Open one more level" });
   await expect(more).toHaveAttribute("title", "Opens level 3");
-  expect(await buttons.allInnerTexts()).toEqual(["Shuffle", "Download", "Open one more level"]);
+  expect(await buttons.allInnerTexts()).toEqual(["Download", "Shuffle", "Open one more level"]);
   await more.click();
   await expect(more).toHaveAttribute("title", "Opens level 4");
 });

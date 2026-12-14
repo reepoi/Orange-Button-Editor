@@ -401,13 +401,16 @@ type alias Model =
     , workspaces : Dict String Workspace
     , nextId : Int
     , pending : Dict Int Purpose
+
+    -- drafts whose edit went in, by key and text: they stay on screen until the schema has
+    -- reloaded with them, so the old value never shows in between
+    , settling : List ( String, String )
     , nextLocal : Int
     , status : Maybe String
     , error : Maybe String
     , searchBox : Search.Box
     , completions : List ( String, String )
     , completionIndex : Int
-    , showSql : Bool
     , trail : List Crumb
     , list : ListState
     , detail : Detail
@@ -481,13 +484,13 @@ init flags url key =
         , workspaces = Dict.empty
         , nextId = 1
         , pending = Dict.empty
+        , settling = []
         , nextLocal = 1
         , status = Nothing
         , error = Nothing
         , searchBox = { pills = [], input = "" }
         , completions = []
         , completionIndex = 0
-        , showSql = False
         , trail = []
         , list = emptyList
         , detail = emptyDetail
@@ -549,6 +552,36 @@ query purpose db sql params =
         , ( "sql", E.string sql )
         , ( "params", E.list identity params )
         ]
+
+
+{-| Settling drafts go once the schema has reloaded: unless typed over since -}
+settle : Model -> Model
+settle model =
+    let
+        reloading =
+            List.any (\p -> List.member p [ PHeader, PReferences, PPrimitives, POptions ]) (Dict.values model.pending)
+    in
+    if List.isEmpty model.settling || reloading then
+        model
+
+    else
+        { model
+            | drafts =
+                List.foldl
+                    (\( key, typed ) ->
+                        Dict.update key
+                            (\d ->
+                                if Maybe.map .text d == Just typed && Maybe.andThen .error d == Nothing then
+                                    Nothing
+
+                                else
+                                    d
+                            )
+                    )
+                    model.drafts
+                    model.settling
+            , settling = []
+        }
 
 
 dropPending : (Purpose -> Bool) -> Model -> Model
@@ -1761,7 +1794,6 @@ type Msg
     | AcceptCompletion String
     | RemovePill Int
     | CloseCompletions
-    | ToggleSql
     | ListScrolled Scroll
     | SuggestionsScrolled SuggestFor Scroll
     | Select String
@@ -1837,6 +1869,7 @@ update msg model =
                     case Dict.get id model.pending of
                         Just purpose ->
                             respond purpose tag value { model | pending = Dict.remove id model.pending }
+                                |> Tuple.mapFirst settle
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -2268,9 +2301,6 @@ update msg model =
 
         CloseCompletions ->
             ( { model | completions = [] } |> dropPending isSearchSuggest, Cmd.none )
-
-        ToggleSql ->
-            ( { model | showSql = not model.showSql }, Cmd.none )
 
         SuggestionsScrolled for s ->
             moreSuggestions for s model
@@ -3089,7 +3119,16 @@ applied after value model =
     in
     (case after of
         AfterDraft key ->
-            refresh { updated | drafts = Dict.remove key updated.drafts }
+            refresh
+                { updated
+                    | settling =
+                        case Dict.get key updated.drafts of
+                            Just d ->
+                                ( key, d.text ) :: updated.settling
+
+                            Nothing ->
+                                updated.settling
+                }
 
         AfterNewOption field ->
             refresh { updated | drafts = List.foldl (\f -> Dict.remove (fieldKey f)) updated.drafts [ FNewConst field, FNewTitle field, FNewDescription field ] }
@@ -4145,7 +4184,7 @@ notices model =
         [ case model.error of
             Just err ->
                 row [ width fill, paddingXY 16 8, spacing 12, Background.color (rgb255 253 230 230) ]
-                    [ paragraph [] [ text err ], button [] DismissError "Dismiss" ]
+                    [ clamped 3 [] err, el [ alignTop ] (button [] DismissError "Dismiss") ]
 
             Nothing ->
                 none
@@ -4605,24 +4644,7 @@ leftPanel model ws p =
                             (actionLink grey (ShowChanges True) "Compare…")
                     )
                 , el [ paddingXY 10 0 ] (actionLink grey OpenNew "+ New schema")
-                , el [ pointer, Events.onClick ToggleSql, Font.color grey, mouseOver [ Font.color linkHover ] ]
-                    (text
-                        (if model.showSql then
-                            "Hide SQL"
-
-                         else
-                            "SQL"
-                        )
-                    )
                 ]
-            , if model.showSql then
-                paragraph [ Font.family [ Font.monospace ], Font.size 12, Font.color grey ]
-                    [ text ("SELECT s.name FROM schema s WHERE " ++ model.list.compiled.where_ ++ " ORDER BY s.name")
-                    , text ("  params: " ++ E.encode 0 (E.list identity model.list.compiled.params))
-                    ]
-
-              else
-                none
             , case model.list.error of
                 Just err ->
                     paragraph [ Font.color (rgb255 180 30 30) ] [ text err ]
@@ -4648,7 +4670,7 @@ leftPanel model ws p =
             ]
             (List.map (listRow ws p) model.list.rows
                 ++ [ -- not while new rows are about to replace the ones shown
-                     if model.list.loading && not (model.list.replacing && not (List.isEmpty model.list.rows)) then
+                     if model.list.loading && (List.isEmpty model.list.rows || List.member PListPage (Dict.values model.pending)) && not (model.list.replacing && not (List.isEmpty model.list.rows)) then
                         el [ padding 12, Font.color grey ] (text "Loading…")
 
                      else
@@ -4888,7 +4910,7 @@ headerView model ws header =
             -- out by the box's border and padding, so the text stays where it is read
             column [ width fill, spacing 6, moveLeft 7 ]
                 [ inPlaceField model "Description" "Add a description" [] FDescription
-                , inPlaceField model "Usage tips" "Add usage tips" [ Font.color grey ] FUsageTips
+                , inPlaceField model "Usage tips" "Add usage tips" [] FUsageTips
                 ]
 
           else
@@ -4996,6 +5018,24 @@ linkBlue =
     rgb255 21 101 192
 
 
+{-| Text wrapped and cut to so many lines, with an ellipsis; the whole text shows on hover -}
+clamped : Int -> List (Attribute msg) -> String -> Element msg
+clamped lines attrs s =
+    el ([ width fill, alignTop, htmlAttribute (Html.Attributes.style "min-width" "0"), htmlAttribute (Html.Attributes.title s) ] ++ attrs)
+        (html
+            (Html.div
+                [ Html.Attributes.style "display" "-webkit-box"
+                , Html.Attributes.style "-webkit-line-clamp" (String.fromInt lines)
+                , Html.Attributes.style "-webkit-box-orient" "vertical"
+                , Html.Attributes.style "overflow" "hidden"
+                , Html.Attributes.style "white-space" "normal"
+                , Html.Attributes.style "line-height" "1.4"
+                ]
+                [ Html.text s ]
+            )
+        )
+
+
 {-| Text cut to one line with an ellipsis; the whole text shows on hover -}
 oneLine : List (Attribute msg) -> String -> Element msg
 oneLine attrs s =
@@ -5094,7 +5134,8 @@ textFieldWith model multiline labelEl placeholder extra field =
             Input.text attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = placeholder, label = labelEl }
         , case err of
             Just e ->
-                row [ spacing 8, Font.size 12, width fill ] [ paragraph [ Font.color red ] [ text e ], button [] (RevertDraft field) "Revert" ]
+                -- Revert first, where it stays in reach however long the reason
+                row [ spacing 8, Font.size 12, width fill ] [ el [ alignTop ] (button [] (RevertDraft field) "Revert"), clamped 3 [ Font.color red ] e ]
 
             Nothing ->
                 none
@@ -5413,7 +5454,17 @@ details model header =
                     rs
                 )
     in
-    column [ width fill, spacing 22 ]
+    column
+        (width fill
+            :: spacing 22
+            :: (if header.kind == "object" then
+                    -- Members takes what is left of the window and scrolls inside it
+                    restOfHeight
+
+                else
+                    []
+               )
+        )
         (case header.kind of
             "element" ->
                 -- its item types are in the header's kind line
@@ -5449,8 +5500,10 @@ details model header =
 
                   else
                     section "All of" [ refList shown, adder model header AllOf "Inherit from an object" ]
-                , section ("Members (" ++ String.fromInt (List.length (own "properties" ++ inherited "properties")) ++ ")")
-                    [ membersTable model header (adder model header Properties "Add a member") (List.sortBy .name (own "properties" ++ inherited "properties")) ]
+                , column [ width fill, spacing 8, htmlAttribute (Html.Attributes.style "flex" "0 1 auto"), minHeightZero ]
+                    [ el [ Font.semiBold, Font.size 16 ] (text ("Members (" ++ String.fromInt (List.length (own "properties" ++ inherited "properties")) ++ ")"))
+                    , membersTable model header (adder model header Properties "Add a member") (List.sortBy .name (own "properties" ++ inherited "properties"))
+                    ]
                 , variantsSection model header (own "oneOf" ++ own "anyOf") (inherited "oneOf" ++ inherited "anyOf") refList
                 ]
 
@@ -5507,8 +5560,7 @@ membersTable model header addMember members =
         parents =
             inherited |> List.map .via |> Set.fromList |> Set.toList
 
-        table action rows =
-            ruledTable
+        columns action =
                 ([ RuledColumn (fillPortion 4)
                     "Name"
                     (\r -> el [ width fill, pointer, mouseOver [ Font.color linkBlue ], Events.onClick (Drill ("in:" ++ name) r.name), htmlAttribute (Html.Attributes.style "min-width" "0") ] (oneLine [] r.name))
@@ -5533,14 +5585,13 @@ membersTable model header addMember members =
                             []
                        )
                 )
-                rows
 
         group parent =
             let
                 rows =
                     List.filter (\r -> r.via == parent) inherited
             in
-            column [ width fill, spacing 8 ]
+            column [ width fill, spacing 6 ]
                 [ row [ spacing 8, Font.size 14 ]
                     [ el [ Font.color grey ] (text "From")
                     , el [ Font.semiBold ] (schemaLink ("in:" ++ name) parent)
@@ -5551,18 +5602,30 @@ membersTable model header addMember members =
                       else
                         none
                     ]
-                , table (\_ -> none) rows
+                , ruledRows (columns (\_ -> none)) rows
                 ]
     in
-    column [ width fill, spacing 20 ]
-        ((if List.isEmpty own then
-            addMember
+    -- the header stays; the rows scroll under it, so the table fits the window
+    column [ width fill, htmlAttribute (Html.Attributes.style "flex" "0 1 auto"), minHeightZero ]
+        [ ruledHeader (columns (\_ -> none))
+        , column
+            [ width fill
+            , spacing 20
+            , paddingEach { top = 0, bottom = 12, left = 0, right = 0 }
+            , htmlAttribute (Html.Attributes.id "members-rows")
+            , htmlAttribute (Html.Attributes.style "overflow-y" "auto")
+            , htmlAttribute (Html.Attributes.style "flex" "0 1 auto")
+            , minHeightZero
+            ]
+            ((if List.isEmpty own then
+                addMember
 
-          else
-            column [ width fill, spacing 8 ] [ table (referenceAction header) own, addMember ]
-         )
-            :: List.map group parents
-        )
+              else
+                column [ width fill, spacing 8 ] [ ruledRows (columns (referenceAction header)) own, addMember ]
+             )
+                :: List.map group parents
+            )
+        ]
 
 
 {-| An item type's own options of one field, editable in place. When something in its
@@ -5725,11 +5788,66 @@ nonEmpty t =
 
 smallRadio : String -> String -> List ( String, String ) -> (String -> Msg) -> Element Msg
 smallRadio label selected choices onChange =
-    Input.radioRow [ spacing 12, Font.size 12 ]
+    smallRadioWith label selected choices (\_ -> False) onChange
+
+
+{-| A radio row whose unavailable choices are greyed out: they stay to say what there is -}
+smallRadioWith : String -> String -> List ( String, String ) -> (String -> Bool) -> (String -> Msg) -> Element Msg
+smallRadioWith label selected choices disabled onChange =
+    let
+        faint =
+            rgb255 190 194 199
+
+        dot off state =
+            el
+                [ width (px 13)
+                , height (px 13)
+                , Border.rounded 7
+                , Border.width
+                    (if state == Input.Selected then
+                        4
+
+                     else
+                        1
+                    )
+                , Border.color
+                    (if off then
+                        faint
+
+                     else if state == Input.Selected then
+                        linkBlue
+
+                     else
+                        grey
+                    )
+                , Background.color (rgb255 255 255 255)
+                ]
+                none
+
+        option ( v, l ) =
+            let
+                off =
+                    disabled v
+            in
+            Input.optionWith v
+                (\state ->
+                    row
+                        ([ spacing 6 ]
+                            ++ (if off then
+                                    [ Font.color faint, htmlAttribute (Html.Attributes.style "cursor" "not-allowed") ]
+
+                                else
+                                    []
+                               )
+                        )
+                        [ dot off state, text l ]
+                )
+    in
+    Input.radioRow [ spacing 14, Font.size 12 ]
         { onChange = onChange
         , selected = Just selected
         , label = Input.labelLeft [ Font.color grey, Font.size 12, paddingEach { top = 0, right = 10, bottom = 0, left = 0 }, width (px 70) ] (text label)
-        , options = List.map (\( v, l ) -> Input.option v (text l)) choices
+        , options = List.map option choices
         }
 
 
@@ -5951,7 +6069,8 @@ formatEditor model name p =
 
     else
         column [ width fill, spacing 8 ]
-            [ smallRadio "Format" selected choices choose
+            [ -- options fix the format until they are removed
+              smallRadioWith "Format" selected choices (\f -> f /= "options" && not (List.isEmpty options)) choose
             , if selected == "pattern" && isString then
                 el [ width (fill |> maximum 480) ] (textField model False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
 
@@ -6540,17 +6659,37 @@ a row per item. Flex rows rather than elm-ui's table, whose grid tracks do not s
 cell's one-line text can end in an ellipsis. -}
 ruledTable : List (RuledColumn a) -> List a -> Element Msg
 ruledTable columns rows =
-    let
-        cell c pad content =
-            el [ width c.width, centerY, paddingEach pad, htmlAttribute (Html.Attributes.style "min-width" "0") ] content
+    column [ width fill ] [ ruledHeader columns, ruledRows columns rows ]
 
-        rule color attrs =
-            row ([ width fill, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color color ] ++ attrs)
-    in
+
+{-| A ruled table's header row, for a table whose rows come apart from it (Members) -}
+ruledHeader : List (RuledColumn a) -> Element Msg
+ruledHeader columns =
+    ruledRow line [ Font.size 12, Font.color grey ] (List.map (\c -> ruledCell c { top = 0, bottom = 6, left = 0, right = 16 } (text c.label)) columns)
+
+
+{-| A ruled table's rows; each is grey while hovered, as the list's are -}
+ruledRows : List (RuledColumn a) -> List a -> Element Msg
+ruledRows columns rows =
     column [ width fill, Font.size 14 ]
-        (rule line [ Font.size 12, Font.color grey ] (List.map (\c -> cell c { top = 0, bottom = 6, left = 0, right = 16 } (text c.label)) columns)
-            :: List.map (\r -> rule (rgb255 241 242 244) [ htmlAttribute (Html.Attributes.class "ruled-row") ] (List.map (\c -> cell c { top = 5, bottom = 5, left = 0, right = 16 } (c.view r)) columns)) rows
+        (List.map
+            (\r ->
+                ruledRow (rgb255 241 242 244)
+                    [ htmlAttribute (Html.Attributes.class "ruled-row"), mouseOver [ Background.color (rgb255 248 248 248) ] ]
+                    (List.map (\c -> ruledCell c { top = 5, bottom = 5, left = 0, right = 16 } (c.view r)) columns)
+            )
+            rows
         )
+
+
+ruledCell : RuledColumn a -> { top : Int, bottom : Int, left : Int, right : Int } -> Element Msg -> Element Msg
+ruledCell c pad content =
+    el [ width c.width, centerY, paddingEach pad, htmlAttribute (Html.Attributes.style "min-width" "0") ] content
+
+
+ruledRow : Color -> List (Attribute Msg) -> List (Element Msg) -> Element Msg
+ruledRow color attrs =
+    row ([ width fill, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color color ] ++ attrs)
 
 
 mono : String -> Element msg
@@ -6683,8 +6822,9 @@ exampleView model name =
     in
     column (width fill :: spacing 12 :: restOfHeight)
         [ wrappedRow [ spacing 10 ]
-            [ button [] Shuffle "Shuffle"
-            , button [] (Deliver "download") "Download"
+            [ -- where the OpenAPI tab has it
+              button [] (Deliver "download") "Download"
+            , button [] Shuffle "Shuffle"
             , if Dict.isEmpty example.collapsed then
                 none
 
@@ -7100,6 +7240,7 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
                             [ pointer
                             , Font.color schemaKeyColor
                             , mouseOver [ Font.color linkHover ]
+                            , htmlAttribute (Html.Attributes.class "link")
                             , Events.onClick
                                 (Drill
                                     ((if inArray then
@@ -7160,6 +7301,7 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
                                 [ pointer
                                 , Font.color linkBlue
                                 , mouseOver [ Font.color linkHover ]
+                                , htmlAttribute (Html.Attributes.class "link")
                                 , htmlAttribute (Html.Attributes.title ("Open " ++ schema ++ " here"))
                                 , Events.onClick (OpenExampleAt path)
                                 ]
