@@ -55,7 +55,10 @@ test("picker offers only allowed kinds", async () => {
   await page.getByText("+ Add a member").click();
   await page.getByRole("textbox", { name: "Schema" }).fill("ItemType");
   await wait(300);
-  const n = await page.locator("text=item type").count();
+  // each suggestion's kind is named in its tag's title
+  const kinds = page.locator("#picker-options [title]");
+  await kinds.first().waitFor();
+  const n = await page.locator("#picker-options [title='item type']").count();
   await shot("e-picker");
   if (n > 0) throw new Error(n + " item types offered");
   await page.getByRole("button", { name: "Cancel" }).click();

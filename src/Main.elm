@@ -3853,40 +3853,6 @@ line =
     rgb255 225 225 225
 
 
-{-| A kind's colour, for the text of its badge; the badge's ground is a pale tint of it, so
-kinds are told apart without outweighing the names beside them (design doc, Visual design) -}
-kindColor : String -> Color
-kindColor kind =
-    case kind of
-        "element" ->
-            rgb255 36 100 40
-
-        "object" ->
-            rgb255 25 80 150
-
-        "array" ->
-            rgb255 105 40 140
-
-        _ ->
-            rgb255 90 90 90
-
-
-kindTint : String -> Color
-kindTint kind =
-    case kind of
-        "element" ->
-            rgb255 232 244 233
-
-        "object" ->
-            rgb255 229 238 250
-
-        "array" ->
-            rgb255 243 233 248
-
-        _ ->
-            rgb255 238 238 238
-
-
 {-| Warnings: the one colour they have -}
 amber : Color
 amber =
@@ -4693,16 +4659,13 @@ crumbs model =
             )
 
 
-badge : String -> Element msg
-badge kind =
-    el
-        [ Font.size 12
-        , paddingXY 4 1
-        , Border.rounded 3
-        , Font.color (kindColor kind)
-        , Background.color (kindTint kind)
-        ]
-        (text (kindLabel kind))
+{-| A schema's kind where schemas are listed: small, grey and after the name, so the names
+lead; the whole word on hover. Every list of schemas shows it so; the header spells it out
+(design doc, Visual design). -}
+kindTag : String -> Element msg
+kindTag kind =
+    el [ Font.size 12, Font.color (rgb255 115 115 115), htmlAttribute (Html.Attributes.title (kindLabel kind)) ]
+        (text (shortKind kind))
 
 
 listRow : Workspace -> Params -> T.ListRow -> Element Msg
@@ -4754,8 +4717,7 @@ listRow ws p r =
           else
             none
         , -- the kind, quiet and right-aligned, so the names lead (design doc, Visual design)
-          el [ width (px 32), Font.size 12, Font.color (rgb255 115 115 115), htmlAttribute (Html.Attributes.title (kindLabel r.kind)) ]
-            (el [ alignRight ] (text (shortKind r.kind)))
+          el [ width (px 32) ] (el [ alignRight ] (kindTag r.kind))
         ]
 
 
@@ -5380,7 +5342,7 @@ pickerView header picker =
                         , mouseOver [ Background.color (rgb255 248 248 248) ]
                         , Events.onClick (ApplyEdit AfterPicker (Edit.AddReference { parent = header.name, relation = picker.relation, child = n }))
                         ]
-                        [ badge k, text n ]
+                        [ text n, kindTag k ]
                 )
                 picker.suggestions
             )
@@ -5438,8 +5400,8 @@ details model header =
                 (List.map
                     (\r ->
                         row [ spacing 8 ]
-                            [ badge r.kind
-                            , schemaLink drillQ r.name
+                            [ schemaLink drillQ r.name
+                            , kindTag r.kind
                             , if r.via /= header.name then
                                 el [ Font.color grey, Font.size 12 ] (text ("through " ++ r.via))
 
@@ -6163,7 +6125,7 @@ usersSummary name users consequence =
                         )
                     ]
                 , column [ spacing 4, height (shrink |> maximum 220), scrollbarY, width fill ]
-                    (List.map (\u -> row [ spacing 8 ] [ badge u.kind, text u.name, el [ Font.color grey, Font.size 12 ] (text (relationLabel u.relation)) ]) us)
+                    (List.map (\u -> row [ spacing 8 ] [ text u.name, el [ Font.color grey, Font.size 12 ] (text (relationLabel u.relation)), kindTag u.kind ]) us)
                 ]
 
 
@@ -6473,7 +6435,7 @@ dialogBody model dialog =
                             (List.map
                                 (\( n, k ) ->
                                     row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color (rgb255 248 248 248) ], Events.onClick (NewAddChild n) ]
-                                        [ badge k, text n ]
+                                        [ text n, kindTag k ]
                                 )
                                 d.suggestions
                             )
@@ -6776,9 +6738,9 @@ usersTree model name =
                                             "▸"
                                         )
                                     )
-                                , badge u.kind
                                 , schemaLink ("contains:" ++ name) u.name
                                 , el [ Font.color grey, Font.size 12 ] (text (relationLabel u.relation))
+                                , kindTag u.kind
                                 ]
                             , if open then
                                 case Dict.get u.name model.usedBy.users of
