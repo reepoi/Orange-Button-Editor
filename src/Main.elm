@@ -5332,11 +5332,26 @@ details model header =
                 ]
 
             "object" ->
-                [ if List.isEmpty (own "allOf" ++ inherited "allOf") && not model.editing then
+                [ let
+                    parents =
+                        own "allOf" ++ inherited "allOf"
+
+                    -- reading, a parent whose members head a "From" group is shown there
+                    grouped =
+                        List.map .via (inherited "properties")
+
+                    shown =
+                        if model.editing then
+                            parents
+
+                        else
+                            List.filter (\r -> not (List.member r.name grouped)) parents
+                  in
+                  if List.isEmpty shown && not model.editing then
                     none
 
                   else
-                    section "All of" [ refList (own "allOf" ++ inherited "allOf"), adder model header AllOf "Inherit from an object" ]
+                    section "All of" [ refList shown, adder model header AllOf "Inherit from an object" ]
                 , section ("Members (" ++ String.fromInt (List.length (own "properties" ++ inherited "properties")) ++ ")")
                     [ membersTable model header (adder model header Properties "Add a member") (List.sortBy .name (own "properties" ++ inherited "properties")) ]
                 , variantsSection model header (own "oneOf" ++ own "anyOf") (inherited "oneOf" ++ inherited "anyOf") refList
