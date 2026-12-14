@@ -5239,7 +5239,8 @@ referenceAction header r =
             "Remove"
 
     else
-        actionLink linkBlue (Drill ("in:" ++ header.name) r.via) ("edit in " ++ r.via)
+        -- an inherited one is edited where it comes from, which its "From" heading links to
+        none
 
 
 {-| How an array's items are chosen: one schema, or all, one or any of several. One schema
@@ -5596,11 +5597,6 @@ membersTable model header addMember members =
                     [ el [ Font.color grey ] (text "From")
                     , el [ Font.semiBold ] (schemaLink ("in:" ++ name) parent)
                     , el [ Font.color grey ] (text (String.fromInt (List.length rows)))
-                    , if model.editing then
-                        actionLink linkBlue (Drill ("in:" ++ name) parent) ("edit in " ++ parent)
-
-                      else
-                        none
                     ]
                 , ruledRows (columns (\_ -> none)) rows
                 ]
@@ -5649,7 +5645,8 @@ optionEditor model name field jsonType =
             List.map .const own
     in
     column [ width fill, spacing 10 ]
-        [ el [ Font.semiBold ] (text ("Own " ++ field ++ " options (" ++ String.fromInt (List.length own) ++ ")"))
+        [ -- a label under the primitive's heading, as Type and Format are, not a heading of its own
+          el [ Font.color grey, Font.size 12 ] (text ("Own " ++ field ++ " options (" ++ String.fromInt (List.length own) ++ ")"))
         , if List.isEmpty own then
             el [ Font.color grey, Font.size 12 ] (text "None of its own.")
 
