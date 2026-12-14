@@ -8,6 +8,11 @@
     <style>
       /* links in the OpenAPI tab's code (plain HTML, so elm-ui's mouseOver cannot reach them) */
       #definition .link:hover { text-decoration: underline; }
+      /* a row's actions (Remove) show while it is hovered, where there is hover */
+      @media (hover: hover) {
+        .ruled-row .row-action { opacity: 0; }
+        .ruled-row:hover .row-action, .ruled-row:focus-within .row-action { opacity: 1; }
+      }
     </style>
   </head>
   <body>

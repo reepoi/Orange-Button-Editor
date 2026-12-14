@@ -4846,7 +4846,16 @@ headerView model ws header =
               else
                 none
             , if model.editing then
-                row [ alignRight, spacing 8 ] [ button [] OpenRename "Rename…", button [] OpenDelete "Delete…" ]
+                row [ alignRight, spacing 12 ]
+                    [ Input.checkbox [ Font.size 14 ]
+                        { onChange = \b -> ApplyEdit AfterPlain (Edit.SetDeprecated header.name b)
+                        , icon = Input.defaultCheckbox
+                        , checked = header.deprecated
+                        , label = Input.labelRight [] (text "Deprecated")
+                        }
+                    , button [] OpenRename "Rename…"
+                    , button [] OpenDelete "Delete…"
+                    ]
 
               else
                 none
@@ -4857,15 +4866,10 @@ headerView model ws header =
           else
             none
         , if model.editing then
-            column [ width fill, spacing 12 ]
-                [ textField model True "Description" FDescription
-                , textField model True "Usage tips" FUsageTips
-                , Input.checkbox [ Font.size 14 ]
-                    { onChange = \b -> ApplyEdit AfterPlain (Edit.SetDeprecated header.name b)
-                    , icon = Input.defaultCheckbox
-                    , checked = header.deprecated
-                    , label = Input.labelRight [] (text "Deprecated")
-                    }
+            -- out by the box's border and padding, so the text stays where it is read
+            column [ width fill, spacing 6, moveLeft 7 ]
+                [ inPlaceField model "Description" "Add a description" [] FDescription
+                , inPlaceField model "Usage tips" "Add usage tips" [ Font.color grey ] FUsageTips
                 ]
 
           else
@@ -5019,12 +5023,39 @@ onKey key msg =
 outlined, with the reason under it and a Revert button; Escape reverts too. -}
 textField : Model -> Bool -> String -> Field -> Element Msg
 textField model multiline label field =
+    textFieldWith model
+        multiline
+        (if label == "" then
+            Input.labelHidden "value"
+
+         else
+            Input.labelAbove [ Font.color grey, Font.size 12 ] (text label)
+        )
+        Nothing
+        []
+        field
+
+
+{-| A field edited where its text is read: no label above it (screen readers have its name)
+and a faint box, so Edit mode moves nothing (design doc, Visual design) -}
+inPlaceField : Model -> String -> String -> List (Attribute Msg) -> Field -> Element Msg
+inPlaceField model label hint attrs =
+    textFieldWith model
+        True
+        (Input.labelHidden label)
+        (Just (Input.placeholder [ Font.color grey ] (text hint)))
+        ([ paddingXY 6 4, Border.color (rgb255 225 228 232), Border.rounded 4, focused [ Border.color linkBlue ] ] ++ attrs)
+
+
+textFieldWith : Model -> Bool -> Input.Label Msg -> Maybe (Input.Placeholder Msg) -> List (Attribute Msg) -> Field -> Element Msg
+textFieldWith model multiline labelEl placeholder extra field =
     let
         err =
             Dict.get (fieldKey field) model.drafts |> Maybe.andThen .error
 
         attrs =
             [ width fill, paddingXY 8 6, Events.onLoseFocus (CommitDraft field), onKey "Escape" (RevertDraft field) ]
+                ++ extra
                 ++ (case err of
                         Just _ ->
                             [ Border.color red, Border.width 2 ]
@@ -5032,20 +5063,13 @@ textField model multiline label field =
                         Nothing ->
                             []
                    )
-
-        labelEl =
-            if label == "" then
-                Input.labelHidden "value"
-
-            else
-                Input.labelAbove [ Font.color grey, Font.size 12 ] (text label)
     in
     column [ width fill, spacing 4 ]
         [ if multiline then
-            Input.multiline attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = Nothing, label = labelEl, spellcheck = True }
+            Input.multiline attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = placeholder, label = labelEl, spellcheck = True }
 
           else
-            Input.text attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = Nothing, label = labelEl }
+            Input.text attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = placeholder, label = labelEl }
         , case err of
             Just e ->
                 row [ spacing 8, Font.size 12, width fill ] [ paragraph [ Font.color red ] [ text e ], button [] (RevertDraft field) "Revert" ]
@@ -5128,12 +5152,19 @@ actionLink color msg label =
     el [ pointer, Font.size 12, Font.color color, mouseOver [ Font.color linkHover ], Events.onClick msg ] (text label)
 
 
+{-| An action on one row of a table, shown while the row is hovered where there is hover
+(index.html), so a table of Remove links reads as the table it is -}
+rowAction : Color -> Msg -> String -> Element Msg
+rowAction color msg label =
+    el [ htmlAttribute (Html.Attributes.class "row-action") ] (actionLink color msg label)
+
+
 {-| Remove for a reference of the schema's own; an inherited one is edited on the schema it
 comes from -}
 referenceAction : T.Header -> T.Reference -> Element Msg
 referenceAction header r =
     if r.via == header.name then
-        actionLink red
+        rowAction red
             (ApplyEdit AfterPlain
                 (Edit.RemoveReference
                     { parent = header.name
@@ -5543,7 +5574,7 @@ optionEditor model name field jsonType =
                 , RuledColumn (fillPortion 2) "Title" (\o -> textField model False "" (FOptionTitle field o.const))
                 , RuledColumn (fillPortion 3) "Description" (\o -> textField model False "" (FOptionDescription field o.const))
                 , RuledColumn (fillPortion 2) "Constraints" (optionConstraints name field (constrainable model field))
-                , RuledColumn (px 70) "" (\o -> actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
+                , RuledColumn (px 70) "" (\o -> rowAction red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
                 ]
                 own
         , case model.constraintForm of
@@ -6496,7 +6527,7 @@ ruledTable columns rows =
     in
     column [ width fill, Font.size 14 ]
         (rule line [ Font.size 12, Font.color grey ] (List.map (\c -> cell c { top = 0, bottom = 6, left = 0, right = 16 } (text c.label)) columns)
-            :: List.map (\r -> rule (rgb255 241 242 244) [] (List.map (\c -> cell c { top = 5, bottom = 5, left = 0, right = 16 } (c.view r)) columns)) rows
+            :: List.map (\r -> rule (rgb255 241 242 244) [ htmlAttribute (Html.Attributes.class "ruled-row") ] (List.map (\c -> cell c { top = 5, bottom = 5, left = 0, right = 16 } (c.view r)) columns)) rows
         )
 
 
