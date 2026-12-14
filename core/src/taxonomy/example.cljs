@@ -65,9 +65,17 @@
     (set! (.-randInt r) (fn [lo hi] (int-in rnd lo hi)))
     (.gen r)))
 
+(defn- digits
+  "Significant figures of a whole number: its digits, leading zeros not counted"
+  [n]
+  (max 1 (count (.replace (str n) #"^0+" ""))))
+
 (defn- scalar
-  "A random value of one primitive's item type, given its type, format and pattern"
-  [rnd {:keys [prop json_type format pattern]}]
+  "A random value of one primitive's item type, given its type, format and pattern. A number
+  is a whole number shifted by 0 to 3 decimal places, and drawn, with its accuracy, through
+  on-number [value decimals precision]: JSON writes 9.000 as 9, so the accuracy cannot be
+  read back off the number."
+  [rnd {:keys [prop json_type format pattern]} on-number]
   (cond
     (and (= "integer" json_type) (contains? #{"Decimals" "Precision"} prop)) (int-in rnd 0 6)
     pattern (from-pattern rnd pattern)
@@ -75,34 +83,24 @@
     (= "date-time" format) (date-time-text (random-date-parts rnd) (pick rnd offsets))
     (= "string" json_type) (str (pick rnd words) "-" (int-in rnd 1 999))
     (= "integer" json_type) (int-in rnd 0 1000)
-    ;; to 0 to 3 decimals, so Decimals and Precision, read off it, vary too
-    (= "number" json_type) (/ (int-in rnd 0 100000) (js/Math.pow 10 (int-in rnd 0 3)))
+    (= "number" json_type) (let [n (int-in rnd 0 100000)
+                                 d (int-in rnd 0 3)
+                                 v (/ n (js/Math.pow 10 d))]
+                             (on-number [v d (digits n)])
+                             v)
     (= "boolean" json_type) (< (rnd) 0.5)
     :else nil))
 
-(defn- decimals-of
-  "Digits after the decimal point: 123.45 has 2, 1200 has 0"
-  [v]
-  (let [t (str (js/Math.abs v))
-        i (.indexOf t ".")]
-    (if (neg? i) 0 (- (count t) i 1))))
-
-(defn- precision-of
-  "Significant figures, the leading zeros not counted: 123.45 has 5, 0.05 has 1, 1200 has 4"
-  [v]
-  (max 1 (count (.replace (.replace (str (js/Math.abs v)) "." "") #"^0+" ""))))
-
 (defn- accuracy!
-  "Decimals and Precision say how accurate Value is, so they are read off it: for a list,
-  what its most accurate number needs. A Value that is not a number leaves them as drawn."
-  [out decls]
-  (let [v (aget out "Value")
-        numbers (filterv number? (if (array? v) (vec v) [v]))]
-    (when (seq numbers)
-      (doseq [[prop of] [["Decimals" decimals-of] ["Precision" precision-of]]
-              :let [p (.get decls prop)]
-              :when (and p (= "integer" (:json_type p)) (not= 1 (:is_array p)))]
-        (aset out prop (apply max (map of numbers)))))))
+  "Decimals and Precision say how accurate Value is, so they come from how it was drawn
+  (9000 shifted 3 places: 9, Decimals 3, Precision 4); for a list, what its most accurate
+  number has. A Value that is not a number leaves them as drawn."
+  [out decls drawn]
+  (when (seq drawn)
+    (doseq [[prop i] [["Decimals" 1] ["Precision" 2]]
+            :let [p (.get decls prop)]
+            :when (and p (= "integer" (:json_type p)) (not= 1 (:is_array p)))]
+      (aset out prop (apply max (map #(nth % i) drawn))))))
 
 (defn- satisfies?
   "Whether a const's value meets a constraint {:format :pattern}"
@@ -120,6 +118,9 @@
         out #js {}
         extra (js/Map.)
         consts-of (fn [field] (:consts (get options field)))
+        ;; the numbers drawn, by primitive: [prop [value decimals precision]]
+        values (atom [])
+        on-number (fn [prop] (fn [drawn] (swap! values conj [prop drawn])))
         usable (fn [field cs]
                  (let [c (.get extra field)]
                    (if c (filterv #(satisfies? % c) cs) cs)))]
@@ -157,9 +158,9 @@
                   c (.get extra prop)
                   spec (if c (assoc p :format (:format c) :pattern (:pattern c)) p)]]
       (aset out prop (if (= 1 (:is_array p))
-                       (vec (for [_ (range (int-in rnd 1 3))] (scalar rnd spec)))
-                       (scalar rnd spec))))
-    (accuracy! out decls)
+                       (vec (for [_ (range (int-in rnd 1 3))] (scalar rnd spec (on-number prop))))
+                       (scalar rnd spec (on-number prop)))))
+    (accuracy! out decls (keep (fn [[prop drawn]] (when (= "Value" prop) drawn)) @values))
     ;; a period ends after it starts
     (when (and (string? (aget out "StartTime")) (string? (aget out "EndTime"))
                (= "date-time" (:format (.get decls "EndTime"))))

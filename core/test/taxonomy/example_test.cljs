@@ -66,17 +66,23 @@
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
               mdl (model/model db)
-              accuracy (fn [x]
-                         (let [t (str (js/Math.abs x))
-                               [whole fraction] (.split t ".")]
-                           [(count (or fraction ""))
-                            (max 1 (count (.replace (str whole (or fraction "")) #"^0+" "")))]))
-              most (fn [xs] [(apply max (map first xs)) (apply max (map second xs))])]
-          (doseq [seed (range 200)
-                  [name list?] [["NumberItemType" false] ["NumberArrayItemType" true]]]
-            (let [v (:value (example/generate-in mdl name seed nil))
-                  want (if list? (most (map accuracy (.-Value v))) (accuracy (.-Value v)))]
-              (assert/deepEqual [(.-Decimals v) (.-Precision v)] want (js/JSON.stringify v))))
+              written (fn [x] (count (second (.split (str x) "."))))
+              trailing (atom 0)]
+          (doseq [seed (range 300)]
+            ;; a number: Value to Decimals places is a whole number whose digits are Precision
+            ;; (9 with Decimals 3 is 9000 thousandths: Precision 4)
+            (let [v (:value (example/generate-in mdl "NumberItemType" seed nil))
+                  value (.-Value v)
+                  shifted (js/Math.round (* (js/Math.abs value) (js/Math.pow 10 (.-Decimals v))))]
+              (assert/ok (<= (written value) (.-Decimals v)) (js/JSON.stringify v))
+              (assert/equal (.-Precision v) (max 1 (count (.replace (str shifted) #"^0+" "")))
+                            (js/JSON.stringify v))
+              (when (< (written value) (.-Decimals v)) (swap! trailing inc)))
+            ;; a list: Decimals is what its most accurate number has
+            (let [v (:value (example/generate-in mdl "NumberArrayItemType" seed nil))]
+              (assert/ok (every? #(<= (written %) (.-Decimals v)) (.-Value v)) (js/JSON.stringify v))))
+          ;; some are like 9.000, whose zeros JSON does not write
+          (assert/ok (pos? @trailing))
           (.close db))))
 
 (defn- fill
