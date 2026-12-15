@@ -90,7 +90,8 @@ refers to it. This is the same closure the core uses (`drop-edits`, deck 03).
 
 @code src/Main.elm::update.AskRevert
 
-The view highlights them all and asks first.
+The view highlights them all and asks first. While it asks, the list stays
+open even if it was folded (`editsList`), so the highlighted edits are in view.
 
 ## Reverting is one edit {#revert}
 
@@ -158,7 +159,8 @@ previous release's tag, opened, compared with main.
 
 @code src/Main.elm::update.ToggleCompared
 
-Every edit starts ticked. Unticking one unticks the edits that depend on it
+Here the edits are not folded under the log: ticking them is the choice to
+make. Every edit starts ticked. Unticking one unticks the edits that depend on it
 (`withDependents`); ticking one ticks the edits it needs
 (`withDependencies`), so what is ticked always stands on its own. The list
 stays ticked as it is only while its edits stay the same.

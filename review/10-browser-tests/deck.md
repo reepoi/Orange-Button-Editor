@@ -58,16 +58,21 @@ text instead.
 
 @code e2e/browse.spec.mjs
 
-`browse`: opening, searching, tabs (the OpenAPI tab's comments, colours and links, and the code box, too), drilling, paging, export in either form, a local file
-and a full example (deck 05).
+`browse`: opening, the overview (each count a search, and Back returns),
+a top bar without Undo or Redo before any edit, searching, tabs (the
+OpenAPI tab's comments, colours and links, and the code box, too), drilling,
+from a member's name or an array member's item names, paging, export in
+either form, a local file and a full example (deck 05).
 
 @code e2e/edit.spec.mjs
 
-`edit`: drafts, references, rename, delete, new schemas (deck 06).
+`edit`: drafts, undo and redo, references, rename, delete, new schemas
+(deck 06).
 
 @code e2e/changes.spec.mjs
 
-`changes`: the Changes view and taking back (deck 07).
+`changes`: the Changes view, its log and Copy as Markdown, the edits folded
+under the log until asked for, and taking back (deck 07).
 
 @code e2e/prims.spec.mjs
 
