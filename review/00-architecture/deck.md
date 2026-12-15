@@ -113,6 +113,33 @@ reloads as many rows as it had, and the selected schema's queries run again.
 
 # Tests
 
+## How it's tested {#method}
+
+Each layer is tested where its guarantees live:
+
+- **The core** carries the correctness: import, export, the rules, edits,
+  undo, the diff and examples. Its tests are mostly fast-check properties
+  over the real taxonomy and over taxonomies that random edits make: a
+  round trip gives the same bytes, undoing everything gives the start back,
+  applying a diff gives the target exactly. Example tests pin down what a
+  property cannot name, such as each rule broken on purpose (deck 01) or
+  the change log's sentences (deck 03).
+- **Between the core and Elm**, a fixture of one edit of each kind is the
+  contract: the core applies it, Elm must encode it exactly (deck 02).
+- **The Elm tests** cover the app's pure logic: URLs read back as the route
+  they wrote, and the search language and box as properties (deck 09).
+- **The browser tests** drive the built app as a person would, one story
+  per feature, and fail on any page error (deck 10). GitHub is always a
+  fake answering inside the page, so no test writes to a real repository
+  (deck 12).
+- `scripts/check_scales.mjs` runs first and fails on a spacing, radius or
+  colour off the design's scales (deck 05).
+
+@code core/test/taxonomy/helpers.cljs::fc-options
+
+Properties use a fixed seed, so a failure repeats; `FC_SEED=random` tries
+new cases and `FC_RUNS` runs more of them.
+
 ## Where the tests are {#tests}
 
 @code package.json
@@ -126,3 +153,16 @@ reloads as many rows as it had, and the selected schema's queries run again.
 @code playwright.config.mjs
 
 The browser tests' setup.
+
+## URLs read back {#route-tests}
+
+<!-- at tests/RouteTest.elm suite -->
+@code tests/RouteTest.elm:24-80
+
+Since the URL is the state, `RouteTest` checks that each kind of workspace
+URL reads as its route and is written back the same: a branch whose ref has
+slashes, a pull request by its number, and what a workspace is compared
+with, for every kind of source. A URL that names nothing reads as
+`NotFound`, and a comparison with nothing readable is dropped, not an error.
+Different refs, and a pull request and a branch named like it, must be
+different databases.

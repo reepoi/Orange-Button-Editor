@@ -87,3 +87,17 @@ under the log until asked for, and taking back (deck 07).
 `variants`: an array's items made any of several and undone, an object's
 variants switched between one of and any of, a refused loop, and the New
 schema dialog's choice (deck 06).
+
+@code e2e/github.spec.mjs
+
+`github`: a pasted token, opening a branch and a file in the old JSON
+format, saving to a branch and as a pull request through a fork, and
+reviewing and merging one, against a fake GitHub that records what the
+editor sent (deck 12).
+
+@code e2e/compare.spec.mjs
+
+`compare`: comparing with main, a branch typed in and another open
+workspace; ticking an edit ticks what it needs, bringing edits in and
+undoing that, the comparison surviving a reload, and the change log's Copy
+as Markdown (deck 07).

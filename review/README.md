@@ -6,7 +6,7 @@ and moving through it shows each slide's code beside it.
 
 | Deck | Feature |
 |---|---|
-| `00-architecture` | the core, the bridge and the app; state in the URL |
+| `00-architecture` | the core, the bridge and the app; state in the URL; how it is tested |
 | `01-core-model` | the SQLite model: tables, lineage, import, export, rules |
 | `02-edits` | edits with inverses, commit checks, undo and redo |
 | `03-diff` | the diff between two files, dependencies, the change log |

@@ -241,6 +241,17 @@ during import's later statements and every edit.
 
 # Tests
 
+## Each rule, broken on purpose {#checks-tests}
+
+<!-- at core/test/taxonomy/checks_test.cljs from "(defn ^:async problems-of" until "(test \"unrelated option sets" -->
+@code core/test/taxonomy/checks_test.cljs:29-55
+
+`checks_test` starts from a small file that is clean (power item types, one
+narrowing the other's units, and an element). Each test adds the schemas
+that break one hard rule and expects exactly that rule's problem, on the
+schema it names, and nothing else: so a rule that fires too widely fails as
+surely as one that never fires.
+
 ## Round trips {#roundtrip}
 
 <!-- at core/test/taxonomy/roundtrip_test.cljs from "(test \"the master file is canonical" until "(test \"the export keeps" -->
