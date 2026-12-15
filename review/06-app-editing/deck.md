@@ -197,8 +197,16 @@ dialog, which stays open.
 
 @code src/Main.elm::dialogBody
 
-New schema asks for a kind and a name and, for an element or item type, lets
-you pick the item types it composes. The dialog has `role="dialog"`.
+New schema asks for a kind and a name and lets you pick what it is made of:
+the item types an element or item type composes, an object's parents, an
+array's items. The dialog has `role="dialog"`.
+
+@code src/Main.elm::update.NewAddChild
+
+A pick leaves the search text as it is, so several of a kind can be picked
+in turn; a chosen suggestion says so, and a second click takes it out. Each
+pick shows as a chip whose × (`closeMark`) is grey: red is kept for removing
+what is in the taxonomy, and a chip is only part of a choice.
 
 ## Options with their titles {#options}
 

@@ -2716,19 +2716,18 @@ update msg model =
                                 (NewDialog
                                     { d
                                         | children =
+                                            -- a second click on a chosen one takes it out
                                             if List.member name d.children then
-                                                d.children
+                                                List.filter ((/=) name) d.children
 
                                             else
                                                 d.children ++ [ name ]
-                                        , query = ""
                                         , error = Nothing
                                     }
                                 )
                       }
                     , Cmd.none
                     )
-                        |> andThen (newSuggestions "")
 
                 _ ->
                     ( model, Cmd.none )
@@ -4132,6 +4131,14 @@ button attrs msg label =
         { onPress = Just msg, label = text label }
 
 
+{-| The × that takes a pill or chip away: grey, darkening on hover. Red is kept for removing
+what is in the taxonomy; this only changes what is being chosen. -}
+closeMark : String -> Msg -> Element Msg
+closeMark label msg =
+    Input.button [ Font.color grey, mouseOver [ Font.color ink ], htmlAttribute (Html.Attributes.attribute "aria-label" label) ]
+        { onPress = Just msg, label = text "×" }
+
+
 {-| A button without a border, for an action to keep out of the way (Delete beside Rename) -}
 quietButton : Color -> Msg -> String -> Element Msg
 quietButton color msg label =
@@ -4685,8 +4692,7 @@ searchBox model =
         pill i f =
             row [ spacing 4, paddingXY 8 4, Background.color orangeTint, Border.rounded 12, Font.size 12 ]
                 [ el [ Font.family [ Font.monospace ] ] (text (Search.toText f))
-                , Input.button [ Font.color grey, mouseOver [ Font.color red ], htmlAttribute (Html.Attributes.attribute "aria-label" ("Remove " ++ Search.toText f)) ]
-                    { onPress = Just (RemovePill i), label = text "×" }
+                , closeMark ("Remove " ++ Search.toText f) (RemovePill i)
                 ]
 
         option i ( chosen, note ) =
@@ -6930,7 +6936,7 @@ dialogBody model dialog =
                         , el [ Font.color grey, Font.size 12 ] (text label)
                         , wrappedRow [ spacing 6 ]
                             (List.map
-                                (\c -> row [ spacing 4, paddingXY 6 4, Border.rounded 4, Background.color hairline ] [ text c, actionLink red (NewRemoveChild c) "×" ])
+                                (\c -> row [ spacing 4, paddingXY 6 4, Border.rounded 4, Background.color hairline ] [ text c, closeMark ("Remove " ++ c) (NewRemoveChild c) ])
                                 d.children
                             )
                         , Input.text [ paddingXY 8 6 ]
@@ -6939,7 +6945,15 @@ dialogBody model dialog =
                             (List.map
                                 (\( n, k ) ->
                                     row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color wash ], Events.onClick (NewAddChild n), kindTitle k ]
-                                        [ text n, mixedKindTag d.suggestions k ]
+                                        [ text n
+                                        , mixedKindTag d.suggestions k
+                                        , -- the text stays after a pick, so the ones chosen are marked
+                                          if List.member n d.children then
+                                            el [ alignRight, Font.color grey, Font.size 12 ] (text "✓ chosen")
+
+                                          else
+                                            none
+                                        ]
                                 )
                                 d.suggestions
                             )

@@ -120,6 +120,13 @@ test("the New schema dialog makes an array of any of several", async () => {
     await dialog.getByRole("textbox", { name: "Find" }).fill(n);
     await page.locator("#new-options").getByText(n, { exact: true }).click();
   }
+  // the text stays after a pick, marking the chosen; a second click takes it out
+  await expect(dialog.getByRole("textbox", { name: "Find" })).toHaveValue("DeviceBattery");
+  await page.locator("#new-options").getByText("✓ chosen").waitFor();
+  await page.locator("#new-options").getByText("DeviceBattery", { exact: true }).click();
+  await expect(dialog.getByText("×")).toHaveCount(1);
+  await page.locator("#new-options").getByText("DeviceBattery", { exact: true }).click();
+  await shot("v-new-chosen");
   // one schema is all of a list of one, so with two it reads all of, and keeps both
   await expect(dialog.getByRole("radio", { name: "one schema" })).toHaveCount(0);
   await dialog.getByRole("radio", { name: "all of" }).click();
