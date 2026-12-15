@@ -16,7 +16,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
   page.setDefaultTimeout(6000);
   page.on("pageerror", e => errors.push(e.message));
   await page.goto("/bundled?s=Device");
-  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).waitFor();
 });
 
 test.afterAll(async () => {
@@ -28,7 +28,7 @@ test("Edit opens the Details tab", async () => {
   await page.waitForURL(/tab=example/);
   await page.getByRole("button", { name: "Edit" }).click();
   await page.waitForURL(u => !u.toString().includes("tab="));
-  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).waitFor();
   await page.getByRole("button", { name: "Done" }).click();
 });
 
@@ -36,7 +36,7 @@ test("edit description, applied on blur", async () => {
   await page.getByRole("button", { name: "Edit" }).click();
   const d = page.getByLabel("Description");
   await d.fill("A single device.");
-  await page.getByText("Members (22)").click();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).click();
   await page.getByText("Undo (1)").waitFor();
 });
 test("undo restores it", async () => {
@@ -49,7 +49,7 @@ test("add a member from the picker", async () => {
   await page.getByText("+ Add a member").click();
   await page.getByRole("textbox", { name: "Schema" }).fill("Mass");
   await page.getByText("Mass", { exact: true }).first().click();
-  await page.getByText("Members (23)").waitFor();
+  await page.getByRole("heading", { name: "Members 23", exact: true }).waitFor();
 });
 test("picker offers only allowed kinds", async () => {
   await page.getByText("+ Add a member").click();
@@ -114,7 +114,7 @@ test("remove the member", async () => {
     const remove = [...document.querySelectorAll("div")].find(d => d.textContent === "Remove" && d.children.length === 0 && Math.abs(d.getBoundingClientRect().top - top) < 6);
     remove.click();
   });
-  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).waitFor();
 });
 test("rename rejects a bad name in the dialog", async () => {
   await page.getByRole("button", { name: "Rename…" }).click();
@@ -128,7 +128,7 @@ test("rename goes through and follows the schema", async () => {
   await page.getByLabel("New name").fill("Gadget");
   await page.getByRole("button", { name: "Rename", exact: true }).click();
   await page.waitForURL(/s=Gadget/);
-  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).waitFor();
 });
 test("new element with two basic item types is refused", async () => {
   await page.getByText("+ New schema").click();

@@ -17,7 +17,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
   page.setDefaultTimeout(6000);
   page.on("pageerror", e => errors.push(e.message));
   await page.goto("/bundled?s=Device");
-  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).waitFor();
 });
 
 test.afterAll(async () => {
@@ -31,13 +31,13 @@ test("create a bare item type", async () => {
   await page.getByLabel("Name").fill("TestCodeItemType");
   await page.getByRole("button", { name: "Create" }).click();
   await page.waitForURL(/s=TestCodeItemType/);
-  await page.getByText("Own primitives (0)").waitFor();
+  await page.getByRole("heading", { name: "Own primitives 0", exact: true }).waitFor();
 });
 test("declare Value and Unit", async () => {
   await page.getByRole("button", { name: "+ Value" }).click();
-  await page.getByText("Own primitives (1)").waitFor();
+  await page.getByRole("heading", { name: "Own primitives 1", exact: true }).waitFor();
   await page.getByRole("button", { name: "+ Unit" }).click();
-  await page.getByText("Own primitives (2)").waitFor();
+  await page.getByRole("heading", { name: "Own primitives 2", exact: true }).waitFor();
   await page.getByText("No options of its own yet.").waitFor();
 });
 test("make Value an array of unique integers, then a string again", async () => {
@@ -53,14 +53,14 @@ test("make Value an array of unique integers, then a string again", async () => 
 test("an invalid pattern is refused with the reason", async () => {
   const f = page.getByLabel("Pattern of Value (empty for none)");
   await f.fill("^[0-9");
-  await page.getByText("Own primitives (2)").click();
+  await page.getByRole("heading", { name: "Own primitives 2", exact: true }).click();
   await page.getByText("not a valid regular expression").waitFor();
   await page.getByRole("button", { name: "Revert" }).click();
 });
 test("a refused draft stays with its schema, not the next one opened", async () => {
   const pattern = () => page.getByLabel("Pattern of Value (empty for none)");
   await pattern().fill("^[0-9");
-  await page.getByText("Own primitives (2)").click();
+  await page.getByRole("heading", { name: "Own primitives 2", exact: true }).click();
   await page.getByText("not a valid regular expression").waitFor();
   const open = async name => {
     // item types are listed only when the search asks for them
@@ -69,12 +69,12 @@ test("a refused draft stays with its schema, not the next one opened", async () 
     await page.waitForURL(new RegExp(`s=${name}`));
   };
   await open("StringItemType");
-  await page.getByText("Own primitives (1)").waitFor();
+  await page.getByRole("heading", { name: "Own primitives 1", exact: true }).waitFor();
   await expect(pattern()).toHaveValue("");
   await expect(page.getByText("not a valid regular expression")).toHaveCount(0);
   // and back: the draft was dropped, so the field shows what the schema has
   await open("TestCodeItemType");
-  await page.getByText("Own primitives (2)").waitFor();
+  await page.getByRole("heading", { name: "Own primitives 2", exact: true }).waitFor();
   await expect(pattern()).toHaveValue("");
   await expect(page.getByText("not a valid regular expression")).toHaveCount(0);
   await page.locator("#search").fill("");
@@ -84,10 +84,10 @@ test("a valid pattern shows in the value summary", async () => {
   const f = page.getByLabel("Pattern of Value (empty for none)");
   const shown = page.getByText("^[A-Z0-9]+$", { exact: true });
   await f.fill("^[A-Z0-9]+$");
-  await page.getByText("Own primitives (2)").click();
+  await page.getByRole("heading", { name: "Own primitives 2", exact: true }).click();
   await shown.waitFor();
   await f.fill("");
-  await page.getByText("Own primitives (2)").click();
+  await page.getByRole("heading", { name: "Own primitives 2", exact: true }).click();
   await shown.waitFor({ state: "detached" });
 });
 test("add a Unit option", async () => {
@@ -110,7 +110,7 @@ test("constrain Value when Unit is Digits", async () => {
 });
 test("Value with a pattern of its own can no longer be constrained per option", async () => {
   await page.getByLabel("Pattern of Value (empty for none)").fill("^[0-9A-Z]+$");
-  await page.getByText("Own primitives (2)").click();
+  await page.getByRole("heading", { name: "Own primitives 2", exact: true }).click();
   await page.getByText(/would constrain Value both by a format or pattern and by option .*; Value may have one or the other/).first().waitFor();
   await shot("p-refused");
   await page.getByRole("button", { name: "Revert" }).click();

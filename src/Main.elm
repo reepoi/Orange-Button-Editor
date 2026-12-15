@@ -4659,13 +4659,28 @@ crumbs model =
             )
 
 
+{-| A list of one kind says it once, by its heading: a tag on every row would repeat it, so
+the row names it on hover (kindTitle) -}
+mixedKindTag : List ( String, String ) -> String -> Element msg
+mixedKindTag rows kind =
+    if List.all (\( _, k ) -> k == kind) rows then
+        none
+
+    else
+        kindTag kind
+
+
 {-| A schema's kind where schemas are listed: small, grey and after the name, so the names
 lead; the whole word on hover. Every list of schemas shows it so; the header spells it out
 (design doc, Visual design). -}
 kindTag : String -> Element msg
 kindTag kind =
-    el [ Font.size 12, Font.color (rgb255 115 115 115), htmlAttribute (Html.Attributes.title (kindLabel kind)) ]
-        (text (shortKind kind))
+    el [ Font.size 12, Font.color (rgb255 115 115 115), kindTitle kind ] (text (shortKind kind))
+
+
+kindTitle : String -> Attribute msg
+kindTitle kind =
+    htmlAttribute (Html.Attributes.title (kindLabel kind))
 
 
 listRow : Workspace -> Params -> T.ListRow -> Element Msg
@@ -5071,6 +5086,27 @@ inPlaceField model label hint attrs =
         ([ paddingXY 6 4, Border.color (rgb255 225 228 232), Border.rounded 4, focused [ Border.color linkBlue ] ] ++ attrs)
 
 
+{-| A table cell edited in place: its text sits where the column's other text does, and its
+box shows only on hover or focus, so a table of them still reads as a table (design doc,
+Visual design) -}
+cellField : Model -> String -> Field -> Element Msg
+cellField model label field =
+    el [ width fill, moveLeft 7 ]
+        (textFieldWith model
+            False
+            (Input.labelHidden label)
+            Nothing
+            [ paddingXY 6 4
+            , Border.color (rgba255 0 0 0 0)
+            , Background.color (rgba255 0 0 0 0)
+            , focused [ Border.color linkBlue, Background.color (rgb255 255 255 255) ]
+            , Border.rounded 4
+            , mouseOver [ Border.color (rgb255 210 214 219) ]
+            ]
+            field
+        )
+
+
 textFieldWith : Model -> Bool -> Input.Label Msg -> Maybe (Input.Placeholder Msg) -> List (Attribute Msg) -> Field -> Element Msg
 textFieldWith model multiline labelEl placeholder extra field =
     let
@@ -5152,6 +5188,24 @@ tabBar editing current =
 section : String -> List (Element Msg) -> Element Msg
 section title body =
     column [ width fill, spacing 8 ] (el [ Font.semiBold, Font.size 16 ] (text title) :: body)
+
+
+{-| A heading with how many things are under it: the count grey, after the title, as in
+"From Device 22", so the title leads (design doc, Visual design) -}
+countedHeading : String -> Int -> Element msg
+countedHeading title n =
+    row
+        [ spacing 8
+        , Font.size 16
+        , htmlAttribute (Html.Attributes.attribute "role" "heading")
+        , htmlAttribute (Html.Attributes.attribute "aria-label" (title ++ " " ++ String.fromInt n))
+        ]
+        [ el [ Font.semiBold ] (text title), el [ Font.color grey ] (text (String.fromInt n)) ]
+
+
+countedSection : String -> Int -> List (Element Msg) -> Element Msg
+countedSection title n body =
+    column [ width fill, spacing 8 ] (countedHeading title n :: body)
 
 
 schemaLink : String -> String -> Element Msg
@@ -5341,8 +5395,9 @@ pickerView header picker =
                         , pointer
                         , mouseOver [ Background.color (rgb255 248 248 248) ]
                         , Events.onClick (ApplyEdit AfterPicker (Edit.AddReference { parent = header.name, relation = picker.relation, child = n }))
+                        , kindTitle k
                         ]
-                        [ text n, kindTag k ]
+                        [ text n, mixedKindTag picker.suggestions k ]
                 )
                 picker.suggestions
             )
@@ -5458,13 +5513,17 @@ details model header =
                         else
                             List.filter (\r -> not (List.member r.name grouped)) parents
                   in
-                  if List.isEmpty shown && not model.editing then
-                    none
+                  if List.isEmpty shown then
+                    if model.editing then
+                        adder model header AllOf "Inherit from an object"
+
+                    else
+                        none
 
                   else
                     section "All of" [ refList shown, adder model header AllOf "Inherit from an object" ]
                 , column [ width fill, spacing 8, htmlAttribute (Html.Attributes.style "flex" "0 1 auto"), minHeightZero ]
-                    [ el [ Font.semiBold, Font.size 16 ] (text ("Members (" ++ String.fromInt (List.length (own "properties" ++ inherited "properties")) ++ ")"))
+                    [ countedHeading "Members" (List.length (own "properties" ++ inherited "properties"))
                     , membersTable model header (adder model header Properties "Add a member") (List.sortBy .name (own "properties" ++ inherited "properties"))
                     ]
                 , variantsSection model header (own "oneOf" ++ own "anyOf") (inherited "oneOf" ++ inherited "anyOf") refList
@@ -5491,14 +5550,19 @@ details model header =
                 , column [ spacing 16 ]
                     (List.map
                         (\relation ->
-                            section
-                                (if relation == "allOf" && count <= 1 then
-                                    "Array of"
+                            -- one line, as an element's value is: "Array of Device obj"
+                            row [ spacing 10, Font.size 16 ]
+                                [ el [ Font.semiBold, alignTop ]
+                                    (text
+                                        (if relation == "allOf" && count <= 1 then
+                                            "Array of"
 
-                                 else
-                                    "Array of " ++ String.toLower (relationLabel relation)
-                                )
-                                [ refList (own relation) ]
+                                         else
+                                            "Array of " ++ String.toLower (relationLabel relation)
+                                        )
+                                    )
+                                , el [ alignTop ] (refList (own relation))
+                                ]
                         )
                         used
                     )
@@ -5614,8 +5678,8 @@ optionEditor model name field jsonType =
           else
             ruledTable
                 [ RuledColumn (px (codeWidth own)) "Code" (\o -> mono (T.showConst o.const))
-                , RuledColumn (fillPortion 2) "Title" (\o -> textField model False "" (FOptionTitle field o.const))
-                , RuledColumn (fillPortion 3) "Description" (\o -> textField model False "" (FOptionDescription field o.const))
+                , RuledColumn (fillPortion 2) "Title" (\o -> cellField model "Title" (FOptionTitle field o.const))
+                , RuledColumn (fillPortion 3) "Description" (\o -> cellField model "Description" (FOptionDescription field o.const))
                 , RuledColumn (fillPortion 2) "Constraints" (optionConstraints name field (constrainable model field))
                 , RuledColumn (px 70) "" (\o -> rowAction red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
                 ]
@@ -5681,11 +5745,12 @@ optionConstraints name field candidates o =
         free =
             List.filter (\p -> not (List.member p constrained)) candidates
     in
-    column [ spacing 4, centerY, Font.size 12 ]
+    column [ width fill, spacing 4, centerY, Font.size 12 ]
         (List.map
             (\c ->
-                row [ spacing 6 ]
-                    [ paragraph [ Font.family [ Font.monospace ] ] [ text (T.showConstraints [ c ]) ]
+                -- a long pattern is cut to the line, whole on hover
+                row [ width fill, spacing 6 ]
+                    [ monoLine (T.showConstraints [ c ])
                     , actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumOptionProp name field (constValue o.const) c.prop)) "Remove"
                     ]
             )
@@ -5868,7 +5933,7 @@ primitiveEditor model name =
 
         heading p note =
             row [ width fill, spacing 10 ]
-                [ el [ Font.family [ Font.monospace ], Font.semiBold ] (text p.prop)
+                [ el [ Font.semiBold ] (text p.prop)
                 , note
                 ]
 
@@ -5936,7 +6001,7 @@ primitiveEditor model name =
                 ]
     in
     column [ width fill, spacing 6 ]
-        [ el [ Font.semiBold, Font.size 16 ] (text ("Own primitives (" ++ String.fromInt (List.length own) ++ ")"))
+        [ countedHeading "Own primitives" (List.length own)
         , if List.isEmpty own then
             el [ Font.color grey, Font.size 12 ] (text "None of its own; everything above comes from the item types it composes.")
 
@@ -6434,8 +6499,8 @@ dialogBody model dialog =
                         , column (suggestionBox "new-options" ForNew)
                             (List.map
                                 (\( n, k ) ->
-                                    row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color (rgb255 248 248 248) ], Events.onClick (NewAddChild n) ]
-                                        [ text n, kindTag k ]
+                                    row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color (rgb255 248 248 248) ], Events.onClick (NewAddChild n), kindTitle k ]
+                                        [ text n, mixedKindTag d.suggestions k ]
                                 )
                                 d.suggestions
                             )
@@ -7460,7 +7525,7 @@ comparedView model ws other =
                             [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.changes.log)
                             , button [] (CopyLog c.changes.log) "Copy as Markdown"
                             ]
-                        , section ("Edits (" ++ String.fromInt (List.length c.changes.edits) ++ ")")
+                        , countedSection "Edits" (List.length c.changes.edits)
                             [ row [ spacing 12 ]
                                 [ if ticked == 0 then
                                     el [ Font.color grey ] (text "No edits ticked.")
@@ -7548,7 +7613,7 @@ ownChangesView model ws =
                             [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.log)
                             , button [] (CopyLog c.log) "Copy as Markdown"
                             ]
-                        , section ("Edits (" ++ String.fromInt (List.length c.edits) ++ ")")
+                        , countedSection "Edits" (List.length c.edits)
                             [ case model.confirmRevert of
                                 Just indexes ->
                                     column [ spacing 8, padding 12, width fill, Border.width 1, Border.color amber, Border.rounded 6 ]

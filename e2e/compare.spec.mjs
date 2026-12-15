@@ -60,7 +60,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
   page.on("pageerror", e => errors.push(e.message));
   await page.route("https://api.github.com/**", gitHub);
   await page.goto("/bundled?s=Device");
-  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).waitFor();
 });
 
 test.afterAll(async () => {

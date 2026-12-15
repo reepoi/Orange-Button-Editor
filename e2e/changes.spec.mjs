@@ -17,7 +17,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
   page.setDefaultTimeout(6000);
   page.on("pageerror", e => errors.push(e.message));
   await page.goto("/bundled?s=Device");
-  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).waitFor();
 });
 
 test.afterAll(async () => {
@@ -28,7 +28,7 @@ test("no changes at first: the bar offers only Compare", () => page.getByText("C
 test("make changes", async () => {
   await page.getByRole("button", { name: "Edit" }).click();
   await page.getByLabel("Description").fill("A single device.");
-  await page.getByText("Members (22)").click();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).click();
   await page.getByText("Changes (1)").waitFor();
   await page.getByText("+ New schema").click();
   await page.getByLabel("Name").fill("TestPower");
@@ -41,11 +41,11 @@ test("make changes", async () => {
   await page.getByText("Changes (4)").waitFor();
   // back to Device, in the app, and give it the new element as a member
   await page.goBack();
-  await page.getByText("Members (22)").waitFor();
+  await page.getByRole("heading", { name: "Members 22", exact: true }).waitFor();
   await page.getByText("+ Add a member").click();
   await page.getByRole("textbox", { name: "Schema" }).fill("TestPower");
   await page.getByText("TestPower", { exact: true }).last().click();
-  await page.getByText("Members (23)").waitFor();
+  await page.getByRole("heading", { name: "Members 23", exact: true }).waitFor();
   await page.getByText("Changes (5)").waitFor();
 });
 test("the problems filter runs", async () => {
@@ -62,7 +62,7 @@ test("changed schemas are marked, and the changed filter lists them", async () =
 test("the changes view shows the log and the edits", async () => {
   await page.getByText("Changes (5)").click();
   await page.waitForURL(/view=changes/);
-  await page.getByText("Edits (5)").waitFor();
+  await page.getByRole("heading", { name: "Edits 5", exact: true }).waitFor();
   await page.getByText("Change log").waitFor();
   await shot("c-changes");
   expect(await page.locator("text=/^• /").allTextContents()).toEqual(["• Adds TestPower element", "• Device: adds member TestPower", "• Updates the description of Device"]);
@@ -83,13 +83,13 @@ test("taking back the create takes back the member that needs it", async () => {
   await page.getByText(/Take back the 4 highlighted edits/).waitFor();
   await shot("c-confirm");
   await page.getByRole("button", { name: "Take back", exact: true }).click();
-  await page.getByText("Edits (1)").waitFor();
+  await page.getByRole("heading", { name: "Edits 1", exact: true }).waitFor();
   await page.getByText("Changes (1)").waitFor();
   await shot("c-after");
 });
 test("undo brings both back", async () => {
   await page.getByText(/^Undo \(/).click();
-  await page.getByText("Edits (5)").waitFor();
+  await page.getByRole("heading", { name: "Edits 5", exact: true }).waitFor();
 });
 test("close returns to the schema", async () => {
   await page.getByRole("button", { name: "Close", exact: true }).click();
@@ -101,7 +101,7 @@ test("picking a schema in the list closes the changes view", async () => {
   // the list shows the changed filter: Device is in it
   await page.locator("#schema-list").getByText("Device", { exact: true }).click();
   await page.waitForURL(u => !u.toString().includes("view=changes") && u.searchParams.get("s") === "Device");
-  await page.getByText("Members (", { exact: false }).waitFor();
+  await page.getByRole("heading", { name: /^Members \d+$/ }).waitFor();
 });
 
 test("no page errors", () => {

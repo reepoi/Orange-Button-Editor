@@ -72,7 +72,7 @@ test("an array's items become any of several schemas", async () => {
 
 test("an object gets variants, any of or one of", async () => {
   await page.goto("/bundled?s=Project");
-  await page.getByText(/^Members \(/).waitFor();
+  await page.getByRole("heading", { name: /^Members \d+$/ }).waitFor();
   // no variants: nothing to show while reading
   await expect(page.getByText(/^Variants/)).toHaveCount(0);
   await page.getByRole("button", { name: "Edit" }).click();
@@ -102,7 +102,7 @@ test("an object gets variants, any of or one of", async () => {
 
 test("a variant that leads back to the object is refused, and the picker says why", async () => {
   await page.goto("/bundled?s=Device");
-  await page.getByText(/^Members \(/).waitFor();
+  await page.getByRole("heading", { name: /^Members \d+$/ }).waitFor();
   await page.getByRole("button", { name: "Edit" }).click();
   await pick("+ Add a variant: one of", "DeviceModule");
   await page.getByText(/Device would be reached again from its variant DeviceModule/).waitFor();

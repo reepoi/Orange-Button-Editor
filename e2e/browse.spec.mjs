@@ -60,7 +60,7 @@ test("typing keeps the list on screen until the new rows arrive", async () => {
 
 test("a schema's details, example and used-by tabs", async () => {
   await page.getByText("Device", { exact: true }).first().click();
-  await page.getByText(/^Members \(/).waitFor();
+  await page.getByRole("heading", { name: /^Members \d+$/ }).waitFor();
   await page.getByText("Example", { exact: true }).click();
   await page.getByText("Shuffle").waitFor();
   await page.getByText("Used by", { exact: true }).click();
@@ -192,7 +192,7 @@ test("an item type's value card", async () => {
 
 test("drilling adds a breadcrumb, and Back removes it", async () => {
   await page.goto("/bundled?s=Device");
-  await page.getByText(/^Members \(/).waitFor();
+  await page.getByRole("heading", { name: /^Members \d+$/ }).waitFor();
   await page.getByText("DeviceID", { exact: true }).click();
   await page.waitForURL(/s=DeviceID/);
   await page.getByText("Device ›").waitFor();
