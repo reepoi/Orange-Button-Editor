@@ -3886,19 +3886,102 @@ respond purpose tag value model =
 -- VIEW
 
 
+-- Palette
+--
+-- Every colour the view uses, by name: a few greys from ink to white, one blue for links,
+-- and a colour for each meaning (orange the current tab and changes, amber warnings, red
+-- problems and removal). scripts/check_scales.mjs refuses a colour written anywhere else
+-- (design doc, Visual design).
+
+
+{-| Text -}
+ink : Color
+ink =
+    rgb255 31 35 40
+
+
+{-| Text of quieter controls: tabs, the file tabs -}
+inkSoft : Color
+inkSoft =
+    rgb255 60 64 67
+
+
+{-| Secondary text: labels, counts, kinds -}
+grey : Color
+grey =
+    rgb255 110 113 118
+
+
+{-| What is there but not to be read first: disabled controls, dashes, separators -}
+faint : Color
+faint =
+    rgb255 163 166 171
+
+
+{-| Borders that must show: code, a field under the pointer, bars -}
+lineStrong : Color
+lineStrong =
+    rgb255 208 212 217
+
+
+{-| Rules under headers, borders of buttons and fields -}
+line : Color
+line =
+    rgb255 225 228 232
+
+
+{-| Rules between rows; the ground of pills and of a button under the pointer -}
+hairline : Color
+hairline =
+    rgb255 241 242 244
+
+
+{-| The ground of a row under the pointer, and of code -}
+wash : Color
+wash =
+    rgb255 248 249 250
+
+
+white : Color
+white =
+    rgb255 255 255 255
+
+
+clear : Color
+clear =
+    rgba255 0 0 0 0
+
+
+{-| Behind a dialog -}
+scrim : Color
+scrim =
+    rgba 0 0 0 0.3
+
+
+shadow : Color
+shadow =
+    rgba 0 0 0 0.15
+
+
+linkBlue : Color
+linkBlue =
+    rgb255 21 101 192
+
+
+linkHover : Color
+linkHover =
+    rgb255 13 71 161
+
+
+{-| The current tab, and what has changed -}
 orange : Color
 orange =
     rgb255 222 110 20
 
 
-grey : Color
-grey =
-    rgb255 110 110 110
-
-
-line : Color
-line =
-    rgb255 225 225 225
+orangeTint : Color
+orangeTint =
+    rgb255 253 236 220
 
 
 {-| Warnings: the one colour they have -}
@@ -3907,9 +3990,62 @@ amber =
     rgb255 150 110 20
 
 
-linkHover : Color
-linkHover =
-    rgb255 13 71 161
+{-| Problems, and what removes -}
+red : Color
+red =
+    rgb255 180 30 30
+
+
+redTint : Color
+redTint =
+    rgb255 253 230 230
+
+
+{-| A pull request's state, as GitHub colours it -}
+openGreen : Color
+openGreen =
+    rgb255 26 127 55
+
+
+mergedPurple : Color
+mergedPurple =
+    rgb255 130 80 223
+
+
+-- Syntax colours, shared by the JSON and YAML views
+
+
+schemaKeyColor : Color
+schemaKeyColor =
+    rgb255 21 101 192
+
+
+primitiveKeyColor : Color
+primitiveKeyColor =
+    rgb255 120 60 0
+
+
+keywordColor : Color
+keywordColor =
+    rgb255 17 99 41
+
+
+stringColor : Color
+stringColor =
+    rgb255 10 48 105
+
+
+literalColor : Color
+literalColor =
+    rgb255 123 31 162
+
+
+commentColor : Color
+commentColor =
+    rgb255 110 119 129
+
+
+-- End of the palette
 
 
 kindLabel : String -> String
@@ -3985,7 +4121,7 @@ view model =
 button : List (Attribute Msg) -> Msg -> String -> Element Msg
 button attrs msg label =
     Input.button
-        ([ paddingXY 10 5, Border.rounded 4, Border.width 1, Border.color line, mouseOver [ Background.color (rgb255 245 245 245) ] ] ++ attrs)
+        ([ paddingXY 12 6, Border.rounded 4, Border.width 1, Border.color line, mouseOver [ Background.color hairline ] ] ++ attrs)
         { onPress = Just msg, label = text label }
 
 
@@ -3995,7 +4131,7 @@ exportButtons : Model -> Element Msg
 exportButtons model =
     let
         choice form label hint =
-            Input.button [ width fill, paddingXY 12 8, mouseOver [ Background.color (rgb255 245 245 245) ] ]
+            Input.button [ width fill, paddingXY 12 8, mouseOver [ Background.color hairline ] ]
                 { onPress = Just (ExportYaml form)
                 , label =
                     column [ spacing 2 ]
@@ -4009,11 +4145,11 @@ exportButtons model =
                 column
                     [ alignRight
                     , moveDown 4
-                    , Background.color (rgb255 255 255 255)
+                    , Background.color white
                     , Border.width 1
                     , Border.color line
                     , Border.rounded 4
-                    , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 8, color = rgba 0 0 0 0.15 }
+                    , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 8, color = shadow }
                     , htmlAttribute (Html.Attributes.id "export-menu")
                     ]
                     [ choice "sugared" "Compact YAML" "The canonical form, as written to GitHub"
@@ -4024,14 +4160,14 @@ exportButtons model =
                 none
     in
     row [ below menu ]
-        [ Input.button [ paddingXY 10 5, Border.roundEach { topLeft = 4, bottomLeft = 4, topRight = 0, bottomRight = 0 }, Border.width 1, Border.color line, mouseOver [ Background.color (rgb255 245 245 245) ] ]
+        [ Input.button [ paddingXY 12 6, Border.roundEach { topLeft = 4, bottomLeft = 4, topRight = 0, bottomRight = 0 }, Border.width 1, Border.color line, mouseOver [ Background.color hairline ] ]
             { onPress = Just (ExportYaml "sugared"), label = text "Export YAML" }
         , Input.button
-            [ paddingXY 8 5
+            [ paddingXY 8 6
             , Border.roundEach { topLeft = 0, bottomLeft = 0, topRight = 4, bottomRight = 4 }
             , Border.widthEach { top = 1, bottom = 1, right = 1, left = 0 }
             , Border.color line
-            , mouseOver [ Background.color (rgb255 245 245 245) ]
+            , mouseOver [ Background.color hairline ]
             , htmlAttribute (Html.Attributes.attribute "aria-label" "Export options")
             ]
             { onPress = Just ToggleExportMenu, label = text "▾" }
@@ -4040,7 +4176,7 @@ exportButtons model =
 
 topBar : Model -> Element Msg
 topBar model =
-    row [ width fill, paddingXY 16 10, spacing 16, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
+    row [ width fill, paddingXY 16 12, spacing 16, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
         ([ link [ Font.semiBold, Font.color ink ]
             { url = "/"
             , label =
@@ -4095,7 +4231,7 @@ workspaceTabs model =
             [ width fill
             , paddingXY 12 0
             , spacing 2
-            , Background.color (rgb255 241 243 244)
+            , Background.color hairline
             , Border.widthEach { top = 1, bottom = 0, left = 0, right = 0 }
             , Border.color line
             , htmlAttribute (Html.Attributes.id "workspace-tabs")
@@ -4112,11 +4248,11 @@ workspaceTabs model =
                         row
                             ([ moveUp 1
                              , Border.roundEach { topLeft = 0, topRight = 0, bottomLeft = 4, bottomRight = 4 }
-                             , mouseOver [ Background.color (rgb255 255 255 255) ]
+                             , mouseOver [ Background.color white ]
                              , htmlAttribute (Html.Attributes.class "workspace-tab")
                              ]
                                 ++ (if active then
-                                        [ Background.color (rgb255 255 255 255)
+                                        [ Background.color white
                                         , Font.color orange
                                         , Font.semiBold
                                         , Border.widthEach { top = 0, bottom = 1, left = 1, right = 1 }
@@ -4124,11 +4260,11 @@ workspaceTabs model =
                                         ]
 
                                     else
-                                        [ Font.color (rgb255 60 64 67), Border.width 1, Border.color (rgba 0 0 0 0) ]
+                                        [ Font.color inkSoft, Border.width 1, Border.color clear ]
                                    )
                             )
                             [ link
-                                ([ paddingEach { top = 7, bottom = 7, left = 14, right = 4 } ]
+                                ([ paddingEach { top = 8, bottom = 8, left = 16, right = 4 } ]
                                     ++ (if active then
                                             [ htmlAttribute (Html.Attributes.attribute "aria-current" "page") ]
 
@@ -4150,10 +4286,10 @@ workspaceTabs model =
                                 }
                             , Input.button
                                 [ paddingXY 6 2
-                                , Border.rounded 3
-                                , Font.color (rgb255 95 99 104)
+                                , Border.rounded 4
+                                , Font.color grey
                                 , Font.regular
-                                , mouseOver [ Background.color (rgb255 232 234 237) ]
+                                , mouseOver [ Background.color line ]
                                 , htmlAttribute (Html.Attributes.attribute "aria-label" ("Close " ++ ws.title))
                                 , htmlAttribute (Html.Attributes.title ("Close " ++ ws.title))
                                 ]
@@ -4174,9 +4310,9 @@ openFileTab =
         [ paddingXY 12 4
         , moveUp 1
         , Font.size 18
-        , Font.color (rgb255 60 64 67)
+        , Font.color inkSoft
         , Border.rounded 4
-        , mouseOver [ Background.color (rgb255 255 255 255) ]
+        , mouseOver [ Background.color white ]
         , htmlAttribute (Html.Attributes.attribute "aria-label" "Open a taxonomy")
         , htmlAttribute (Html.Attributes.title "Open a taxonomy")
         ]
@@ -4186,7 +4322,7 @@ openFileTab =
 historyButton : Msg -> String -> Int -> Element Msg
 historyButton msg label n =
     if n == 0 then
-        el [ paddingXY 10 5, Border.rounded 4, Border.width 1, Border.color line, Font.color (rgb255 190 190 190) ] (text label)
+        el [ paddingXY 12 6, Border.rounded 4, Border.width 1, Border.color line, Font.color faint ] (text label)
 
     else
         button [] msg (label ++ " (" ++ String.fromInt n ++ ")")
@@ -4197,7 +4333,7 @@ notices model =
     column [ width fill ]
         [ case model.error of
             Just err ->
-                row [ width fill, paddingXY 16 8, spacing 12, Background.color (rgb255 253 230 230) ]
+                row [ width fill, paddingXY 16 8, spacing 12, Background.color redTint ]
                     [ clamped 3 [] err, el [ alignTop ] (button [] DismissError "Dismiss") ]
 
             Nothing ->
@@ -4213,7 +4349,7 @@ notices model =
 
 home : Model -> Element Msg
 home model =
-    column [ centerX, paddingXY 24 60, spacing 20, width (fill |> maximum 720) ]
+    column [ centerX, paddingXY 24 48, spacing 24, width (fill |> maximum 720) ]
         [ el [ Font.size 24, Font.semiBold ] (text "Orange Button Taxonomy Editor")
         , paragraph [ Font.color grey ]
             [ text "Browse and edit the Orange Button taxonomy. Open the taxonomy that comes with the editor, a file of your own, a branch from GitHub or a pull request. Edits stay in this browser tab until you export them or save them to a branch on GitHub." ]
@@ -4250,10 +4386,10 @@ pullsView model =
                 column [ spacing 2, width fill ]
                     (List.map
                         (\pr ->
-                            link [ width fill, paddingXY 8 5, Border.rounded 4, mouseOver [ Background.color (rgb255 245 245 245) ] ]
+                            link [ width fill, paddingXY 8 6, Border.rounded 4, mouseOver [ Background.color hairline ] ]
                                 { url = Route.toString (InWorkspace (Pull { owner = owner, repo = name, number = pr.number }) defaultParams)
                                 , label =
-                                    row [ spacing 10, width fill ]
+                                    row [ spacing 12, width fill ]
                                         [ el [ Font.color grey, Font.size 12 ] (text ("#" ++ String.fromInt pr.number))
                                         , paragraph [ Font.size 14 ]
                                             [ text pr.title
@@ -4275,7 +4411,7 @@ pullsView model =
 {-| Opening from GitHub: owner, repository and ref, each with its suggestions -}
 sourceFormView : Model -> Element Msg
 sourceFormView model =
-    column [ spacing 10, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 } ]
+    column [ spacing 12, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 } ]
         [ el [ Font.size 16, Font.semiBold ] (text "From GitHub")
         , sourceFields model "source" "Open"
         , paragraph [ Font.color grey, Font.size 12 ]
@@ -4306,11 +4442,11 @@ sourceFields model prefix action =
                             , moveDown 2
                             , htmlAttribute (Html.Attributes.style "max-height" "260px")
                             , htmlAttribute (Html.Attributes.style "overflow-y" "auto")
-                            , Background.color (rgb 1 1 1)
+                            , Background.color white
                             , Border.width 1
                             , Border.color line
                             , Border.rounded 4
-                            , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 6, color = rgba 0 0 0 0.15 }
+                            , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 6, color = shadow }
                             , htmlAttribute (Html.Attributes.attribute "role" "listbox")
                             , htmlAttribute (Html.Attributes.id (id ++ "-options"))
                             ]
@@ -4319,14 +4455,14 @@ sourceFields model prefix action =
                                     row
                                         ([ width fill
                                          , spacing 12
-                                         , paddingXY 10 5
+                                         , paddingXY 12 6
                                          , pointer
                                          , htmlAttribute (Html.Attributes.attribute "role" "option")
                                          , htmlAttribute (Html.Attributes.attribute "aria-selected" (if i == f.index then "true" else "false"))
                                          , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( SourcePick which v, True )))
                                          ]
                                             ++ (if i == f.index then
-                                                    [ Background.color (rgb255 253 235 218) ]
+                                                    [ Background.color orangeTint ]
 
                                                 else
                                                     []
@@ -4370,7 +4506,7 @@ sourceFields model prefix action =
                     }
                 )
     in
-    wrappedRow [ spacing 10 ]
+    wrappedRow [ spacing 12 ]
         [ field OwnerField (prefix ++ "-owner") "Owner" 170 f.owner
         , field RepoField (prefix ++ "-repo") "Repository" 220 f.repo
         , field RefField (prefix ++ "-ref") "Branch, tag or commit" 180 f.ref
@@ -4421,11 +4557,9 @@ pullBar model ws pr =
         stateColor =
             case pr.state of
                 "open" ->
-                    rgb255 26 127 55
-
+                    openGreen
                 "merged" ->
-                    rgb255 130 80 223
-
+                    mergedPurple
                 _ ->
                     grey
 
@@ -4466,12 +4600,12 @@ pullBar model ws pr =
         [ width fill
         , paddingXY 16 8
         , spacing 12
-        , Background.color (rgb255 250 250 250)
+        , Background.color wash
         , Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }
         , Border.color line
         , htmlAttribute (Html.Attributes.id "pull-bar")
         ]
-        [ el [ paddingXY 8 3, Border.rounded 10, Background.color stateColor, Font.color (rgb 1 1 1), Font.size 12 ] (text pr.state)
+        [ el [ paddingXY 8 4, Border.rounded 12, Background.color stateColor, Font.color white, Font.size 12 ] (text pr.state)
         , newTabLink [ Font.semiBold ] { url = pr.url, label = text ("#" ++ String.fromInt pr.number ++ " " ++ pr.title) }
         , el [ Font.color grey, Font.size 12 ] (text ("@" ++ pr.author ++ " · " ++ head ++ " → " ++ pr.baseRef))
         , el [ Font.color grey, Font.size 12, htmlAttribute (Html.Attributes.id "pull-standing") ] (text standing)
@@ -4529,7 +4663,7 @@ searchBox model =
                 )
 
         pill i f =
-            row [ spacing 4, paddingXY 8 3, Background.color (rgb255 253 235 218), Border.rounded 12, Font.size 12 ]
+            row [ spacing 4, paddingXY 8 4, Background.color orangeTint, Border.rounded 12, Font.size 12 ]
                 [ el [ Font.family [ Font.monospace ] ] (text (Search.toText f))
                 , Input.button [ Font.color grey, mouseOver [ Font.color red ], htmlAttribute (Html.Attributes.attribute "aria-label" ("Remove " ++ Search.toText f)) ]
                     { onPress = Just (RemovePill i), label = text "×" }
@@ -4538,15 +4672,15 @@ searchBox model =
         option i ( chosen, note ) =
             row
                 ([ width fill
-                 , spacing 10
-                 , paddingXY 10 5
+                 , spacing 12
+                 , paddingXY 12 6
                  , pointer
                  , htmlAttribute (Html.Attributes.attribute "role" "option")
                  , htmlAttribute (Html.Attributes.attribute "aria-selected" (if i == model.completionIndex then "true" else "false"))
                  , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( AcceptCompletion chosen, True )))
                  ]
                     ++ (if i == model.completionIndex then
-                            [ Background.color (rgb255 253 235 218) ]
+                            [ Background.color orangeTint ]
 
                         else
                             []
@@ -4561,11 +4695,11 @@ searchBox model =
                 column
                     [ width fill
                     , moveDown 2
-                    , Background.color (rgb 1 1 1)
+                    , Background.color white
                     , Border.width 1
                     , Border.color line
                     , Border.rounded 4
-                    , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 6, color = rgba 0 0 0 0.15 }
+                    , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 6, color = shadow }
                     , htmlAttribute (Html.Attributes.attribute "role" "listbox")
                     , htmlAttribute (Html.Attributes.attribute "aria-label" "Completions")
                     ]
@@ -4648,7 +4782,7 @@ leftPanel model ws p =
                         Nothing ->
                             "…"
                     )
-                , el [ alignRight, paddingXY 10 0 ]
+                , el [ alignRight, paddingXY 12 0 ]
                     (if ws.changeCount > 0 then
                         actionLink grey (ShowChanges True) ("Changes (" ++ String.fromInt ws.changeCount ++ ")")
 
@@ -4657,11 +4791,11 @@ leftPanel model ws p =
                         el [ htmlAttribute (Html.Attributes.title "No changes. Compare it with another branch or workspace.") ]
                             (actionLink grey (ShowChanges True) "Compare…")
                     )
-                , el [ paddingXY 10 0 ] (actionLink grey OpenNew "+ New schema")
+                , el [ paddingXY 12 0 ] (actionLink grey OpenNew "+ New schema")
                 ]
             , case model.list.error of
                 Just err ->
-                    paragraph [ Font.color (rgb255 180 30 30) ] [ text err ]
+                    paragraph [ Font.color red ] [ text err ]
 
                 Nothing ->
                     none
@@ -4723,7 +4857,7 @@ lead; the whole word on hover. Every list of schemas shows it so; the header spe
 (design doc, Visual design). -}
 kindTag : String -> Element msg
 kindTag kind =
-    el [ Font.size 12, Font.color (rgb255 115 115 115), kindTitle kind ] (text (shortKind kind))
+    el [ Font.size 12, Font.color grey, kindTitle kind ] (text (shortKind kind))
 
 
 kindTitle : String -> Attribute msg
@@ -4745,22 +4879,21 @@ listRow ws p r =
     in
     row
         [ width fill
-        , paddingXY 12 3
+        , paddingXY 12 4
         , spacing 8
         , pointer
         , Events.onClick (Select r.name)
         , Background.color
             (if selected then
-                rgb255 253 236 220
-
+                orangeTint
              else
-                rgb255 255 255 255
+                white
             )
-        , mouseOver [ Background.color (rgb255 248 248 248) ]
+        , mouseOver [ Background.color wash ]
         ]
         [ el
             -- clip cuts at the text's line box, so the padding inside it keeps descenders (g, y)
-            ([ width fill, clip, paddingXY 0 3 ]
+            ([ width fill, clip, paddingXY 0 4 ]
                 ++ (if r.deprecated then
                         [ Font.strike, Font.color grey, htmlAttribute (Html.Attributes.title "deprecated") ]
 
@@ -4775,7 +4908,7 @@ listRow ws p r =
           else
             none
         , if hard then
-            el [ Font.color (rgb255 200 30 30), Font.semiBold ] (text "!")
+            el [ Font.color red, Font.semiBold ] (text "!")
 
           else
             none
@@ -4809,7 +4942,7 @@ shortKind kind =
 
 rightPanel : Model -> Workspace -> Params -> Element Msg
 rightPanel model ws p =
-    column [ width fill, height fill, minHeightZero, scrollbarY, padding 24, spacing 18 ]
+    column [ width fill, height fill, minHeightZero, scrollbarY, padding 24, spacing 16 ]
         (if p.changes then
             changesView model ws
 
@@ -4945,7 +5078,7 @@ kindsTable sm =
                     [ text label
                     , searchLink [] ("kind:" ++ k) (thousands (count k))
                     , -- the count's share of the largest, so kinds compare at a glance
-                      el [ width (px (round (130 * toFloat (count k) / toFloat most))), height (px 6), centerY, Background.color (rgb255 212 212 212), Border.rounded 1 ] none
+                      el [ width (px (round (130 * toFloat (count k) / toFloat most))), height (px 6), centerY, Background.color lineStrong, Border.rounded 2 ] none
                     ]
                 )
                 overviewKinds
@@ -5006,10 +5139,10 @@ rulesTable sm title color found =
                 in
                 if not (List.member k applies) then
                     -- the rule never applies to this kind
-                    el [ Font.color (rgb255 163 163 163) ] (text "–")
+                    el [ Font.color faint ] (text "–")
 
                 else if n == 0 then
-                    el [ Font.color (rgb255 163 163 163) ] (text "0")
+                    el [ Font.color faint ] (text "0")
 
                 else
                     searchLink [] (Maybe.withDefault "problems" filter ++ " kind:" ++ k) (thousands n)
@@ -5059,7 +5192,7 @@ numberTable columns rows =
         (ruledRow line [ Font.size 12, Font.color grey, spacing 12 ] (List.map (\c -> let ( label, _, _ ) = c in cellOf c { top = 0, bottom = 6, left = 0, right = 0 } (text label)) columns)
             :: List.map
                 (\cells ->
-                    ruledRow (rgb255 241 242 244) [ spacing 12 ] (List.map2 (\c content -> cellOf c { top = 6, bottom = 6, left = 0, right = 0 } content) columns cells)
+                    ruledRow hairline [ spacing 12 ] (List.map2 (\c content -> cellOf c { top = 6, bottom = 6, left = 0, right = 0 } content) columns cells)
                 )
                 rows
         )
@@ -5121,7 +5254,7 @@ origin ws =
 
 headerView : Model -> Workspace -> T.Header -> Element Msg
 headerView model ws header =
-    column [ width fill, spacing 10 ]
+    column [ width fill, spacing 12 ]
         [ row [ spacing 12, width fill ]
             [ el [ Font.size 24, Font.semiBold ] (text header.name)
             , kindLine model header
@@ -5158,7 +5291,7 @@ headerView model ws header =
                 ]
 
           else
-            column [ width fill, spacing 10 ]
+            column [ width fill, spacing 12 ]
                 [ if header.description == "" then
                     -- the warning, said once, where the description would be
                     el [ Font.color amber ] (text "No description.")
@@ -5257,11 +5390,6 @@ mutedLink q name =
     el [ pointer, mouseOver [ Font.color linkBlue ], Events.onClick (Drill q name) ] (text name)
 
 
-linkBlue : Color
-linkBlue =
-    rgb255 21 101 192
-
-
 {-| Text wrapped and cut to so many lines, with an ellipsis; the whole text shows on hover -}
 clamped : Int -> List (Attribute msg) -> String -> Element msg
 clamped lines attrs s =
@@ -5299,13 +5427,8 @@ oneLine attrs s =
 
 deprecatedTag : Element msg
 deprecatedTag =
-    el [ Font.size 12, paddingXY 5 2, Border.width 1, Border.rounded 3, Border.color grey, Font.color grey ]
+    el [ Font.size 12, paddingXY 6 2, Border.width 1, Border.rounded 4, Border.color grey, Font.color grey ]
         (text "deprecated")
-
-
-red : Color
-red =
-    rgb255 180 30 30
 
 
 onKey : String -> Msg -> Attribute Msg
@@ -5350,7 +5473,7 @@ inPlaceField model label hint attrs =
         True
         (Input.labelHidden label)
         (Just (Input.placeholder [ Font.color grey ] (text hint)))
-        ([ paddingXY 6 4, Border.color (rgb255 225 228 232), Border.rounded 4, focused [ Border.color linkBlue ] ] ++ attrs)
+        ([ paddingXY 6 4, Border.color line, Border.rounded 4, focused [ Border.color linkBlue ] ] ++ attrs)
 
 
 {-| A table cell edited in place: its text sits where the column's other text does, and its
@@ -5364,11 +5487,11 @@ cellField model label field =
             (Input.labelHidden label)
             Nothing
             [ paddingXY 6 4
-            , Border.color (rgba255 0 0 0 0)
-            , Background.color (rgba255 0 0 0 0)
-            , focused [ Border.color linkBlue, Background.color (rgb255 255 255 255) ]
+            , Border.color clear
+            , Background.color clear
+            , focused [ Border.color linkBlue, Background.color white ]
             , Border.rounded 4
-            , mouseOver [ Border.color (rgb255 210 214 219) ]
+            , mouseOver [ Border.color lineStrong ]
             ]
             field
         )
@@ -5645,7 +5768,7 @@ adder model header relation label =
 
 pickerView : T.Header -> Picker -> Element Msg
 pickerView header picker =
-    column [ spacing 6, width (fill |> maximum 440), padding 10, Border.width 1, Border.color line, Border.rounded 6 ]
+    column [ spacing 6, width (fill |> maximum 440), padding 12, Border.width 1, Border.color line, Border.rounded 6 ]
         [ Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), onKey "Escape" ClosePicker ]
             { onChange = PickerText
             , text = picker.text
@@ -5660,7 +5783,7 @@ pickerView header picker =
                         , spacing 8
                         , paddingXY 4 4
                         , pointer
-                        , mouseOver [ Background.color (rgb255 248 248 248) ]
+                        , mouseOver [ Background.color wash ]
                         , Events.onClick (ApplyEdit AfterPicker (Edit.AddReference { parent = header.name, relation = picker.relation, child = n }))
                         , kindTitle k
                         ]
@@ -5741,7 +5864,7 @@ details model header =
     in
     column
         (width fill
-            :: spacing 22
+            :: spacing 24
             :: (if header.kind == "object" then
                     -- Members takes what is left of the window and scrolls inside it
                     restOfHeight
@@ -5818,7 +5941,7 @@ details model header =
                     (List.map
                         (\relation ->
                             -- one line, as an element's value is: "Array of Device obj"
-                            row [ spacing 10, Font.size 16 ]
+                            row [ spacing 12, Font.size 16 ]
                                 [ el [ Font.semiBold, alignTop ]
                                     (text
                                         (if relation == "allOf" && count <= 1 then
@@ -5899,7 +6022,7 @@ membersTable model header addMember members =
         [ ruledHeader (columns (\_ -> none))
         , column
             [ width fill
-            , spacing 20
+            , spacing 24
             , paddingEach { top = 0, bottom = 12, left = 0, right = 0 }
             , htmlAttribute (Html.Attributes.id "members-rows")
             , htmlAttribute (Html.Attributes.style "overflow-y" "auto")
@@ -5937,7 +6060,7 @@ optionEditor model name field jsonType =
         ownConsts =
             List.map .const own
     in
-    column [ width fill, spacing 10 ]
+    column [ width fill, spacing 12 ]
         [ -- under the primitive's heading and its Format, the table needs no title
           if List.isEmpty own then
             el [ Font.color grey, Font.size 12 ] (text "No options of its own yet.")
@@ -5975,7 +6098,7 @@ optionEditor model name field jsonType =
                     , wrappedRow [ spacing 6 ]
                         (List.map
                             (\o ->
-                                button [ Font.size 12, paddingXY 6 3 ]
+                                button [ Font.size 12, paddingXY 6 4 ]
                                     (ApplyEdit AfterPlain (Edit.UpsertEnumOption name { field = field, const = constValue o.const, title = o.title, description = o.description }))
                                     ("+ " ++ T.showConst o.const)
                             )
@@ -6043,7 +6166,7 @@ constraintFormView model form =
         candidates =
             constrainable model form.field |> List.filter (\p -> not (List.member p constrained))
     in
-    column [ width fill, spacing 10, padding 12, Border.width 1, Border.color line, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New constraint") ]
+    column [ width fill, spacing 12, padding 12, Border.width 1, Border.color line, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New constraint") ]
         [ paragraph [ Font.size 14 ] [ text ("When " ++ form.field ++ " is " ++ T.showConst form.const ++ ", require") ]
         , smallRadio "Primitive" form.prop (List.map (\p -> ( p, p )) candidates) (\p -> ConstraintFormChanged { form | prop = p })
         , smallRadio "Format" (Maybe.withDefault "" form.format) formatChoices (\f -> ConstraintFormChanged { form | format = nonEmpty f })
@@ -6085,14 +6208,11 @@ smallRadio label selected choices onChange =
 smallRadioWith : String -> String -> List ( String, String ) -> (String -> Bool) -> (String -> Msg) -> Element Msg
 smallRadioWith label selected choices disabled onChange =
     let
-        faint =
-            rgb255 190 194 199
-
         dot off state =
             el
                 [ width (px 13)
                 , height (px 13)
-                , Border.rounded 7
+                , Border.rounded 6
                 , Border.width
                     (if state == Input.Selected then
                         4
@@ -6110,7 +6230,7 @@ smallRadioWith label selected choices disabled onChange =
                      else
                         grey
                     )
-                , Background.color (rgb255 255 255 255)
+                , Background.color white
                 ]
                 none
 
@@ -6133,10 +6253,10 @@ smallRadioWith label selected choices disabled onChange =
                         [ dot off state, text l ]
                 )
     in
-    Input.radioRow [ spacing 14, Font.size 12 ]
+    Input.radioRow [ spacing 16, Font.size 12 ]
         { onChange = onChange
         , selected = Just selected
-        , label = Input.labelLeft [ Font.color grey, Font.size 12, paddingEach { top = 0, right = 10, bottom = 0, left = 0 }, width (px 70) ] (text label)
+        , label = Input.labelLeft [ Font.color grey, Font.size 12, paddingEach { top = 0, right = 12, bottom = 0, left = 0 }, width (px 70) ] (text label)
         , options = List.map option choices
         }
 
@@ -6199,7 +6319,7 @@ primitiveEditor model name =
                 |> List.filter (\p -> enumerable p.prop && not (List.member p.prop (List.map .prop own)))
 
         heading p note =
-            row [ width fill, spacing 10 ]
+            row [ width fill, spacing 12 ]
                 [ el [ Font.semiBold ] (text p.prop)
                 , note
                 ]
@@ -6218,7 +6338,7 @@ primitiveEditor model name =
                 requiredElsewhere =
                     List.filter .required (others p)
             in
-            column [ width fill, spacing 8, paddingXY 0 10, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
+            column [ width fill, spacing 8, paddingXY 0 12, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
                 [ heading p
                     (row [ width fill, spacing 4 ]
                         [ if List.isEmpty (others p) then
@@ -6239,7 +6359,7 @@ primitiveEditor model name =
                         else
                             set { p | jsonType = t, format = Nothing, pattern = Nothing }
                     )
-                , row [ spacing 18 ]
+                , row [ spacing 16 ]
                     [ el [ width (px 70) ] none
                     , smallCheck "Array" p.isArray (\b -> set { p | isArray = b, uniqueItems = b && p.uniqueItems })
                     , if p.isArray then
@@ -6258,7 +6378,7 @@ primitiveEditor model name =
                 ]
 
         inheritedRow p =
-            column [ width fill, spacing 8, paddingXY 0 10, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
+            column [ width fill, spacing 8, paddingXY 0 12, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
                 [ heading p (row [ Font.color grey, Font.size 12, spacing 4 ] [ text "from", schemaLink ("in:" ++ name) p.source ])
                 , if hasOptions model p.prop || Dict.get p.prop model.optionsChosen == Just True then
                     optionEditor model name p.prop p.jsonType
@@ -6281,7 +6401,7 @@ primitiveEditor model name =
             wrappedRow [ spacing 6, paddingXY 0 4 ]
                 (el [ Font.color grey, Font.size 12 ] (text "Declare:")
                     :: List.map
-                        (\prop -> button [ Font.size 12, paddingXY 6 3 ] (SetPrimitive (toProperty (newPrimitive model prop))) ("+ " ++ prop))
+                        (\prop -> button [ Font.size 12, paddingXY 6 4 ] (SetPrimitive (toProperty (newPrimitive model prop))) ("+ " ++ prop))
                         missing
                 )
         , column [ width fill ] (List.map inheritedRow inheritedEnumerable)
@@ -6414,15 +6534,15 @@ dialogView model =
             none
 
         Just dialog ->
-            el [ width fill, height fill, Background.color (rgba 0 0 0 0.3) ]
+            el [ width fill, height fill, Background.color scrim ]
                 (column
                     [ centerX
                     , centerY
                     , width (px 560)
-                    , Background.color (rgb 1 1 1)
+                    , Background.color white
                     , padding 24
                     , spacing 16
-                    , Border.rounded 8
+                    , Border.rounded 6
                     , onKey "Escape" CloseDialog
                     , htmlAttribute (Html.Attributes.attribute "role" "dialog")
                     , htmlAttribute (Html.Attributes.attribute "aria-modal" "true")
@@ -6473,7 +6593,7 @@ dialogError err =
 
 primaryButton : Msg -> String -> Element Msg
 primaryButton =
-    button [ Background.color ink, Font.color (rgb 1 1 1), Border.color ink, mouseOver [ Background.color (rgb255 60 66 74) ] ]
+    button [ Background.color ink, Font.color white, Border.color ink, mouseOver [ Background.color inkSoft ] ]
 
 
 dialogBody : Model -> Dialog -> List (Element Msg)
@@ -6504,7 +6624,7 @@ dialogBody model dialog =
             , usersSummary d.name d.users "their references to it are removed too."
             , paragraph [ Font.color grey, Font.size 12 ] [ text "Undo brings it back with its references." ]
             , dialogError d.error
-            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color (rgb 1 1 1), Border.color red ] ConfirmDialog "Delete" ]
+            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color white, Border.color red ] ConfirmDialog "Delete" ]
             ]
 
         SignInDialog d ->
@@ -6521,7 +6641,7 @@ dialogBody model dialog =
             , row [ spacing 8, alignRight ]
                 [ button [] CloseDialog "Cancel"
                 , if d.checking then
-                    el [ paddingXY 10 5, Font.color grey ] (text "Checking…")
+                    el [ paddingXY 12 6, Font.color grey ] (text "Checking…")
 
                   else
                     primaryButton SignIn "Sign in"
@@ -6609,7 +6729,7 @@ dialogBody model dialog =
                     , row [ spacing 8, alignRight ]
                         [ button [] CloseDialog "Cancel"
                         , if d.saving then
-                            el [ paddingXY 10 5, Font.color grey ] (text "Saving…")
+                            el [ paddingXY 12 6, Font.color grey ] (text "Saving…")
 
                           else
                             primaryButton SaveToGitHub "Save"
@@ -6637,7 +6757,7 @@ dialogBody model dialog =
             , row [ spacing 8, alignRight ]
                 [ button [] CloseDialog "Cancel"
                 , if d.opening then
-                    el [ paddingXY 10 5, Font.color grey ] (text "Opening…")
+                    el [ paddingXY 12 6, Font.color grey ] (text "Opening…")
 
                   else
                     primaryButton CreatePull "Open pull request"
@@ -6661,7 +6781,7 @@ dialogBody model dialog =
             , row [ spacing 8, alignRight ]
                 [ button [] CloseDialog "Cancel"
                 , if d.sending then
-                    el [ paddingXY 10 5, Font.color grey ] (text "Sending…")
+                    el [ paddingXY 12 6, Font.color grey ] (text "Sending…")
 
                   else
                     primaryButton SubmitReview (if approve then "Approve" else "Request changes")
@@ -6695,7 +6815,7 @@ dialogBody model dialog =
                     , row [ spacing 8, alignRight ]
                         [ button [] CloseDialog "Cancel"
                         , if d.sending then
-                            el [ paddingXY 10 5, Font.color grey ] (text "Merging…")
+                            el [ paddingXY 12 6, Font.color grey ] (text "Merging…")
 
                           else
                             primaryButton MergePull "Merge"
@@ -6719,7 +6839,7 @@ dialogBody model dialog =
                            )
                     )
                 ]
-            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color (rgb 1 1 1), Border.color red ] ConfirmDialog "Close" ]
+            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color white, Border.color red ] ConfirmDialog "Close" ]
             ]
 
         NewDialog d ->
@@ -6758,7 +6878,7 @@ dialogBody model dialog =
                         , el [ Font.color grey, Font.size 12 ] (text label)
                         , wrappedRow [ spacing 6 ]
                             (List.map
-                                (\c -> row [ spacing 4, paddingXY 6 3, Border.rounded 4, Background.color (rgb255 240 240 240) ] [ text c, actionLink red (NewRemoveChild c) "×" ])
+                                (\c -> row [ spacing 4, paddingXY 6 4, Border.rounded 4, Background.color hairline ] [ text c, actionLink red (NewRemoveChild c) "×" ])
                                 d.children
                             )
                         , Input.text [ paddingXY 8 6 ]
@@ -6766,7 +6886,7 @@ dialogBody model dialog =
                         , column (suggestionBox "new-options" ForNew)
                             (List.map
                                 (\( n, k ) ->
-                                    row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color (rgb255 248 248 248) ], Events.onClick (NewAddChild n), kindTitle k ]
+                                    row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color wash ], Events.onClick (NewAddChild n), kindTitle k ]
                                         [ text n, mixedKindTag d.suggestions k ]
                                 )
                                 d.suggestions
@@ -6795,14 +6915,14 @@ valueCard model header =
             T.effectiveOptions model.detail.options
 
     in
-    column [ width fill, spacing 28 ]
+    column [ width fill, spacing 32 ]
         [ -- the same line in Edit mode: the editor below has each primitive's own part
           valueSummary header model.detail.primitives prims options
         , if model.editing && header.kind == "item_type" then
             primitiveEditor model name
 
           else
-            column [ width fill, spacing 28 ] (List.map (optionsTable header) options)
+            column [ width fill, spacing 32 ] (List.map (optionsTable header) options)
         ]
 
 
@@ -6898,7 +7018,7 @@ valueSummary header declared prims options =
         paragraph [ Font.size 16, spacing 8 ]
             (prims
                 |> List.map part
-                |> List.intersperse [ el [ Font.color (rgb255 170 170 170), paddingXY 10 0 ] (text "·") ]
+                |> List.intersperse [ el [ Font.color faint, paddingXY 12 0 ] (text "·") ]
                 |> List.concat
             )
 
@@ -6947,7 +7067,7 @@ optionsTable header ( field, opts ) =
                 _ ->
                     ""
     in
-    column [ width fill, spacing 10 ]
+    column [ width fill, spacing 12 ]
         [ row [ spacing 8, Font.size 16 ]
             [ el [ Font.semiBold ] (text (field ++ " options"))
             , el [ Font.color grey ] (text (String.fromInt (List.length opts)))
@@ -6973,7 +7093,7 @@ type alias RuledColumn a =
     }
 
 
-{-| A table of rows ruled by hairlines, with no box: the header in small grey over a rule, then
+{-| A table of rows ruled by hairlines, with no box: the header in small grey over a hairline, then
 a row per item. Flex rows rather than elm-ui's table, whose grid tracks do not shrink, so a
 cell's one-line text can end in an ellipsis. -}
 ruledTable : List (RuledColumn a) -> List a -> Element Msg
@@ -6993,8 +7113,8 @@ ruledRows columns rows =
     column [ width fill, Font.size 14 ]
         (List.map
             (\r ->
-                ruledRow (rgb255 241 242 244)
-                    [ htmlAttribute (Html.Attributes.class "ruled-row"), mouseOver [ Background.color (rgb255 248 248 248) ] ]
+                ruledRow hairline
+                    [ htmlAttribute (Html.Attributes.class "ruled-row"), mouseOver [ Background.color wash ] ]
                     (List.map (\c -> ruledCell c { top = 5, bottom = 5, left = 0, right = 16 } (c.view r)) columns)
             )
             rows
@@ -7077,10 +7197,10 @@ usersTree model name =
                             , if open then
                                 case Dict.get u.name model.usedBy.users of
                                     Just [] ->
-                                        el [ paddingEach { left = 22, top = 0, right = 0, bottom = 0 }, Font.color grey, Font.size 12 ] (text "used by no other schema")
+                                        el [ paddingEach { left = 24, top = 0, right = 0, bottom = 0 }, Font.color grey, Font.size 12 ] (text "used by no other schema")
 
                                     _ ->
-                                        el [ paddingEach { left = 22, top = 0, right = 0, bottom = 0 } ] (usersTree model u.name)
+                                        el [ paddingEach { left = 24, top = 0, right = 0, bottom = 0 } ] (usersTree model u.name)
 
                               else
                                 none
@@ -7101,7 +7221,7 @@ exampleView model name =
             model.example
     in
     column (width fill :: spacing 12 :: restOfHeight)
-        [ wrappedRow [ spacing 10 ]
+        [ wrappedRow [ spacing 12 ]
             [ -- where the OpenAPI tab has it
               button [] (Deliver "download") "Download"
             , button [] Shuffle "Shuffle"
@@ -7114,7 +7234,7 @@ exampleView model name =
             ]
         , case ( example.error, example.value ) of
             ( Just err, _ ) ->
-                paragraph [ Font.color (rgb255 180 30 30) ] [ text err ]
+                paragraph [ Font.color red ] [ text err ]
 
             ( Nothing, Just value ) ->
                 codeBox "example" (Deliver "copy") "Copy the whole example" <|
@@ -7149,7 +7269,7 @@ definitionView model =
             ]
         , case ( definition.error, definition.lines ) of
             ( Just err, _ ) ->
-                paragraph [ Font.color (rgb255 180 30 30) ] [ text err ]
+                paragraph [ Font.color red ] [ text err ]
 
             ( Nothing, [] ) ->
                 el [ Font.color grey ] (text "Resolving…")
@@ -7181,10 +7301,10 @@ codeBox : String -> Msg -> String -> Element Msg -> Element Msg
 codeBox id copy copyTitle content =
     el
         [ width fill
-        , Background.color (rgb255 246 248 250)
+        , Background.color wash
         , Border.rounded 6
         , Border.width 1
-        , Border.color (rgb255 208 215 222)
+        , Border.color lineStrong
         , inFront (el [ alignRight, alignTop, padding 8 ] (copyButton copy copyTitle))
         , htmlAttribute (Html.Attributes.style "flex" "0 1 auto")
         , minHeightZero
@@ -7208,9 +7328,9 @@ copyButton msg title =
         , height (px 30)
         , Border.rounded 6
         , Border.width 1
-        , Border.color (rgb255 208 215 222)
-        , Background.color (rgb255 246 248 250)
-        , mouseOver [ Background.color (rgb255 234 238 242) ]
+        , Border.color lineStrong
+        , Background.color wash
+        , mouseOver [ Background.color hairline ]
         , htmlAttribute (Html.Attributes.title title)
         , htmlAttribute (Html.Attributes.attribute "aria-label" "Copy")
         ]
@@ -7222,54 +7342,16 @@ copyIcon : Element msg
 copyIcon =
     let
         page =
-            el [ width (px 9), height (px 10), Border.width 1, Border.rounded 2, Border.color (rgb255 89 99 110) ] none
+            el [ width (px 9), height (px 10), Border.width 1, Border.rounded 2, Border.color grey ] none
     in
     el
         [ width (px 14)
         , height (px 15)
         , inFront page
-        , inFront (el [ moveRight 4, moveDown 4, Background.color (rgb255 246 248 250), Border.rounded 2 ] page)
+        , inFront (el [ moveRight 4, moveDown 4, Background.color wash, Border.rounded 2 ] page)
         ]
         none
 
-
-
--- Syntax colours, shared by the JSON and YAML views
-
-
-ink : Color
-ink =
-    rgb255 31 35 40
-
-
-schemaKeyColor : Color
-schemaKeyColor =
-    rgb255 21 101 192
-
-
-primitiveKeyColor : Color
-primitiveKeyColor =
-    rgb255 120 60 0
-
-
-keywordColor : Color
-keywordColor =
-    rgb255 17 99 41
-
-
-stringColor : Color
-stringColor =
-    rgb255 10 48 105
-
-
-literalColor : Color
-literalColor =
-    rgb255 123 31 162
-
-
-commentColor : Color
-commentColor =
-    rgb255 110 119 129
 
 
 cssColor : Color -> String
@@ -7707,7 +7789,7 @@ compareChooser model ws p =
                     ++ [ Input.option CompareOther (text "Another branch, tag, commit or pull request…") ]
             }
         , if model.compareOther then
-            column [ spacing 6, width fill, paddingEach { top = 0, bottom = 0, left = 28, right = 0 } ]
+            column [ spacing 6, width fill, paddingEach { top = 0, bottom = 0, left = 32, right = 0 } ]
                 [ Element.map InCompareForm
                     (sourceFields { model | sourceForm = model.compareForm, compareForm = model.sourceForm } "compare" "Compare")
                 , paragraph [ Font.color grey, Font.size 12 ]
@@ -7812,7 +7894,7 @@ comparedView model ws other =
                             , column [ width fill, spacing 2 ]
                                 (List.indexedMap
                                     (\i e ->
-                                        el [ width fill, paddingXY 8 5 ]
+                                        el [ width fill, paddingXY 8 6 ]
                                             (Input.checkbox [ width fill ]
                                                 { onChange = \_ -> ToggleCompared i
                                                 , icon = Input.defaultCheckbox
@@ -7909,14 +7991,13 @@ ownChangesView model ws =
                                         row
                                             [ width fill
                                             , spacing 12
-                                            , paddingXY 8 5
+                                            , paddingXY 8 6
                                             , Border.rounded 4
                                             , Background.color
                                                 (if marked then
-                                                    rgb255 253 236 220
-
+                                                    orangeTint
                                                  else
-                                                    rgb 1 1 1
+                                                    white
                                                 )
                                             ]
                                             [ paragraph [ width fill ] [ text (describeEdit e) ]

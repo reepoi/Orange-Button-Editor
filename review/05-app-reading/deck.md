@@ -66,6 +66,20 @@ arrays with no description. A rule that cannot apply to a kind, as
 
 Figures are set right, header too, in tabular digits, so they line up.
 
+## Fixed scales {#scales}
+
+@code src/Main.elm::ink
+
+Colours are named, all in one Palette section: greys from `ink` through
+`grey`, `faint`, `line` and `hairline` to `wash` and `white`, one blue for
+links, and one colour per meaning (orange, amber, red).
+
+@code scripts/check_scales.mjs
+
+`npm test` runs this first. Spacing and padding come from 0, 2, 4, 6, 8, 12,
+16, 24, 32 and 48; corner radii from 2, 4, 6 and 12; and a colour written
+outside the palette fails it.
+
 # The list
 
 ## Search is SQL {#search-sql}
