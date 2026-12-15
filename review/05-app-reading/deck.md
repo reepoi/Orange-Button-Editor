@@ -37,7 +37,7 @@ before, or home.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:3361-3400
+@code src/Main.elm:3367-3406
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.
@@ -79,6 +79,12 @@ links, and one colour per meaning (orange, amber, red).
 `npm test` runs this first. Spacing and padding come from 0, 2, 4, 6, 8, 12,
 16, 24, 32 and 48; corner radii from 2, 4, 6 and 12; and a colour written
 outside the palette fails it.
+
+@code index.html
+
+Keyboard focus is ringed in the link blue (`:focus-visible`); a click is not,
+so a clicked button does not look selected. `view` turns off elm-ui's own
+focus style, which shows on a click too.
 
 # The list
 
@@ -195,6 +201,12 @@ Members say what each holds (`string · 11 unit options`, `array of Comment`).
 The object's own come first; the inherited follow in a group per parent,
 headed "From Device", whose link is where they are edited. One header stays
 while the rows scroll under it, so the table fits the window.
+
+@code src/Main.elm::memberValue
+
+In a value, grey says a kind and ink is data: an element's value, or the
+names of an array's items, which open the item as a member's name opens the
+member. `Taxonomy.Reference` carries the item names for that.
 
 ## Drilling, with breadcrumbs {#drill}
 

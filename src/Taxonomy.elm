@@ -157,7 +157,7 @@ headerDecoder =
 {-| A schema this one refers to, through its own references or one it inherits (via names
 the schema the reference belongs to). Its value says what a document holds there: for an
 element its Value's type and how many options its Value and Unit have ("string · 11 unit
-options"), for an array what it is an array of. -}
+options"), for an array what it is an array of, whose names are its items. -}
 type alias Reference =
     { relation : String
     , name : String
@@ -165,6 +165,7 @@ type alias Reference =
     , description : String
     , via : String
     , value : String
+    , items : List String
     }
 
 
@@ -204,7 +205,7 @@ ORDER BY r.relation, c.name"""
 
 referenceDecoder : Decoder Reference
 referenceDecoder =
-    D.map6 Reference
+    D.map7 Reference
         (D.field "relation" D.string)
         (D.field "name" D.string)
         (D.field "kind" D.string)
@@ -220,6 +221,7 @@ referenceDecoder =
                 (D.field "array_relation" (D.nullable D.string))
             )
         )
+        (D.field "array_items" (D.nullable D.string) |> D.map (Maybe.map (String.split ", ") >> Maybe.withDefault []))
 
 
 referenceValue :

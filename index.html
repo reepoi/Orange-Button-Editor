@@ -8,6 +8,10 @@
     <style>
       /* links in the Example and OpenAPI tabs' code (elm-ui's mouseOver cannot underline) */
       .link:hover { text-decoration: underline; }
+      /* keyboard focus is ringed; a click is not (text fields show their own focus) */
+      :focus-visible:not(input):not(textarea) { outline: 2px solid rgb(21 101 192) !important; outline-offset: 2px; }
+      /* the names of an array's items in the Members table */
+      .member-ref:hover { color: rgb(21 101 192) !important; }
       /* a row's actions (Remove) show while it is hovered, where there is hover */
       @media (hover: hover) {
         .ruled-row .row-action { opacity: 0; }

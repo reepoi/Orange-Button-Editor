@@ -185,6 +185,11 @@ Three dialogs.
 Rename and Delete show who uses the schema first, since a rename changes
 every reference and a delete removes them.
 
+@code src/Main.elm::quietButton
+
+Delete… sits beside Rename… as red text without a border, so the action that
+removes is the one that stands out least until it is wanted.
+
 @code src/Main.elm::update.ConfirmDialog
 
 Confirming builds the edit. If it is refused, the reason shows inside the
@@ -219,7 +224,9 @@ the same way.
 
 @code src/Main.elm::historyButton
 
-The top bar's buttons show how many steps there are.
+The top bar's buttons show how many steps there are. They appear with the
+first edit, beside Save to GitHub…, since all three are about the edits made;
+before then they would say nothing (`topBar`).
 
 ## Unsaved work {#unsaved}
 

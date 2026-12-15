@@ -440,6 +440,7 @@ type alias Model =
     , changes : Maybe Changes
     , changesError : Maybe String
     , confirmRevert : Maybe (List Int)
+    , showEdits : Bool
     , compared : Maybe Compared
     , compareError : Maybe String
     , unticked : List Int
@@ -521,6 +522,7 @@ init flags url key =
         , changes = Nothing
         , changesError = Nothing
         , confirmRevert = Nothing
+        , showEdits = False
         , compared = Nothing
         , compareError = Nothing
         , unticked = []
@@ -1860,6 +1862,7 @@ type Msg
     | ConfirmDialog
     | CloseDialog
     | ShowChanges Bool
+    | ShowEdits Bool
     | ChooseCompare CompareChoice
     | ToggleCompared Int
     | BringIn
@@ -2788,6 +2791,9 @@ update msg model =
 
         ShowChanges show ->
             setParams True (\p -> { p | changes = show, compare = Nothing }) model
+
+        ShowEdits show ->
+            ( { model | showEdits = show }, Cmd.none )
 
         ChooseCompare choice ->
             case choice of
@@ -4098,7 +4104,8 @@ view model =
             Nothing ->
                 "Orange Button Taxonomy Editor"
     , body =
-        [ layout [ height fill, Font.size 14, Font.family [ Font.typeface "system-ui", Font.sansSerif ], inFront (dialogView model) ]
+        [ -- no focus style of elm-ui's, which shows on a click too: index.html rings keyboard focus only
+          layoutWith { options = [ focusStyle { borderColor = Nothing, backgroundColor = Nothing, shadow = Nothing } ] } [ height fill, Font.size 14, Font.family [ Font.typeface "system-ui", Font.sansSerif ], inFront (dialogView model) ]
             (column [ width fill, height fill, minHeightZero ]
                 [ topBar model
                 , notices model
@@ -4122,6 +4129,13 @@ button : List (Attribute Msg) -> Msg -> String -> Element Msg
 button attrs msg label =
     Input.button
         ([ paddingXY 12 6, Border.rounded 4, Border.width 1, Border.color line, mouseOver [ Background.color hairline ] ] ++ attrs)
+        { onPress = Just msg, label = text label }
+
+
+{-| A button without a border, for an action to keep out of the way (Delete beside Rename) -}
+quietButton : Color -> Msg -> String -> Element Msg
+quietButton color msg label =
+    Input.button [ paddingXY 12 6, Border.rounded 4, Font.color color, mouseOver [ Background.color hairline ] ]
         { onPress = Just msg, label = text label }
 
 
@@ -4189,16 +4203,22 @@ topBar model =
             ++ [ el [ width fill ] none ]
             ++ (case currentWorkspace model of
                     Just ws ->
-                        [ historyButton Undo "Undo" ws.undo
-                        , historyButton Redo "Redo" ws.redo
-                        , if ws.unsaved > 0 then
-                            button [] OpenSave "Save to GitHub…"
+                        [ -- the edit group: nothing until there is something to take back or save
+                          row [ spacing 8 ]
+                            [ if ws.undo + ws.redo > 0 then
+                                row [ spacing 4 ] [ historyButton Undo "Undo" ws.undo, historyButton Redo "Redo" ws.redo ]
 
-                          else if ws.pull == Nothing && ws.branch /= Nothing then
-                            button [] (OpenPullDialog "Update the taxonomy") "Open a pull request…"
+                              else
+                                none
+                            , if ws.unsaved > 0 then
+                                button [] OpenSave "Save to GitHub…"
 
-                          else
-                            none
+                              else if ws.pull == Nothing && ws.branch /= Nothing then
+                                button [] (OpenPullDialog "Update the taxonomy") "Open a pull request…"
+
+                              else
+                                none
+                            ]
                         , exportButtons model
                         ]
 
@@ -5272,7 +5292,7 @@ headerView model ws header =
                         , label = Input.labelRight [] (text "Deprecated")
                         }
                     , button [] OpenRename "Rename…"
-                    , button [] OpenDelete "Delete…"
+                    , quietButton red OpenDelete "Delete…"
                     ]
 
               else
@@ -5981,18 +6001,7 @@ membersTable model header addMember members =
                 ([ RuledColumn (fillPortion 4)
                     "Name"
                     (\r -> el [ width fill, pointer, mouseOver [ Font.color linkBlue ], Events.onClick (Drill ("in:" ++ name) r.name), htmlAttribute (Html.Attributes.style "min-width" "0") ] (oneLine [] r.name))
-                 , RuledColumn (fillPortion 3)
-                    "Value"
-                    (\r ->
-                        oneLine
-                            (if r.kind == "element" then
-                                []
-
-                             else
-                                [ Font.color grey ]
-                            )
-                            r.value
-                    )
+                 , RuledColumn (fillPortion 3) "Value" (memberValue name)
                  , RuledColumn (fillPortion 5) "Description" (\r -> oneLine [ Font.color grey ] (firstLineWhole r.description))
                  ]
                     ++ (if model.editing then
@@ -6038,6 +6047,49 @@ membersTable model header addMember members =
                 :: List.map group parents
             )
         ]
+
+
+{-| A member's value on one line: an element's in ink; the kind words of the others in grey,
+with the names of an array's items in ink, opening the item as the member's name opens the
+member, so what is ink can be read or followed and what is grey only says the kind -}
+memberValue : String -> T.Reference -> Element Msg
+memberValue name r =
+    if List.isEmpty r.items then
+        oneLine
+            (if r.kind == "element" then
+                []
+
+             else
+                [ Font.color grey ]
+            )
+            r.value
+
+    else
+        let
+            prefix =
+                String.dropRight (String.length (String.join ", " r.items)) r.value
+
+            item i =
+                Html.span
+                    [ Html.Attributes.class "member-ref"
+                    , Html.Attributes.style "cursor" "pointer"
+                    , Html.Attributes.style "color" (cssColor ink)
+                    , Html.Events.onClick (Drill ("in:" ++ name) i)
+                    ]
+                    [ Html.text i ]
+        in
+        el [ width fill, htmlAttribute (Html.Attributes.style "min-width" "0"), htmlAttribute (Html.Attributes.title r.value) ]
+            (html
+                (Html.div
+                    [ Html.Attributes.style "white-space" "nowrap"
+                    , Html.Attributes.style "overflow" "hidden"
+                    , Html.Attributes.style "line-height" "1.4"
+                    , Html.Attributes.style "text-overflow" "ellipsis"
+                    , Html.Attributes.style "color" (cssColor grey)
+                    ]
+                    (Html.text prefix :: List.intersperse (Html.text ", ") (List.map item r.items))
+                )
+            )
 
 
 {-| An item type's own options of one field, editable in place. When something in its
@@ -7962,53 +8014,82 @@ ownChangesView model ws =
                             [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.log)
                             , button [] (CopyLog c.log) "Copy as Markdown"
                             ]
-                        , countedSection "Edits" (List.length c.edits)
-                            [ case model.confirmRevert of
-                                Just indexes ->
-                                    column [ spacing 8, padding 12, width fill, Border.width 1, Border.color amber, Border.rounded 6 ]
-                                        [ paragraph []
-                                            [ text
-                                                (if List.length indexes == 1 then
-                                                    "Take back the highlighted edit?"
-
-                                                 else
-                                                    "Take back the " ++ String.fromInt (List.length indexes) ++ " highlighted edits? The others depend on the one you chose."
-                                                )
-                                            ]
-                                        , paragraph [ Font.size 12, Font.color grey ] [ text "This is one edit: Undo brings them back." ]
-                                        , row [ spacing 8 ] [ button [] CancelRevert "Cancel", primaryButton ConfirmRevert "Take back" ]
-                                        ]
-
-                                Nothing ->
+                        , let
+                            shown =
+                                model.showEdits || model.confirmRevert /= Nothing
+                          in
+                          -- the log says it for the reader; the edits, one by one, are for taking one back
+                          column [ width fill, spacing 8 ]
+                            [ row [ spacing 12 ]
+                                [ countedHeading "Edits" (List.length c.edits)
+                                , if model.confirmRevert /= Nothing then
                                     none
-                            , column [ width fill, spacing 2 ]
-                                (List.indexedMap
-                                    (\i e ->
-                                        let
-                                            marked =
-                                                Maybe.map (List.member i) model.confirmRevert |> Maybe.withDefault False
-                                        in
-                                        row
-                                            [ width fill
-                                            , spacing 12
-                                            , paddingXY 8 6
-                                            , Border.rounded 4
-                                            , Background.color
-                                                (if marked then
-                                                    orangeTint
-                                                 else
-                                                    white
-                                                )
-                                            ]
-                                            [ paragraph [ width fill ] [ text (describeEdit e) ]
-                                            , actionLink red (AskRevert i) "Take back"
-                                            ]
-                                    )
-                                    c.edits
-                                )
+
+                                  else if shown then
+                                    actionLink linkBlue (ShowEdits False) "Hide"
+
+                                  else
+                                    actionLink linkBlue (ShowEdits True) "Show, to take one back"
+                                ]
+                            , if shown then
+                                editsList model c
+
+                              else
+                                none
                             ]
                         ]
            )
+
+
+{-| The workspace's own edits, each of which can be taken back with those that need it -}
+editsList : Model -> Changes -> Element Msg
+editsList model c =
+    column [ width fill, spacing 8 ]
+      [ case model.confirmRevert of
+          Just indexes ->
+              column [ spacing 8, padding 12, width fill, Border.width 1, Border.color amber, Border.rounded 6 ]
+                  [ paragraph []
+                      [ text
+                          (if List.length indexes == 1 then
+                              "Take back the highlighted edit?"
+
+                           else
+                              "Take back the " ++ String.fromInt (List.length indexes) ++ " highlighted edits? The others depend on the one you chose."
+                          )
+                      ]
+                  , paragraph [ Font.size 12, Font.color grey ] [ text "This is one edit: Undo brings them back." ]
+                  , row [ spacing 8 ] [ button [] CancelRevert "Cancel", primaryButton ConfirmRevert "Take back" ]
+                  ]
+
+          Nothing ->
+              none
+      , column [ width fill, spacing 2 ]
+          (List.indexedMap
+              (\i e ->
+                  let
+                      marked =
+                          Maybe.map (List.member i) model.confirmRevert |> Maybe.withDefault False
+                  in
+                  row
+                      [ width fill
+                      , spacing 12
+                      , paddingXY 8 6
+                      , Border.rounded 4
+                      , htmlAttribute (Html.Attributes.class "ruled-row")
+                      , Background.color
+                          (if marked then
+                              orangeTint
+                           else
+                              white
+                          )
+                      ]
+                      [ paragraph [ width fill ] [ text (describeEdit e) ]
+                      , rowAction red (AskRevert i) "Take back"
+                      ]
+              )
+              c.edits
+          )
+      ]
 
 
 {-| One edit of a diff in words. Diff edits name schemas. -}

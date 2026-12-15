@@ -34,6 +34,11 @@ test("open the bundled file from the home page", async () => {
   await page.getByText(/^[0-9]+ schemas$/).waitFor();
 });
 
+test("before any edit the top bar has no Undo or Redo", async () => {
+  await expect(page.getByRole("button", { name: /^(Undo|Redo)/ })).toHaveCount(0);
+  await expect(page.getByText(/^(Undo|Redo)$/)).toHaveCount(0);
+});
+
 test("the overview counts schemas and warnings by kind, and each count is a search", async () => {
   await page.getByText("1,163 schemas, ").waitFor();
   await page.getByRole("heading", { name: "Schemas 1163", exact: true }).waitFor();
@@ -215,6 +220,14 @@ test("drilling adds a breadcrumb, and Back removes it", async () => {
   await page.goBack();
   await page.waitForURL(u => !u.toString().includes("DeviceID"));
   await expect(page.getByText("Device ›")).toHaveCount(0);
+});
+
+test("an array member's item names open the item, as the member's name opens the member", async () => {
+  await page.goto("/bundled?s=Device");
+  await page.getByRole("heading", { name: /^Members \d+$/ }).waitFor();
+  await page.locator(".member-ref", { hasText: /^Comment$/ }).click();
+  await page.waitForURL(/s=Comment\b/);
+  await page.getByText("Device ›").waitFor();
 });
 
 test("scrolling loads every page of the list", async () => {

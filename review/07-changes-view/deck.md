@@ -29,7 +29,7 @@ The app asks for the changes after every edit, undo and redo, so the counts
 and markers are always current.
 
 <!-- at src/Main.elm respond/PChanges#2 -->
-@code src/Main.elm:3499-3535
+@code src/Main.elm:3505-3541
 
 The answer updates the workspace's count and changed names, and refreshes
 the list if it is showing the `changed` filter.
@@ -64,9 +64,11 @@ only text, numbers and blobs.
 `view=changes` in the URL opens the view in the right panel, so Back closes
 it. Picking a schema in the list closes it too (`update.Select`). Above the
 list is Compare with (the last section): left on where the workspace was
-opened, it shows the change log, Copy as Markdown, and the edits in words,
-each with Take back. A workspace with no changes still offers the view, as
-Compare… in the bar.
+opened, it shows the change log, Copy as Markdown, and the count of edits.
+The log says it for the reader; the edits in words, each with Take back on
+hover, are folded under "Show, to take one back" (`editsList`), and open
+while a take-back is asked. A workspace with no changes still offers the
+view, as Compare… in the bar.
 
 @code src/Main.elm::describeEdit
 

@@ -27,9 +27,10 @@ const pick = async (link, name) => {
 // The Remove beside a reference, found by its name on the same line
 const removeBeside = name =>
   page.evaluate(n => {
-    // the innermost elements with exactly this text, outside the schema list
+    // the innermost elements with exactly this text, outside the schema list and the names of
+    // an array member's items
     const leaf = t => [...document.querySelectorAll("body *")]
-      .filter(d => !d.closest("#schema-list"))
+      .filter(d => !d.closest("#schema-list, .member-ref"))
       .filter(d => d.textContent === t && ![...d.children].some(c => c.textContent === t));
     const top = leaf(n)[0].getBoundingClientRect().top;
     leaf("Remove").find(d => Math.abs(d.getBoundingClientRect().top - top) < 6).click();

@@ -73,6 +73,10 @@ test("copy the change log as Markdown", async () => {
   const text = await page.evaluate(() => navigator.clipboard.readText());
   expect(text).toBe("- Adds TestPower element\n- Device: adds member TestPower\n- Updates the description of Device");
 });
+test("the edits fold under the log until asked for", async () => {
+  await page.locator("text=/^Create the element TestPower/").waitFor({ state: "detached" });
+  await page.getByText("Show, to take one back").click();
+});
 test("taking back the create takes back the member that needs it", async () => {
   const row = page.locator("text=/^Create the element TestPower/");
   await row.waitFor();
