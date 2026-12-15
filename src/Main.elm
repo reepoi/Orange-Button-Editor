@@ -4131,8 +4131,8 @@ button attrs msg label =
         { onPress = Just msg, label = text label }
 
 
-{-| The × that takes a pill or chip away: grey, darkening on hover. Red is kept for removing
-what is in the taxonomy; this only changes what is being chosen. -}
+{-| The × that takes a pill or chip away: grey, darkening on hover, as every × is (an
+element's item types, a workspace tab). The mark says remove; it needs no colour to. -}
 closeMark : String -> Msg -> Element Msg
 closeMark label msg =
     Input.button [ Font.color grey, mouseOver [ Font.color ink ], htmlAttribute (Html.Attributes.attribute "aria-label" label) ]
@@ -5381,7 +5381,7 @@ kindLine model header =
                 , if model.editing then
                     Input.button
                         [ Font.color grey
-                        , mouseOver [ Font.color red ]
+                        , mouseOver [ Font.color ink ]
                         , paddingXY 4 0
                         , htmlAttribute (Html.Attributes.attribute "aria-label" ("Remove " ++ r.name))
                         , htmlAttribute (Html.Attributes.title ("Remove " ++ r.name))

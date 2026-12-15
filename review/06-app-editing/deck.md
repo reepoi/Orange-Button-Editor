@@ -205,8 +205,8 @@ array's items. The dialog has `role="dialog"`.
 
 A pick leaves the search text as it is, so several of a kind can be picked
 in turn; a chosen suggestion says so, and a second click takes it out. Each
-pick shows as a chip whose × (`closeMark`) is grey: red is kept for removing
-what is in the taxonomy, and a chip is only part of a choice.
+pick shows as a chip whose × (`closeMark`) is grey, darkening on hover, as
+every × in the app is: the mark says remove without colour.
 
 ## Options with their titles {#options}
 
