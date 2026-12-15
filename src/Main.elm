@@ -144,6 +144,7 @@ type Purpose
     | PListCount
     | PListPage
     | PListRefresh
+    | PSummary
     | PHeader
     | PReferences
     | PPrimitives
@@ -169,6 +170,20 @@ type Purpose
     | PPull String
     | PPullAction
     | PPulls
+
+
+{-| What the overview counts, for the workspace db: each schema's kind by name, so the
+warnings can be told by kind too, and how many are deprecated -}
+type alias Summary =
+    { db : String
+    , kinds : Dict String String
+    , deprecated : Int
+    }
+
+
+summarySql : String
+summarySql =
+    "SELECT name, kind, deprecated FROM schema"
 
 
 {-| What to do once an edit is applied, or where to show why it was not -}
@@ -414,6 +429,7 @@ type alias Model =
     , trail : List Crumb
     , list : ListState
     , detail : Detail
+    , summary : Maybe Summary
     , usedBy : UsedByState
     , example : ExampleState
     , definition : DefinitionState
@@ -494,6 +510,7 @@ init flags url key =
         , trail = []
         , list = emptyList
         , detail = emptyDetail
+        , summary = Nothing
         , usedBy = emptyUsedBy
         , example = emptyExample
         , definition = emptyDefinition
@@ -1086,7 +1103,7 @@ loadDetail db selected model =
     in
     case selected of
         Nothing ->
-            ( cleared, Cmd.none )
+            query PSummary db summarySql [] cleared
 
         Just name ->
             ( cleared, Cmd.none )
@@ -1203,7 +1220,7 @@ refresh model =
                                     |> andThen (query POptions db T.optionsSql [ E.string name ])
 
                             Nothing ->
-                                ( m, Cmd.none )
+                                query PSummary db summarySql [] m
                     )
                 |> andThen (loadTab db p)
 
@@ -1798,6 +1815,7 @@ type Msg
     | SuggestionsScrolled SuggestFor Scroll
     | Select String
     | Drill String String
+    | SearchFor String
     | GoCrumb Int
     | SetTab Tab
     | ToggleUsers String
@@ -2329,6 +2347,9 @@ update msg model =
 
                 Nothing ->
                     ( model, Cmd.none )
+
+        SearchFor q ->
+            setParams True (\p -> { p | q = q, selected = Nothing }) model
 
         GoCrumb i ->
             case List.drop i model.trail of
@@ -3384,6 +3405,33 @@ respond purpose tag value model =
                         model.list
                 in
                 ( { model | list = { list | count = rowsOf (D.field "n" D.int) value |> List.head } }, Cmd.none )
+
+            PSummary ->
+                let
+                    rows =
+                        rowsOf
+                            (D.map3 (\n k d -> ( n, k, d ))
+                                (D.field "name" D.string)
+                                (D.field "kind" D.string)
+                                (D.field "deprecated" (D.oneOf [ D.int, D.map (\b -> if b then 1 else 0) D.bool ]))
+                            )
+                            value
+                in
+                case currentDb model of
+                    Just db ->
+                        ( { model
+                            | summary =
+                                Just
+                                    { db = db
+                                    , kinds = Dict.fromList (List.map (\( n, k, _ ) -> ( n, k )) rows)
+                                    , deprecated = List.length (List.filter (\( _, _, d ) -> d /= 0) rows)
+                                    }
+                          }
+                        , Cmd.none
+                        )
+
+                    Nothing ->
+                        ( model, Cmd.none )
 
             PListPage ->
                 let
@@ -4768,10 +4816,7 @@ rightPanel model ws p =
          else
          case ( p.selected, model.detail.header ) of
             ( Nothing, _ ) ->
-                [ el [ Font.size 24, Font.semiBold ] (text ws.title)
-                , overview ws
-                , paragraph [ Font.color grey ] [ text "Choose a schema from the list." ]
-                ]
+                [ overview model ws ]
 
             ( Just name, Nothing ) ->
                 [ el [ Font.color grey ]
@@ -4804,25 +4849,247 @@ rightPanel model ws p =
         )
 
 
-overview : Workspace -> Element Msg
-overview ws =
+{-| With no schema chosen, what the file holds and what needs attention: its schemas by kind,
+then its warnings and problems by rule and kind. Every number opens the list of those
+schemas (design doc, Visual design) -}
+overview : Model -> Workspace -> Element Msg
+overview model ws =
     let
         all =
             Dict.values ws.problems |> List.concat
 
-        count severity =
-            List.length (List.filter (\x -> x.severity == severity) all)
+        ofSeverity severity =
+            List.filter (\x -> x.severity == severity) all
+
+        summary =
+            model.summary |> Maybe.andThen (\sm -> if Just sm.db == currentDb model then Just sm else Nothing)
+
+        warnings =
+            List.length (ofSeverity "soft")
+
+        problems =
+            List.length (ofSeverity "hard")
+
+        counted n one many =
+            thousands n ++ " " ++ (if n == 1 then one else many)
     in
-    paragraph []
-        [ text
-            (String.fromInt (count "hard")
-                ++ " problems and "
-                ++ String.fromInt (count "soft")
-                ++ " warnings. Search for "
+    column [ width fill, spacing 32 ]
+        [ column [ width fill, spacing 8 ]
+            [ el [ Font.size 24, Font.semiBold ] (text ws.title)
+            , paragraph []
+                ((case summary of
+                    Just sm ->
+                        [ text (counted (Dict.size sm.kinds) "schema" "schemas" ++ ", ") ]
+
+                    Nothing ->
+                        []
+                 )
+                    ++ [ if warnings == 0 then
+                            text "no warnings"
+
+                         else
+                            el [ Font.color amber ] (text (counted warnings "warning" "warnings"))
+                       , text ", "
+                       , if problems == 0 then
+                            text "no problems"
+
+                         else
+                            searchLink [ Font.color red ] "problems" (counted problems "problem" "problems")
+                       , text ". Choose a schema from the list, or follow a number below."
+                       ]
+                    ++ origin ws
+                )
+            ]
+        , case summary of
+            Just sm ->
+                wrappedRow [ spacing 48, width fill ]
+                    (kindsTable sm
+                        :: List.filterMap (\( title, color, severity ) -> rulesTable sm title color (ofSeverity severity))
+                            [ ( "Problems", red, "hard" ), ( "Warnings", amber, "soft" ) ]
+                    )
+
+            Nothing ->
+                el [ Font.color grey ] (text "Counting…")
+        , countedSection "Changes"
+            ws.changeCount
+            [ if ws.changeCount == 0 then
+                el [ Font.color grey ] (text "No edits since it was opened.")
+
+              else
+                row [ spacing 8 ] [ text ((if ws.changeCount == 1 then "One edit" else thousands ws.changeCount ++ " edits") ++ " since it was opened."), actionLink linkBlue (ShowChanges True) "Show the change log" ]
+            ]
+        ]
+
+
+{-| The kinds in the order of the list's tags, each a search -}
+overviewKinds : List ( String, String )
+overviewKinds =
+    [ ( "element", "element" ), ( "item_type", "item type" ), ( "object", "object" ), ( "array", "array" ) ]
+
+
+kindsTable : Summary -> Element Msg
+kindsTable sm =
+    let
+        count k =
+            Dict.values sm.kinds |> List.filter ((==) k) |> List.length
+
+        most =
+            overviewKinds |> List.map (Tuple.first >> count) |> List.maximum |> Maybe.withDefault 1 |> max 1
+    in
+    column [ spacing 8, alignTop ]
+        [ countedHeading "Schemas" (Dict.size sm.kinds)
+        , numberTable
+            [ ( "Kind", px 90, False ), ( "Count", px 56, True ), ( "", px 130, False ) ]
+            (List.map
+                (\( k, label ) ->
+                    [ text label
+                    , searchLink [] ("kind:" ++ k) (thousands (count k))
+                    , -- the count's share of the largest, so kinds compare at a glance
+                      el [ width (px (round (130 * toFloat (count k) / toFloat most))), height (px 6), centerY, Background.color (rgb255 212 212 212), Border.rounded 1 ] none
+                    ]
+                )
+                overviewKinds
             )
-        , el [ Font.family [ Font.monospace ] ] (text "problems")
-        , text " to list the schemas that have them."
-        , case ( ws.source, ws.origin ) of
+        , paragraph [ Font.size 12, Font.color grey ]
+            [ text
+                (if sm.deprecated == 0 then
+                    "None deprecated. "
+
+                 else
+                    ""
+                )
+            , if sm.deprecated == 0 then
+                none
+
+              else
+                searchLink [] "deprecated" (thousands sm.deprecated ++ " deprecated. ")
+            , text "The list leaves out item types: search "
+            , searchLink [ Font.family [ Font.monospace ] ] "kind:any" "kind:any"
+            , text " to see them."
+            ]
+        ]
+
+
+{-| A rule of the checks as the overview names it, the search that lists the schemas that
+break it, and the kinds it can apply to -}
+ruleInOverview : String -> ( String, Maybe String, List String )
+ruleInOverview rule =
+    case rule of
+        "empty_description" ->
+            ( "No description", Just "undescribed", List.map Tuple.first overviewKinds )
+
+        "unused" ->
+            ( "Used by nothing", Just "unused", [ "element", "item_type" ] )
+
+        _ ->
+            ( String.replace "_" " " rule |> (\r -> String.toUpper (String.left 1 r) ++ String.dropLeft 1 r), Nothing, List.map Tuple.first overviewKinds )
+
+
+{-| Problems or warnings by rule and kind; nothing when there are none -}
+rulesTable : Summary -> String -> Color -> List T.Problem -> Maybe (Element Msg)
+rulesTable sm title color found =
+    if List.isEmpty found then
+        Nothing
+
+    else
+        let
+            rules =
+                found |> List.map .rule |> Set.fromList |> Set.toList
+
+            cell rule ( k, _ ) =
+                let
+                    ( _, filter, applies ) =
+                        ruleInOverview rule
+
+                    n =
+                        found |> List.filter (\x -> x.rule == rule && Dict.get x.name sm.kinds == Just k) |> List.length
+                in
+                if not (List.member k applies) then
+                    -- the rule never applies to this kind
+                    el [ Font.color (rgb255 163 163 163) ] (text "–")
+
+                else if n == 0 then
+                    el [ Font.color (rgb255 163 163 163) ] (text "0")
+
+                else
+                    searchLink [] (Maybe.withDefault "problems" filter ++ " kind:" ++ k) (thousands n)
+        in
+        Just
+            (column [ spacing 8, alignTop ]
+                [ row [ spacing 8, Font.size 16 ]
+                    [ el [ Font.semiBold ] (text title), el [ Font.color color ] (text (thousands (List.length found))) ]
+                , numberTable
+                    (( "Rule", px 130, False ) :: List.map (\( _, label ) -> ( label, px 64, True )) overviewKinds ++ [ ( "All", px 48, True ) ])
+                    (List.map
+                        (\rule ->
+                            let
+                                ( label, _, _ ) =
+                                    ruleInOverview rule
+                            in
+                            text label
+                                :: List.map (cell rule) overviewKinds
+                                ++ [ text (thousands (List.length (List.filter (\x -> x.rule == rule) found))) ]
+                        )
+                        rules
+                    )
+                , el [ Font.size 12, Font.color grey ] (text "Each number lists those schemas.")
+                ]
+            )
+
+
+{-| A small table of figures: numeric columns, header included, are set to the right, so
+the digits line up (design doc, Visual design) -}
+numberTable : List ( String, Length, Bool ) -> List (List (Element Msg)) -> Element Msg
+numberTable columns rows =
+    let
+        cellOf ( _, w, numeric ) pad content =
+            el [ width w, paddingEach pad, htmlAttribute (Html.Attributes.style "min-width" "0") ]
+                (el
+                    [ if numeric then
+                        alignRight
+
+                      else
+                        alignLeft
+                    , htmlAttribute (Html.Attributes.style "font-variant-numeric" "tabular-nums")
+                    ]
+                    content
+                )
+    in
+    column []
+        (ruledRow line [ Font.size 12, Font.color grey, spacing 12 ] (List.map (\c -> let ( label, _, _ ) = c in cellOf c { top = 0, bottom = 6, left = 0, right = 0 } (text label)) columns)
+            :: List.map
+                (\cells ->
+                    ruledRow (rgb255 241 242 244) [ spacing 12 ] (List.map2 (\c content -> cellOf c { top = 6, bottom = 6, left = 0, right = 0 } content) columns cells)
+                )
+                rows
+        )
+
+
+searchLink : List (Attribute Msg) -> String -> String -> Element Msg
+searchLink attrs q label =
+    el ([ pointer, Font.color linkBlue, mouseOver [ Font.color linkHover ], htmlAttribute (Html.Attributes.class "link"), Events.onClick (SearchFor q) ] ++ attrs) (text label)
+
+
+thousands : Int -> String
+thousands n =
+    let
+        go s =
+            if String.length s <= 3 then
+                s
+
+            else
+                go (String.dropRight 3 s) ++ "," ++ String.right 3 s
+    in
+    if n < 0 then
+        "-" ++ go (String.fromInt (abs n))
+
+    else
+        go (String.fromInt n)
+
+
+origin : Workspace -> List (Element Msg)
+origin ws =
+        [ case ( ws.source, ws.origin ) of
             ( GitHub g, Just o ) ->
                 text (" Opened from " ++ o.path ++ " in " ++ g.owner ++ "/" ++ g.repo ++ " at " ++ g.ref ++ " (" ++ String.left 7 o.commit ++ ").")
 
@@ -5200,7 +5467,7 @@ countedHeading title n =
         , htmlAttribute (Html.Attributes.attribute "role" "heading")
         , htmlAttribute (Html.Attributes.attribute "aria-label" (title ++ " " ++ String.fromInt n))
         ]
-        [ el [ Font.semiBold ] (text title), el [ Font.color grey ] (text (String.fromInt n)) ]
+        [ el [ Font.semiBold ] (text title), el [ Font.color grey ] (text (thousands n)) ]
 
 
 countedSection : String -> Int -> List (Element Msg) -> Element Msg

@@ -37,7 +37,7 @@ before, or home.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:3340-3379
+@code src/Main.elm:3361-3400
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.
@@ -46,6 +46,25 @@ carries the full list again, so the markers stay current.
 
 The app keeps them by schema name; list rows and the header show markers,
 and the `problems` search filter lists them.
+
+## The overview {#overview}
+
+@code src/Main.elm::overview
+
+With no schema chosen, the right panel sums up the file: its schemas by
+kind, then its problems and warnings by rule and kind. The kinds come from
+one query (`summarySql`), run whenever the overview shows and after every
+edit; the problems are the ones above, matched to their schema's kind.
+
+@code src/Main.elm::rulesTable
+
+Every count is a search (`SearchFor`): `undescribed kind:array` lists the
+arrays with no description. A rule that cannot apply to a kind, as
+`unused` cannot to objects or arrays, shows a dash rather than 0.
+
+@code src/Main.elm::numberTable
+
+Figures are set right, header too, in tabular digits, so they line up.
 
 # The list
 

@@ -32,6 +32,9 @@ or up with a recursive query.
 `in:X` lists what X refers to, its inherited members included: the
 references of every schema in X's lineage.
 
+`undescribed` lists the schemas with no description, the rule the
+overview's "No description" counts link to.
+
 # Pills
 
 ## The search box's state {#box}

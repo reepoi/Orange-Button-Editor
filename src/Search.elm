@@ -37,6 +37,7 @@ type Filter
     | ContainsDeep String
     | Root
     | Unused
+    | Undescribed
     | Deprecated
     | Problems
     | Changed
@@ -95,6 +96,9 @@ token word =
                 "unused" ->
                     Unused
 
+                "undescribed" ->
+                    Undescribed
+
                 "deprecated" ->
                     Deprecated
 
@@ -135,6 +139,9 @@ toText filter =
 
         Unused ->
             "unused"
+
+        Undescribed ->
+            "undescribed"
 
         Deprecated ->
             "deprecated"
@@ -261,6 +268,7 @@ keys =
     , ( "contains*:", "schemas that contain one, at any depth" )
     , ( "root", "objects and arrays nothing contains" )
     , ( "unused", "schemas nothing refers to" )
+    , ( "undescribed", "schemas with no description" )
     , ( "deprecated", "deprecated schemas" )
     , ( "problems", "schemas that break a rule" )
     , ( "changed", "schemas changed since opening" )
@@ -414,6 +422,9 @@ clause known filter =
 
         Unused ->
             ( "NOT EXISTS (SELECT 1 FROM schema_reference r WHERE r.child_id = s.id)", [] )
+
+        Undescribed ->
+            ( "s.description = ''", [] )
 
         Deprecated ->
             ( "s.deprecated = 1", [] )

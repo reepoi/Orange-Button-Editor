@@ -34,6 +34,22 @@ test("open the bundled file from the home page", async () => {
   await page.getByText(/^[0-9]+ schemas$/).waitFor();
 });
 
+test("the overview counts schemas and warnings by kind, and each count is a search", async () => {
+  await page.getByText("1,163 schemas, ").waitFor();
+  await page.getByRole("heading", { name: "Schemas 1163", exact: true }).waitFor();
+  // a rule that cannot apply to a kind shows a dash, not 0
+  await page.getByText("Used by nothing", { exact: true }).waitFor();
+  await expect(page.getByText("–", { exact: true })).toHaveCount(2);
+  // arrays without a description: the No description row's array column
+  await page.getByText("No description", { exact: true }).waitFor();
+  await page.getByText("127", { exact: true }).click();
+  await page.waitForURL(/q=undescribed%20kind%3Aarray/);
+  await expect(page.getByText(/^[0-9,]+ schemas?$/)).toHaveText("127 schemas");
+  await page.goBack();
+  await expect(page.getByText(/^[0-9,]+ schemas?$/)).toHaveText("934 schemas");
+  await expect(page.locator("#search")).toHaveValue("");
+});
+
 test("search narrows the list and goes in the URL", async () => {
   await page.locator("#search").fill("kind:object Device");
   await page.waitForURL(/q=kind%3Aobject%20Device/);
