@@ -36,7 +36,7 @@ Elm renders on the next animation frame, so a value read right after an
 action can be stale.
 
 <!-- at e2e/search.spec.mjs from "test(\"removing a pill" to "});" -->
-@code e2e/search.spec.mjs:96-99
+@code e2e/search.spec.mjs:110-113
 
 Most steps wait for what they expect (`waitFor`, `expect.poll`).
 
@@ -92,8 +92,8 @@ schema dialog's choice (deck 06).
 
 `github`: a pasted token, opening a branch and a file in the old JSON
 format, saving to a branch and as a pull request through a fork, and
-reviewing and merging one, against a fake GitHub that records what the
-editor sent (deck 12).
+reviewing and merging one, and a reload that keeps the sign-in until Sign
+out, against a fake GitHub that records what the editor sent (deck 12).
 
 @code e2e/compare.spec.mjs
 

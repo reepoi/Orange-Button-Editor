@@ -52,7 +52,7 @@ is a table instead of a recursive view, which was about 100 times slower.
 An index for the other direction: everything below an ancestor.
 
 <!-- at core/sql/triggers.sql from "CREATE TRIGGER lineage_self" until "\u0000" -->
-@code core/sql/triggers.sql:41-80
+@code core/sql/triggers.sql:42-81
 
 Triggers keep it current. Removing an edge forgets the ancestors of
 everything below the parent and rebuilds them from the edges that remain.
@@ -214,7 +214,7 @@ the loop is followed from every object, and reported when a schema on its
 way is in scope.
 
 <!-- at core/sql/checks.sql from "-- check: oneof_objects" until "-- check: unused" -->
-@code core/sql/checks.sql:282-293
+@code core/sql/checks.sql:290-301
 
 No object requires a member, so `oneOf` over two objects fails for every
 value: one that matches one matches the other. That is a warning, since the
@@ -233,11 +233,33 @@ narrower set is the one in effect.
 ## Rules about one row are triggers {#triggers}
 
 <!-- at core/sql/triggers.sql from "-- A reference must match" until "CREATE TRIGGER lineage_self" -->
-@code core/sql/triggers.sql:3-40
+@code core/sql/triggers.sql:3-41
 
 Rules about a single row (an allowed reference, a valid name, the fixed item
 types that cannot be renamed or deleted) are triggers, so they hold even
 during import's later statements and every edit.
+
+## Names follow the taxonomy's validator {#names}
+
+<!-- at core/sql/triggers.sql from "-- A name uses only" until "-- The fixed item types" -->
+@code core/sql/triggers.sql:17-25
+
+The taxonomy repository lints its file with a Spectral ruleset. Its
+no-special-characters rule is an error there, so it is a hard rule here: a
+name uses only `0-9`, `A-Z`, `a-z` and `_`, on create and on rename.
+
+<!-- at core/sql/checks.sql from "-- check: name_characters" until "-- check: oneof_objects" -->
+@code core/sql/checks.sql:282-288
+
+The triggers exist only after import's bulk load, so a check finds such names
+in a file that is opened.
+
+<!-- at core/sql/checks.sql from "-- check: name_case" until "\u0000" -->
+@code core/sql/checks.sql:314-319
+
+Its upper-camel-case rule only warns, so here it is a soft check, with the
+validator's own pattern. Every name in the master file passes both. Its
+spellcheck of name parts is not run.
 
 # Tests
 
@@ -250,7 +272,8 @@ during import's later statements and every edit.
 narrowing the other's units, and an element). Each test adds the schemas
 that break one hard rule and expects exactly that rule's problem, on the
 schema it names, and nothing else: so a rule that fires too widely fails as
-surely as one that never fires.
+surely as one that never fires. The name rules have a test of their own: one
+name with a `-`, one in lower camel case, one with an acronym and a digit.
 
 ## Round trips {#roundtrip}
 

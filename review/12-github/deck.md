@@ -11,7 +11,19 @@ listed from and opened against. It is set at build time, and defaults to a fork 
 
 For now a person pastes a personal access token; sign-in through the
 token-exchange function comes later. The bridge checks it by asking GitHub whose
-it is, and keeps it in memory only. It never reaches Elm, so a reload signs out.
+it is, and keeps it, with the login and name. It never reaches Elm.
+
+@code bridge/github.cljs::keep!
+
+The session is kept in the tab's sessionStorage too (design doc, Decisions:
+Sign-in), so a reload stays signed in and closing the tab signs out. Any script
+on the page could read it there, which is why the README asks for a narrow
+token.
+
+@code bridge/github.cljs::user
+
+At start the bridge gives Elm who is signed in, as the `gitHub` flag
+(`bridge/main.cljs`), and `init` reads it.
 
 @code bridge/github.cljs::request
 

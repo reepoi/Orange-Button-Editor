@@ -46,7 +46,7 @@ The bridge keeps it per workspace.
 
 @code bridge/bridge.cljs::changed!
 
-It drops it after any edit (`changed!`), so Shuffle does not query SQLite.
+It drops it after any edit (`changed!`), so Regenerate does not query SQLite.
 
 # Values
 

@@ -37,7 +37,7 @@ before, or home.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:3366-3405
+@code src/Main.elm:3461-3500
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.
@@ -137,6 +137,39 @@ red `!` when it breaks a hard rule. The kind is a small grey label at the
 row's end (`el`, `obj`, `arr`, `type`), so the names, not the kinds, are what
 the eye scans. Warnings show only on the schema's own page.
 
+@code src/Main.elm::kindSuffix
+
+An object's name ends with a grey `{}` and an array's with `[]`, as in JSON,
+here and in the members table. `nameWithKind` keeps the name in a span of its
+own, so it clips and copies as one name.
+
+## Members in the list {#list-tree}
+
+@code src/Main.elm::listRows
+
+An object or array has an arrow before its name that opens its members (an
+array's items) under it, a step further in. Each opens the same way, so the
+list is a tree. The arrow stops the click, so opening never selects the row.
+
+@code src/Main.elm::ListTree
+
+What is open is a set of paths from a row of the list, so the same schema can
+be open under one parent and closed under another. The members load once per
+name, for the workspace they came from.
+
+@code src/Main.elm::update.ToggleListMembers
+
+Opening asks for the members unless they are loaded.
+
+@code src/Taxonomy.elm::membersSql
+
+An object's own and inherited members, through `lineage`, or an array's
+items: elements, then objects, then arrays, each by name.
+
+@code src/Main.elm::reloadListMembers
+
+After an edit the open ones load again; the old rows stay until they arrive.
+
 # A schema
 
 ## Four queries {#detail}
@@ -198,9 +231,10 @@ into the taxonomy.
 @code src/Main.elm::membersTable
 
 Members say what each holds (`string · 11 unit options`, `array of Comment`).
-The object's own come first; the inherited follow in a group per parent,
-headed "From Device", whose link is where they are edited. One header stays
-while the rows scroll under it, so the table fits the window.
+The object's own and inherited members are one list: elements, then objects,
+then arrays, each by name (`kindOrder`). An inherited one says "from System"
+after its name, linking to where it is edited. One header stays while the rows
+scroll under it, so the table fits the window.
 
 @code src/Main.elm::memberValue
 

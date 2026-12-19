@@ -101,6 +101,17 @@ names, which need a query.
 
 The keys and flags, with what each does.
 
+@code src/Main.elm::blankOffer
+
+An empty box offers them all while it has the focus (`update.SearchFocused`),
+and again whenever a pill empties it.
+
+@code src/Search.elm::withoutPresent
+
+Never a kind of pill the box already has: with a `kind:` pill, neither `kind:`
+nor any `kind:…` is offered; with `root`, not `root`. Typing one by hand still
+works.
+
 @code src/Taxonomy.elm::namesSql
 
 The names query, eight at most.
@@ -127,7 +138,7 @@ Taking a key like `in:` waits for its value; anything else finishes the pill.
 Names arrive from a query, and an answer for an earlier word can still be on
 screen while the newer one runs. The list shows only completions that still
 fit the word, so Enter can never take a name for something you are no longer
-typing.
+typing. An empty box shows the filters `blankOffer` chose.
 
 # Tests
 
@@ -146,4 +157,6 @@ as one empty word.
 
 `search.spec.mjs` types pills, completes with the keyboard and the mouse,
 checks the focus stays, edits a pill with Backspace, and checks that a URL
-becomes pills and that drilling adds one.
+becomes pills and that drilling adds one. It checks that a focused empty box
+offers the filters but no kind of pill it has, and that an object in the list
+opens to its members in order.

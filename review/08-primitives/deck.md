@@ -28,15 +28,18 @@ pattern, which only strings may have.
 
 The message carries the whole new declaration.
 
-## The format {#format}
+## The validation {#format}
 
 @code src/Main.elm::formatEditor
 
-Format is how a primitive's values are limited: a pattern, date or date-time
-for a string, and options for Value and Unit. Choosing options shows the
-primitive's own options table under it; once it has options, the other
-choices are greyed out until they are removed. With nothing set, a Unit shows
-options and a Value a pattern (`optionsByDefault`).
+Validation is how a primitive's values are limited: a pattern, date or
+date-time for a string, and an enumeration for Value and Unit. The word is
+JSON Schema's: `pattern`, `format` and `enum` are all validation keywords
+there, and neither spec has a narrower word for format and pattern alone.
+Choosing enumeration shows the primitive's own values (Value, Title,
+Description, Constraints) under it; once it has values, the other choices are
+greyed out until they are removed. With nothing set, a Unit shows enumeration
+and a Value a pattern (`optionsByDefault`).
 
 ## The pattern field {#pattern}
 

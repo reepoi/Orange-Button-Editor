@@ -147,7 +147,7 @@ The picker.
 @code src/Main.elm::referenceAction
 
 Remove appears only on a schema's own references; an inherited one is
-removed on the schema it comes from, which its "From" heading links to. In a
+removed on the schema it comes from, which its "from" link names. In a
 table, Remove shows while its row is hovered (`rowAction`, index.html), where
 there is hover.
 
