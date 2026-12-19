@@ -115,3 +115,16 @@
                                                              [{:properties {:Unit {:const "A" :title "" :description ""}}}
                                                               {:properties {:Value {:const "B" :title "" :description ""}}}])}))
                           [["one_enumerated_field" "BothItemType"]])))
+
+(test "names follow the taxonomy's validator: other characters are hard, lower camel case is soft"
+      ^:async (fn []
+        (let [doc (clj->js {:openapi "3.2.1" :info {:version "0" :title "t"}
+                            :components {:schemas (merge base
+                                                         {"Odd-Power" {:description "" :allOf [(ref "NumberItemType") (ref "PowerItemType")]}
+                                                          "oddPower" {:description "" :allOf [(ref "NumberItemType") (ref "PowerItemType")]}
+                                                          "ACPower2" {:description "" :allOf [(ref "NumberItemType") (ref "PowerItemType")]}})}})
+              {:keys [db problems]} (js-await (import/import-yaml (yaml/dump doc export/yaml-options)))
+              named (fn [rule] (vec (sort (for [p problems :when (= rule (:rule p))] [(:severity p) (:name p)]))))]
+          (.close db)
+          (assert/deepEqual (named "name_characters") [["hard" "Odd-Power"]])
+          (assert/deepEqual (named "name_case") [["soft" "Odd-Power"] ["soft" "oddPower"]]))))

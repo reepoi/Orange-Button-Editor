@@ -38,7 +38,7 @@ test("declare Value and Unit", async () => {
   await page.getByRole("heading", { name: "Own primitives 1", exact: true }).waitFor();
   await page.getByRole("button", { name: "+ Unit" }).click();
   await page.getByRole("heading", { name: "Own primitives 2", exact: true }).waitFor();
-  await page.getByText("No options of its own yet.").waitFor();
+  await page.getByText("No enumeration values of its own yet.").waitFor();
 });
 test("make Value an array of unique integers, then a string again", async () => {
   await page.getByRole("radio", { name: "integer" }).first().click();
@@ -101,7 +101,7 @@ test("constrain Value when Unit is Digits", async () => {
   const form = page.getByLabel("New constraint");
   await form.getByText('When Unit is Digits, require').waitFor();
   await form.getByRole("button", { name: "Add constraint" }).click();
-  await form.getByText("Choose a format or enter a pattern.").waitFor();
+  await form.getByText("Enter a pattern, or choose date or date-time.").waitFor();
   await form.getByLabel("Pattern").fill("^[0-9]+$");
   await shot("p-form");
   await form.getByRole("button", { name: "Add constraint" }).click();

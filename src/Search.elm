@@ -13,6 +13,8 @@ module Search exposing
     , isFilter
     , like
     , likePrefix
+    , offerable
+    , withoutPresent
     , parse
     , remove
     , toQuery
@@ -318,6 +320,35 @@ completion word =
 
                     found ->
                         Offer found
+
+
+{-| The filter keys and flags an empty search box offers while it has the focus: all of them
+but the kinds of pills already in it -}
+offerable : List Filter -> List ( String, String )
+offerable pills =
+    withoutPresent pills keys
+
+
+{-| Completions without the kinds of pills already in the box: kind: and every kind:… once
+there is a kind: pill, root once there is a root pill -}
+withoutPresent : List Filter -> List ( String, String ) -> List ( String, String )
+withoutPresent pills offers =
+    let
+        present =
+            List.map (toText >> keyOf) pills
+    in
+    List.filter (\( chosen, _ ) -> not (List.member (keyOf chosen) present)) offers
+
+
+{-| A filter's key with its colon ("kind:"), or the flag itself ("root") -}
+keyOf : String -> String
+keyOf word =
+    case String.indexes ":" word of
+        i :: _ ->
+            String.left (i + 1) word
+
+        [] ->
+            word
 
 
 {-| The input with its word being typed replaced by the chosen completion. A key such as

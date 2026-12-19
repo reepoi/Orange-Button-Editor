@@ -14,6 +14,7 @@ module Taxonomy exposing
     , headerSql
     , jsonDecoder
     , listRowDecoder
+    , membersSql
     , optionDecoder
     , namesSql
     , optionsSql
@@ -89,6 +90,21 @@ the list reloads as many rows as it had, so it does not jump back to the top. -}
 pageSql : String -> Int -> String
 pageSql where_ limit =
     "SELECT s.name, s.kind, s.description, s.deprecated FROM schema s WHERE (" ++ where_ ++ ") AND s.name > ? ORDER BY s.name LIMIT " ++ String.fromInt limit
+
+
+{-| An object's members, its own and those it inherits, or an array's items, as rows of the
+list: elements, then objects, then arrays, each by name -}
+membersSql : String
+membersSql =
+    """SELECT DISTINCT c.name, c.kind, c.description, c.deprecated,
+  CASE c.kind WHEN 'element' THEN 0 WHEN 'object' THEN 1 WHEN 'array' THEN 2 ELSE 3 END AS kind_order
+FROM schema s
+JOIN lineage l ON l.id = s.id
+JOIN schema_reference r ON r.parent_id = l.ancestor_id
+JOIN schema c ON c.id = r.child_id
+WHERE s.name = ?
+  AND ((s.kind = 'object' AND r.relation = 'properties') OR (s.kind = 'array' AND l.ancestor_id = s.id))
+ORDER BY kind_order, c.name"""
 
 
 {-| One page of the schemas a schema of the given kind may refer to through the relation,

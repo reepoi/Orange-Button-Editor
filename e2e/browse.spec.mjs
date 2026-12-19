@@ -83,7 +83,7 @@ test("a schema's details, example and used-by tabs", async () => {
   await page.getByText("Device", { exact: true }).first().click();
   await page.getByRole("heading", { name: /^Members \d+$/ }).waitFor();
   await page.getByText("Example", { exact: true }).click();
-  await page.getByText("Shuffle").waitFor();
+  await page.getByText("Regenerate").waitFor();
   await page.getByText("Used by", { exact: true }).click();
   await page.waitForURL(/tab=used/);
 });
@@ -91,7 +91,7 @@ test("a schema's details, example and used-by tabs", async () => {
 test("a URL names the schema, tab and seed, and the seed gives the same example", async () => {
   const shown = async () => {
     await page.goto("/bundled?q=in%3AProdID&s=ProdID&tab=example&seed=7");
-    await page.getByText("Shuffle").waitFor();
+    await page.getByText("Regenerate").waitFor();
     await expect(page.getByText("Generating…")).toHaveCount(0);
     return page.locator("body").innerText();
   };
@@ -103,10 +103,10 @@ test("a URL names the schema, tab and seed, and the seed gives the same example"
 
 test("Open level, after Download, opens one more level", async () => {
   await page.goto("/bundled?s=Portfolio&tab=example&seed=7");
-  const buttons = page.getByRole("button", { name: /^(Shuffle|Download|Open one more level)$/ });
+  const buttons = page.getByRole("button", { name: /^(Regenerate|Download|Open one more level)$/ });
   const more = page.getByRole("button", { name: "Open one more level" });
   await expect(more).toHaveAttribute("title", "Opens level 3");
-  expect(await buttons.allInnerTexts()).toEqual(["Download", "Shuffle", "Open one more level"]);
+  expect(await buttons.allInnerTexts()).toEqual(["Download", "Regenerate", "Open one more level"]);
   await more.click();
   await expect(more).toHaveAttribute("title", "Opens level 4");
 });

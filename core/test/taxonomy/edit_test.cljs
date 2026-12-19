@@ -120,6 +120,9 @@
               tries [[{:tag "RenameSchema" :id string :name "Text"} "fixed item types"]
                      [{:tag "DeleteSchema" :id string} "fixed item types"]
                      [{:tag "RenameSchema" :id power :name "Power AC"} "a name may use only"]
+                     ;; the taxonomy's validator allows only 0-9, A-Z, a-z and _
+                     [{:tag "RenameSchema" :id power :name "Power-AC"} "a name may use only"]
+                     [{:tag "RenameSchema" :id power :name "Power.AC"} "a name may use only"]
                      [{:tag "AddReference" :parent power :relation "allOf" :child string}
                       "PowerACMax would compose 2 basic item types; an element composes exactly one"]
                      [{:tag "RemoveReference" :parent power :relation "allOf" :child string}

@@ -14,14 +14,15 @@ CREATE TRIGGER schema_kind_fixed BEFORE UPDATE OF kind ON schema
 WHEN NEW.kind <> OLD.kind
 BEGIN SELECT RAISE(ABORT, 'a schema''s kind cannot change'); END;
 
--- A name is a valid OpenAPI component key
+-- A name uses only 0-9, A-Z, a-z and _, as the taxonomy's validator requires (its
+-- no-special-characters rule, an error there)
 CREATE TRIGGER schema_name_valid BEFORE INSERT ON schema
-WHEN NOT regexp('^[A-Za-z0-9._-]+$', NEW.name)
-BEGIN SELECT RAISE(ABORT, 'a name may use only letters, digits, ".", "_" and "-"'); END;
+WHEN NOT regexp('^[0-9A-Za-z_]+$', NEW.name)
+BEGIN SELECT RAISE(ABORT, 'a name may use only letters, digits and "_"'); END;
 
 CREATE TRIGGER schema_rename_valid BEFORE UPDATE OF name ON schema
-WHEN NOT regexp('^[A-Za-z0-9._-]+$', NEW.name)
-BEGIN SELECT RAISE(ABORT, 'a name may use only letters, digits, ".", "_" and "-"'); END;
+WHEN NOT regexp('^[0-9A-Za-z_]+$', NEW.name)
+BEGIN SELECT RAISE(ABORT, 'a name may use only letters, digits and "_"'); END;
 
 -- The fixed item types (basic types and TimeIntervalItemType) are known by name
 CREATE TRIGGER fixed_item_type_kind BEFORE INSERT ON schema

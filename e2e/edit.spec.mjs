@@ -109,7 +109,7 @@ test("remove the member", async () => {
   // the Remove beside Mass: members are sorted, so find the row by its name cell index
   const names = await page.locator("text=/^(AlternativeIdentifiers|Mass)$/").allTextContents();
   await page.evaluate(() => {
-    const cells = [...document.querySelectorAll("div")].filter(d => d.textContent === "Mass" && d.children.length === 0);
+    const cells = [...document.querySelectorAll("#members-rows .member-ref")].filter(d => d.textContent === "Mass");
     const top = cells[0].getBoundingClientRect().top;
     const remove = [...document.querySelectorAll("div")].find(d => d.textContent === "Remove" && d.children.length === 0 && Math.abs(d.getBoundingClientRect().top - top) < 6);
     remove.click();

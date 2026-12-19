@@ -279,6 +279,14 @@ SELECT s.name, j.field || ' ' || j.const
 FROM judged j JOIN schema s ON s.id = j.x JOIN schema o ON o.id = j.owner
 WHERE j.problem IS NOT NULL;
 
+-- check: name_characters hard
+-- An opened file may hold names the triggers would refuse: the taxonomy's validator allows
+-- only 0-9, A-Z, a-z and _ (its no-special-characters rule)
+SELECT s.name, 'uses characters other than letters, digits and "_"',
+       'would use characters other than letters, digits and "_"'
+FROM schema s JOIN temp.check_scope k ON k.id = s.id
+WHERE NOT regexp('^[0-9A-Za-z_]+$', s.name);
+
 -- check: oneof_objects soft
 -- No object requires a member, so a value that matches one of two objects matches the
 -- other too, and oneOf, which wants exactly one, fails for every value
@@ -302,3 +310,10 @@ WHERE s.kind IN ('element', 'item_type')
 SELECT s.name, 'has no description'
 FROM schema s JOIN temp.check_scope k ON k.id = s.id
 WHERE s.description = '';
+
+-- check: name_case soft
+-- The taxonomy's validator warns of a name that is not upper camel case with all-caps
+-- acronyms (its upper-camel-case-with-all-caps-acronyms rule), with the same pattern
+SELECT s.name, 'is not upper camel case: it should start with a capital letter or a digit'
+FROM schema s JOIN temp.check_scope k ON k.id = s.id
+WHERE NOT regexp('^[0-9A-Z][a-z0-9_]*([A-Z]+[a-z0-9_]*)*$', s.name);

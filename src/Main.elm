@@ -144,6 +144,7 @@ type Purpose
     | PListCount
     | PListPage
     | PListRefresh
+    | PListMembers String String
     | PSummary
     | PHeader
     | PReferences
@@ -360,6 +361,15 @@ type alias ListState =
     }
 
 
+{-| The list's open objects and arrays, by path from a row of the list, and the members of
+those of the workspace db that have loaded. Edits reload the members of the open ones. -}
+type alias ListTree =
+    { db : String
+    , members : Dict String (List T.ListRow)
+    , open : Set (List String)
+    }
+
+
 type alias Detail =
     { header : Maybe T.Header
     , missing : Bool
@@ -428,6 +438,7 @@ type alias Model =
     , completionIndex : Int
     , trail : List Crumb
     , list : ListState
+    , listTree : ListTree
     , detail : Detail
     , summary : Maybe Summary
     , usedBy : UsedByState
@@ -510,6 +521,7 @@ init flags url key =
         , completionIndex = 0
         , trail = []
         , list = emptyList
+        , listTree = { db = "", members = Dict.empty, open = Set.empty }
         , detail = emptyDetail
         , summary = Nothing
         , usedBy = emptyUsedBy
@@ -1225,9 +1237,38 @@ refresh model =
                                 query PSummary db summarySql [] m
                     )
                 |> andThen (loadTab db p)
+                |> andThen (reloadListMembers db)
 
         _ ->
             ( model, Cmd.none )
+
+
+{-| After an edit, the members of the list's open objects and arrays load again; the old
+ones stay on screen until they arrive -}
+reloadListMembers : String -> Model -> ( Model, Cmd Msg )
+reloadListMembers db model =
+    if model.listTree.db /= db then
+        ( model, Cmd.none )
+
+    else
+        model.listTree.open
+            |> Set.toList
+            |> List.filterMap (List.reverse >> List.head)
+            |> Set.fromList
+            |> Set.foldl
+                (\name -> andThen (query (PListMembers db name) db T.membersSql [ E.string name ]))
+                ( dropPending
+                    (\x ->
+                        case x of
+                            PListMembers d _ ->
+                                d == db
+
+                            _ ->
+                                False
+                    )
+                    model
+                , Cmd.none
+                )
 
 
 known : String -> Model -> Search.Known
@@ -1482,14 +1523,24 @@ searchUpdated box model =
             (\m2 ->
                 case ( Search.completion (Search.currentWord box.input), currentDb m2 ) of
                     ( Search.Offer found, _ ) ->
-                        ( { m2 | completions = found }, Cmd.none )
+                        ( { m2 | completions = Search.withoutPresent box.pills found }, Cmd.none )
 
                     ( Search.Names prefix text, Just db ) ->
                         query (PSuggest (ForSearch prefix)) db T.namesSql [ Search.like text, Search.likePrefix text ] m2
 
                     _ ->
-                        ( { m2 | completions = [] }, Cmd.none )
+                        ( { m2 | completions = blankOffer box }, Cmd.none )
             )
+
+
+{-| An empty search box offers the filters, but those its pills already use -}
+blankOffer : Search.Box -> List ( String, String )
+blankOffer box =
+    if String.trim box.input == "" then
+        Search.offerable box.pills
+
+    else
+        []
 
 
 {-| The completions that still fit the word being typed: an answer for an earlier word
@@ -1500,7 +1551,11 @@ visibleCompletions model =
         word =
             String.toLower (Search.currentWord model.searchBox.input)
     in
-    if word == "" then
+    if String.trim model.searchBox.input == "" then
+        -- the filters an empty box offers (blankOffer)
+        model.completions
+
+    else if word == "" then
         []
 
     else
@@ -1821,6 +1876,8 @@ type Msg
     | GoCrumb Int
     | SetTab Tab
     | ToggleUsers String
+    | ToggleListMembers (List String)
+    | SearchFocused
     | OpenLevel
     | OpenExampleAt (List String)
     | DeliverDefinition String
@@ -2320,6 +2377,9 @@ update msg model =
         RemovePill i ->
             searchUpdated (Search.remove i model.searchBox) model
 
+        SearchFocused ->
+            ( { model | completions = blankOffer model.searchBox, completionIndex = 0 }, Cmd.none )
+
         CloseCompletions ->
             ( { model | completions = [] } |> dropPending isSearchSuggest, Cmd.none )
 
@@ -2364,6 +2424,37 @@ update msg model =
 
         SetTab tab ->
             setParams False (\p -> { p | tab = tab }) model
+
+        ToggleListMembers path ->
+            case currentDb model of
+                Just db ->
+                    let
+                        tree =
+                            if model.listTree.db == db then
+                                model.listTree
+
+                            else
+                                { db = db, members = Dict.empty, open = Set.empty }
+
+                        name =
+                            List.reverse path |> List.head |> Maybe.withDefault ""
+                    in
+                    if Set.member path tree.open then
+                        ( { model | listTree = { tree | open = Set.remove path tree.open } }, Cmd.none )
+
+                    else
+                        let
+                            opened =
+                                { model | listTree = { tree | open = Set.insert path tree.open } }
+                        in
+                        if Dict.member name tree.members then
+                            ( opened, Cmd.none )
+
+                        else
+                            query (PListMembers db name) db T.membersSql [ E.string name ] opened
+
+                Nothing ->
+                    ( model, Cmd.none )
 
         ToggleUsers name ->
             let
@@ -2606,7 +2697,7 @@ update msg model =
                             String.trim form.pattern
                     in
                     if form.format == Nothing && pattern == "" then
-                        ( { model | constraintForm = Just { form | error = Just "Choose a format or enter a pattern." } }, Cmd.none )
+                        ( { model | constraintForm = Just { form | error = Just "Enter a pattern, or choose date or date-time." } }, Cmd.none )
 
                     else
                         applyEdit AfterConstraint
@@ -3205,6 +3296,7 @@ refreshList model =
             ( dropPending (\x -> x == PListPage || x == PListCount || x == PListRefresh) model, Cmd.none )
                 |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
                 |> andThen (query PListRefresh db (T.pageSql compiled.where_ (max T.pageSize (List.length list.rows))) (compiled.params ++ [ E.string "" ]))
+                |> andThen (reloadListMembers db)
 
         _ ->
             ( model, Cmd.none )
@@ -3805,6 +3897,17 @@ respond purpose tag value model =
                         model.detail
                 in
                 ( { model | detail = { detail | options = rowsOf T.optionDecoder value } }, Cmd.none )
+
+            PListMembers db name ->
+                let
+                    tree =
+                        model.listTree
+                in
+                if tree.db == db then
+                    ( { model | listTree = { tree | members = Dict.insert name (rowsOf T.listRowDecoder value) tree.members } }, Cmd.none )
+
+                else
+                    ( model, Cmd.none )
 
             PUsers name ->
                 let
@@ -4757,6 +4860,7 @@ searchBox model =
                 , htmlAttribute keys
                 , htmlAttribute (Html.Attributes.attribute "autocomplete" "off")
                 , Events.onLoseFocus CloseCompletions
+                , Events.onFocus SearchFocused
                 ]
                 { onChange = SearchChanged
                 , text = box.input
@@ -4842,7 +4946,7 @@ leftPanel model ws p =
                     )
                 )
             ]
-            (List.map (listRow ws p) model.list.rows
+            (List.concatMap (listRows model ws p []) model.list.rows
                 ++ [ -- not while new rows are about to replace the ones shown
                      if model.list.loading && (List.isEmpty model.list.rows || List.member PListPage (Dict.values model.pending)) && not (model.list.replacing && not (List.isEmpty model.list.rows)) then
                         el [ padding 12, Font.color grey ] (text "Loading…")
@@ -4891,8 +4995,52 @@ kindTitle kind =
     htmlAttribute (Html.Attributes.title (kindLabel kind))
 
 
-listRow : Workspace -> Params -> T.ListRow -> Element Msg
-listRow ws p r =
+{-| A row of the list, and under an open object or array the rows of its members, indented
+a step for each level. The path is the row's and its open ancestors' names from the top. -}
+listRows : Model -> Workspace -> Params -> List String -> T.ListRow -> List (Element Msg)
+listRows model ws p parents r =
+    let
+        path =
+            parents ++ [ r.name ]
+
+        tree =
+            model.listTree
+
+        expandable =
+            r.kind == "object" || r.kind == "array"
+
+        open =
+            expandable && Just tree.db == currentDb model && Set.member path tree.open
+
+        members =
+            if open then
+                case Dict.get r.name tree.members of
+                    Just [] ->
+                        [ el [ paddingEach { left = 12 + 16 * List.length path + 20, right = 12, top = 4, bottom = 4 }, Font.size 12, Font.color grey ]
+                            (text
+                                (if r.kind == "array" then
+                                    "no items"
+
+                                 else
+                                    "no members"
+                                )
+                            )
+                        ]
+
+                    Just rows ->
+                        List.concatMap (listRows model ws p path) rows
+
+                    Nothing ->
+                        [ el [ paddingEach { left = 12 + 16 * List.length path + 20, right = 12, top = 4, bottom = 4 }, Font.size 12, Font.color grey ] (text "Loading…") ]
+
+            else
+                []
+    in
+    listRow ws p (List.length parents) expandable open path r :: members
+
+
+listRow : Workspace -> Params -> Int -> Bool -> Bool -> List String -> T.ListRow -> Element Msg
+listRow ws p depth expandable open path r =
     let
         selected =
             p.selected == Just r.name
@@ -4905,7 +5053,7 @@ listRow ws p r =
     in
     row
         [ width fill
-        , paddingXY 12 4
+        , paddingEach { left = 12 + 16 * depth, right = 12, top = 4, bottom = 4 }
         , spacing 8
         , pointer
         , Events.onClick (Select r.name)
@@ -4917,7 +5065,36 @@ listRow ws p r =
             )
         , mouseOver [ Background.color wash ]
         ]
-        [ el
+        [ -- the disclosure toggles the members without selecting the row
+          if expandable then
+            el
+                [ width (px 12)
+                , Font.color grey
+                , Font.size 12
+                , mouseOver [ Font.color ink ]
+                , htmlAttribute (Html.Events.stopPropagationOn "click" (D.succeed ( ToggleListMembers path, True )))
+                , htmlAttribute
+                    (Html.Attributes.title
+                        (if open then
+                            "Hide its " ++ membersWord r.kind
+
+                         else
+                            "Show its " ++ membersWord r.kind
+                        )
+                    )
+                ]
+                (text
+                    (if open then
+                        "▾"
+
+                     else
+                        "▸"
+                    )
+                )
+
+          else
+            el [ width (px 12) ] none
+        , el
             -- clip cuts at the text's line box, so the padding inside it keeps descenders (g, y)
             ([ width fill, clip, paddingXY 0 4 ]
                 ++ (if r.deprecated then
@@ -4927,7 +5104,7 @@ listRow ws p r =
                         []
                    )
             )
-            (text r.name)
+            (nameWithKind r.name r.kind)
         , if List.member r.name ws.changed then
             el [ Font.color orange, Font.size 12, htmlAttribute (Html.Attributes.title "changed") ] (text "●")
 
@@ -4941,6 +5118,42 @@ listRow ws p r =
         , -- the kind, quiet and right-aligned, so the names lead (design doc, Visual design)
           el [ width (px 32) ] (el [ alignRight ] (kindTag r.kind))
         ]
+
+
+membersWord : String -> String
+membersWord kind =
+    if kind == "array" then
+        "items"
+
+    else
+        "members"
+
+
+{-| What an object or array name ends with where schemas are listed: {} for an object, [] for
+an array, as in JSON -}
+kindSuffix : String -> String
+kindSuffix kind =
+    case kind of
+        "object" ->
+            "{}"
+
+        "array" ->
+            "[]"
+
+        _ ->
+            ""
+
+
+{-| A schema's name with its kind's suffix, the suffix grey -}
+nameWithKind : String -> String -> Element msg
+nameWithKind name kind =
+    case kindSuffix kind of
+        "" ->
+            text name
+
+        suffix ->
+            -- one run of text, so it clips and copies as one name
+            html (Html.span [] [ Html.span [] [ Html.text name ], Html.span [ Html.Attributes.style "color" (cssColor grey) ] [ Html.text suffix ] ])
 
 
 shortKind : String -> String
@@ -5139,6 +5352,12 @@ ruleInOverview rule =
 
         "unused" ->
             ( "Used by nothing", Just "unused", [ "element", "item_type" ] )
+
+        "name_case" ->
+            ( "Not upper camel case", Nothing, List.map Tuple.first overviewKinds )
+
+        "name_characters" ->
+            ( "Name has other characters", Nothing, List.map Tuple.first overviewKinds )
 
         _ ->
             ( String.replace "_" " " rule |> (\r -> String.toUpper (String.left 1 r) ++ String.dropLeft 1 r), Nothing, List.map Tuple.first overviewKinds )
@@ -5918,16 +6137,8 @@ details model header =
                     parents =
                         own "allOf" ++ inherited "allOf"
 
-                    -- reading, a parent whose members head a "From" group is shown there
-                    grouped =
-                        List.map .via (inherited "properties")
-
                     shown =
-                        if model.editing then
-                            parents
-
-                        else
-                            List.filter (\r -> not (List.member r.name grouped)) parents
+                        parents
                   in
                   if List.isEmpty shown then
                     if model.editing then
@@ -5940,7 +6151,7 @@ details model header =
                     section "All of" [ refList shown, adder model header AllOf "Inherit from an object" ]
                 , column [ width fill, spacing 8, htmlAttribute (Html.Attributes.style "flex" "0 1 auto"), minHeightZero ]
                     [ countedHeading "Members" (List.length (own "properties" ++ inherited "properties"))
-                    , membersTable model header (adder model header Properties "Add a member") (List.sortBy .name (own "properties" ++ inherited "properties"))
+                    , membersTable model header (adder model header Properties "Add a member") (own "properties" ++ inherited "properties")
                     ]
                 , variantsSection model header (own "oneOf" ++ own "anyOf") (inherited "oneOf" ++ inherited "anyOf") refList
                 ]
@@ -5987,72 +6198,118 @@ details model header =
         )
 
 
-{-| An object's members, one line each: the name links and reads as text until hovered; the
-value says what a document holds there ("string · 11 unit options", "array of Warranty"). Its
-own come first, with the adder under them; then those it inherits, a group per object they
-come from, whose heading links to where they are edited. The groups share their columns, so they line up. -}
+{-| An object's members, one line each, its own and those it inherits together: elements,
+then objects, then arrays, each by name. The name links and reads as text until hovered,
+with {} after an object's and [] after an array's; an inherited member names the object it
+comes from in grey. The value says what a document holds there ("string · 11 unit options",
+"array of Warranty"). In Edit mode its own have a remove action, and the adder is last. -}
 membersTable : Model -> T.Header -> Element Msg -> List T.Reference -> Element Msg
 membersTable model header addMember members =
     let
         name =
             header.name
 
-        ( own, inherited ) =
-            List.partition (\r -> r.via == name) members
+        ordered =
+            List.sortBy (\r -> ( kindOrder r.kind, r.name )) members
 
-        parents =
-            inherited |> List.map .via |> Set.fromList |> Set.toList
+        -- the name gives way to "from …", cut with an ellipsis, whole on hover
+        nameCell r =
+            el [ width fill, htmlAttribute (Html.Attributes.style "min-width" "0"), htmlAttribute (Html.Attributes.title (r.name ++ kindSuffix r.kind)) ]
+                (html
+                    (Html.div [ Html.Attributes.style "display" "flex", Html.Attributes.style "gap" "8px", Html.Attributes.style "align-items" "baseline", Html.Attributes.style "line-height" "1.4" ]
+                        (Html.span
+                            [ Html.Attributes.class "member-ref"
+                            , Html.Attributes.style "cursor" "pointer"
+                            , Html.Attributes.style "white-space" "nowrap"
+                            , Html.Attributes.style "overflow" "hidden"
+                            , Html.Attributes.style "text-overflow" "ellipsis"
+                            , Html.Attributes.style "min-width" "0"
+                            , Html.Events.onClick (Drill ("in:" ++ name) r.name)
+                            ]
+                            (Html.span [] [ Html.text r.name ]
+                                :: (if kindSuffix r.kind == "" then
+                                        []
 
-        columns action =
-                ([ RuledColumn (fillPortion 4)
-                    "Name"
-                    (\r -> el [ width fill, pointer, mouseOver [ Font.color linkBlue ], Events.onClick (Drill ("in:" ++ name) r.name), htmlAttribute (Html.Attributes.style "min-width" "0") ] (oneLine [] r.name))
-                 , RuledColumn (fillPortion 3) "Value" (memberValue name)
-                 , RuledColumn (fillPortion 5) "Description" (\r -> oneLine [ Font.color grey ] (firstLineWhole r.description))
-                 ]
-                    ++ (if model.editing then
-                            [ RuledColumn (px 110) "" action ]
+                                    else
+                                        [ Html.span [ Html.Attributes.style "color" (cssColor grey) ] [ Html.text (kindSuffix r.kind) ] ]
+                                   )
+                            )
+                            :: (if r.via /= name then
+                                    [ Html.span [ Html.Attributes.style "flex" "none", Html.Attributes.style "font-size" "12px", Html.Attributes.style "color" (cssColor grey) ]
+                                        [ Html.text "from "
+                                        , Html.span
+                                            [ Html.Attributes.style "cursor" "pointer"
+                                            , Html.Attributes.style "color" (cssColor linkBlue)
+                                            , Html.Events.onClick (Drill ("in:" ++ name) r.via)
+                                            ]
+                                            [ Html.text r.via ]
+                                        ]
+                                    ]
 
-                        else
-                            []
-                       )
+                                else
+                                    []
+                               )
+                        )
+                    )
                 )
 
-        group parent =
-            let
-                rows =
-                    List.filter (\r -> r.via == parent) inherited
-            in
-            column [ width fill, spacing 6 ]
-                [ row [ spacing 8, Font.size 14 ]
-                    [ el [ Font.color grey ] (text "From")
-                    , schemaLink ("in:" ++ name) parent
-                    , el [ Font.color grey ] (text (String.fromInt (List.length rows)))
-                    ]
-                , ruledRows (columns (\_ -> none)) rows
-                ]
+        columns =
+            [ RuledColumn (fillPortion 4) "Name" nameCell
+            , RuledColumn (fillPortion 3) "Value" (memberValue name)
+            , RuledColumn (fillPortion 5) "Description" (\r -> oneLine [ Font.color grey ] (firstLineWhole r.description))
+            ]
+                ++ (if model.editing then
+                        [ RuledColumn (px 110)
+                            ""
+                            (\r ->
+                                if r.via == name then
+                                    referenceAction header r
+
+                                else
+                                    none
+                            )
+                        ]
+
+                    else
+                        []
+                   )
     in
     -- the header stays; the rows scroll under it, so the table fits the window
     column [ width fill, htmlAttribute (Html.Attributes.style "flex" "0 1 auto"), minHeightZero ]
-        [ ruledHeader (columns (\_ -> none))
+        [ ruledHeader columns
         , column
             [ width fill
-            , spacing 24
+            , spacing 8
             , paddingEach { top = 0, bottom = 12, left = 0, right = 0 }
             , htmlAttribute (Html.Attributes.id "members-rows")
             , htmlAttribute (Html.Attributes.style "overflow-y" "auto")
             , htmlAttribute (Html.Attributes.style "flex" "0 1 auto")
             , minHeightZero
             ]
-            ((if List.isEmpty own then
-                addMember
+            (if List.isEmpty ordered then
+                [ addMember ]
 
-              else
-                column [ width fill, spacing 8 ] [ ruledRows (columns (referenceAction header)) own, addMember ]
-             )
-                :: List.map group parents
+             else
+                [ ruledRows columns ordered, addMember ]
             )
         ]
+
+
+{-| Elements, then objects, then arrays: how members are ordered wherever they are listed -}
+kindOrder : String -> Int
+kindOrder kind =
+    case kind of
+        "element" ->
+            0
+
+        "object" ->
+            1
+
+        "array" ->
+            2
+
+        _ ->
+            3
 
 
 {-| A member's value on one line: an element's in ink; the kind words of the others in grey,
@@ -6121,11 +6378,11 @@ optionEditor model name field jsonType =
     column [ width fill, spacing 12 ]
         [ -- under the primitive's heading and its Format, the table needs no title
           if List.isEmpty own then
-            el [ Font.color grey, Font.size 12 ] (text "No options of its own yet.")
+            el [ Font.color grey, Font.size 12 ] (text "No enumeration values of its own yet.")
 
           else
             ruledTable
-                [ RuledColumn (px (codeWidth own)) "Code" (\o -> mono (T.showConst o.const))
+                [ RuledColumn (px (codeWidth own)) "Value" (\o -> mono (T.showConst o.const))
                 , RuledColumn (fillPortion 2) "Title" (\o -> cellField model "Title" (FOptionTitle field o.const))
                 , RuledColumn (fillPortion 3) "Description" (\o -> cellField model "Description" (FOptionDescription field o.const))
                 , RuledColumn (fillPortion 2) "Constraints" (optionConstraints name field (constrainable model field))
@@ -6152,7 +6409,7 @@ optionEditor model name field jsonType =
                         List.filter (\o -> not (List.member o.const ownConsts)) opts
                 in
                 column [ spacing 6, width fill ]
-                    [ el [ Font.color grey, Font.size 12 ] (text ("Add from " ++ source ++ ", the narrowest set it inherits:"))
+                    [ el [ Font.color grey, Font.size 12 ] (text ("Add from " ++ source ++ ", the narrowest enumeration it inherits:"))
                     , wrappedRow [ spacing 6 ]
                         (List.map
                             (\o ->
@@ -6227,7 +6484,7 @@ constraintFormView model form =
     column [ width fill, spacing 12, padding 12, Border.width 1, Border.color line, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New constraint") ]
         [ paragraph [ Font.size 14 ] [ text ("When " ++ form.field ++ " is " ++ T.showConst form.const ++ ", require") ]
         , smallRadio "Primitive" form.prop (List.map (\p -> ( p, p )) candidates) (\p -> ConstraintFormChanged { form | prop = p })
-        , smallRadio "Format" (Maybe.withDefault "" form.format) formatChoices (\f -> ConstraintFormChanged { form | format = nonEmpty f })
+        , smallRadio "Validation" (Maybe.withDefault "" form.format) formatChoices (\f -> ConstraintFormChanged { form | format = nonEmpty f })
         , if form.format == Nothing then
             Input.text [ paddingXY 8 6, Font.family [ Font.monospace ], onKey "Enter" SubmitConstraint ]
                 { onChange = \t -> ConstraintFormChanged { form | pattern = t }
@@ -6245,7 +6502,7 @@ constraintFormView model form =
 
 formatChoices : List ( String, String )
 formatChoices =
-    [ ( "", "none" ), ( "date", "date" ), ( "date-time", "date-time" ) ]
+    [ ( "", "pattern" ), ( "date", "date" ), ( "date-time", "date-time" ) ]
 
 
 nonEmpty : String -> Maybe String
@@ -6442,7 +6699,7 @@ primitiveEditor model name =
                     optionEditor model name p.prop p.jsonType
 
                   else
-                    actionLink linkBlue (ChooseFormat p.prop True Nothing) "+ Options"
+                    actionLink linkBlue (ChooseFormat p.prop True Nothing) "+ Enumeration"
                 ]
     in
     column [ width fill, spacing 6 ]
@@ -6519,7 +6776,7 @@ formatEditor model name p =
                 [ ( "pattern", "any" ) ]
             )
                 ++ (if enumerable p.prop then
-                        [ ( "options", "options" ) ]
+                        [ ( "options", "enumeration" ) ]
 
                     else
                         []
@@ -6561,7 +6818,7 @@ formatEditor model name p =
     else
         column [ width fill, spacing 8 ]
             [ -- options fix the format until they are removed
-              smallRadioWith "Format" selected choices (\f -> f /= "options" && not (List.isEmpty options)) choose
+              smallRadioWith "Validation" selected choices (\f -> f /= "options" && not (List.isEmpty options)) choose
             , if selected == "pattern" && isString then
                 el [ width (fill |> maximum 480) ] (textField model False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
 
@@ -6570,10 +6827,10 @@ formatEditor model name p =
             , if selected == "options" then
                 column [ width fill, spacing 6 ]
                     [ if not (List.isEmpty ownOptions) then
-                        el [ Font.color grey, Font.size 12 ] (text "Remove its options to choose another format.")
+                        el [ Font.color grey, Font.size 12 ] (text "Remove its enumeration values to choose another validation.")
 
                       else if not (List.isEmpty options) then
-                        el [ Font.color grey, Font.size 12 ] (text "Its options come from the item types it composes, so the format stays options.")
+                        el [ Font.color grey, Font.size 12 ] (text "Its enumeration comes from the item types it composes, so the validation stays enumeration.")
 
                       else
                         none
@@ -7099,7 +7356,7 @@ optionsTable header ( field, opts ) =
             List.head opts |> Maybe.map .source |> Maybe.withDefault ""
 
         columns =
-            [ RuledColumn (px (codeWidth opts)) "Code" (\o -> mono (T.showConst o.const)) ]
+            [ RuledColumn (px (codeWidth opts)) "Value" (\o -> mono (T.showConst o.const)) ]
                 ++ [ RuledColumn (fillPortion 3) "Title" (\o -> oneLine [] o.title) ]
                 ++ (if List.any (\o -> o.description /= "") opts then
                         [ RuledColumn (fillPortion 5) "Description" (\o -> oneLine [ Font.color grey ] (firstLineWhole o.description)) ]
@@ -7290,7 +7547,7 @@ exampleView model name =
         [ wrappedRow [ spacing 12 ]
             [ -- where the OpenAPI tab has it
               button [] (Deliver "download") "Download"
-            , button [] Shuffle "Shuffle"
+            , button [] Shuffle "Regenerate"
             , if Dict.isEmpty example.collapsed then
                 none
 
