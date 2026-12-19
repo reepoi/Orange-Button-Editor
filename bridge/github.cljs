@@ -1,8 +1,8 @@
 (ns github
   "GitHub, through its REST API, which accepts requests from any origin (design doc, GitHub
   integration). The token is a pasted personal access token for now; sign-in through the
-  token-exchange function comes later. It is kept here, in memory only, and never reaches
-  Elm: a reload signs out.")
+  token-exchange function comes later. It is kept here and in the tab's sessionStorage, so a
+  reload stays signed in and closing the tab signs out. It never reaches Elm.")
 
 (def taxonomy-repo
   "owner/name of the taxonomy repository: where main is opened from, pull requests are listed
@@ -17,9 +17,28 @@
   "The files a branch is opened from, in order: the YAML, else the JSON it was converted from"
   ["Master-OB-OpenAPI.yaml" "Master-OB-OpenAPI.json"])
 
-(def ^:private session #js {:token nil :login nil})
+(def ^:private stored
+  "Where the session is kept across reloads: this tab's sessionStorage, which closing the tab clears"
+  "ob-editor.github")
+
+(def ^:private session
+  (or (try (when-let [s (js/sessionStorage.getItem stored)]
+             (let [s (js/JSON.parse s)] (when (.-token s) s)))
+           (catch :default _ nil))
+      #js {:token nil :login nil :name nil}))
+
+(defn- keep! []
+  (try (if (.-token session)
+         (js/sessionStorage.setItem stored (js/JSON.stringify session))
+         (js/sessionStorage.removeItem stored))
+       (catch :default _ nil)))
 
 (defn signed-in [] (.-login session))
+
+(defn user
+  "Who is signed in, as Elm takes it at start: kept from before a reload, or nil"
+  []
+  (when (.-login session) #js {:login (.-login session) :name (or (.-name session) "")}))
 
 (defn- needed-permission
   "What a refused call needs, said as GitHub's token settings name it: the fine-grained
@@ -84,6 +103,12 @@
          (aset e "status" (.-status res))
          (throw e))))))
 
+(defn sign-out! []
+  (aset session "token" nil)
+  (aset session "login" nil)
+  (aset session "name" nil)
+  (keep!))
+
 (defn ^:async sign-in!
   "Checks a token by asking whose it is, and keeps it if GitHub accepts it"
   [token]
@@ -91,15 +116,12 @@
   (try
     (let [user (js-await (request "GET" "/user"))]
       (aset session "login" (.-login user))
+      (aset session "name" (or (.-name user) ""))
+      (keep!)
       {:login (.-login user) :name (or (.-name user) "")})
     (catch :default e
-      (aset session "token" nil)
-      (aset session "login" nil)
+      (sign-out!)
       (throw e))))
-
-(defn sign-out! []
-  (aset session "token" nil)
-  (aset session "login" nil))
 
 (defn- sleep [ms] (js/Promise. (fn [resolve] (js/setTimeout resolve ms))))
 

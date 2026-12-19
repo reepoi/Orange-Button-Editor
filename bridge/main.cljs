@@ -7,7 +7,8 @@
 (js/window.addEventListener "beforeunload"
                             (fn [e] (when (bridge/unsaved?) (.preventDefault e))))
 
-(let [app (.init (.-Main Elm) #js {:flags #js {:taxonomyRepo github/taxonomy-repo}})]
+(let [app (.init (.-Main Elm) #js {:flags #js {:taxonomyRepo github/taxonomy-repo
+                                                        :gitHub (github/user)}})]
   (.subscribe (.. app -ports -toBridge)
               (fn [req]
                 (.then (bridge/handle req)

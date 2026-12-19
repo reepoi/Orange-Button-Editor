@@ -421,9 +421,7 @@ test("a link to a pull request pasted into a field opens it", async () => {
 test("without write access the editor makes a fork, saves there, and the pull request comes from it", async () => {
   await page.goto(`/gh/${repo}/tree/main`);
   await page.getByText(/^[0-9]+ schemas$/).waitFor();
-  await page.getByRole("button", { name: "Sign in to GitHub" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.locator("#github-token").press("Enter");
+  // still signed in from before the page load
   await page.locator("#signed-in-as").getByText("@tester").waitFor();
   await page.locator("#schema-list").getByText("ACInput", { exact: true }).click();
   await page.getByRole("button", { name: "Edit" }).click();
@@ -465,12 +463,29 @@ test("Sign out forgets the token", async () => {
   expect(fake.sent).toEqual([]);
 });
 
-test("a reload reopens the branch from its URL, signed out", async () => {
+test("a reload reopens the branch from its URL, still signed out after Sign out", async () => {
   fake.sent = [];
   await page.goto(`/gh/${repo}/tree/main`);
   await page.getByText(`Opened from Master-OB-OpenAPI.json in ${repo} at main (a1b2c3d).`).waitFor();
   await expect(page.getByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
   expect(sent("GET", "/contents/").length).toBe(2);
+  expect(fake.sent.every(s => !s.auth)).toBe(true);
+});
+
+test("a reload keeps the sign-in, and the token goes with GitHub calls", async () => {
+  await page.getByRole("button", { name: "Sign in to GitHub" }).click();
+  await page.locator("#github-token").fill("good-token");
+  await page.locator("#github-token").press("Enter");
+  await page.locator("#signed-in-as").getByText("@tester").waitFor();
+  fake.sent = [];
+  await page.reload();
+  await page.getByText(`Opened from Master-OB-OpenAPI.json in ${repo} at main (a1b2c3d).`).waitFor();
+  await page.locator("#signed-in-as").getByText("@tester").waitFor();
+  expect(sent("GET", "/contents/").every(s => s.auth === "Bearer good-token")).toBe(true);
+  // signing out again, for the steps after
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
 });
 
 test("the start screen suggests owners, their forks and branches, and opens what is chosen", async () => {

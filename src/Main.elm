@@ -550,7 +550,10 @@ init flags url key =
         , optionsChosen = Dict.empty
         , exportMenu = False
         , taxonomyRepo = taxonomyRepoOf flags
-        , gitHub = Nothing
+        , gitHub =
+            -- kept by the bridge across a reload
+            D.decodeValue (D.field "gitHub" (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string))) flags
+                |> Result.toMaybe
         , sourceForm =
             case String.split "/" (taxonomyRepoOf flags) of
                 [ owner, repo ] ->
