@@ -5073,7 +5073,9 @@ listRow ws p depth expandable open path r =
             el
                 [ width (px 12)
                 , Font.color grey
-                , Font.size 12
+                , -- the marks font's small triangles, at the size where they read as arrows
+                  Font.size 16
+                , htmlAttribute (Html.Attributes.style "line-height" "1")
                 , mouseOver [ Font.color ink ]
                 , htmlAttribute (Html.Events.stopPropagationOn "click" (D.succeed ( ToggleListMembers path, True )))
                 , htmlAttribute
@@ -5086,12 +5088,14 @@ listRow ws p depth expandable open path r =
                         )
                     )
                 ]
-                (text
-                    (if open then
-                        "▾"
+                (el [ htmlAttribute (Html.Attributes.class "marks") ]
+                    (text
+                        (if open then
+                            "▾"
 
-                     else
-                        "▸"
+                         else
+                            "▸"
+                        )
                     )
                 )
 
@@ -5147,6 +5151,17 @@ kindSuffix kind =
             ""
 
 
+{-| A kind's suffix in grey, a little apart from the name, in the marks font (index.html),
+whose braces and brackets are full width and spaced ("{ }") in every browser -}
+suffixHtml : String -> List (Html.Html msg)
+suffixHtml suffix =
+    if suffix == "" then
+        []
+
+    else
+        [ Html.span [ Html.Attributes.class "marks", Html.Attributes.style "color" (cssColor grey), Html.Attributes.style "margin-left" "0.2em" ] [ Html.text suffix ] ]
+
+
 {-| A schema's name with its kind's suffix, the suffix grey -}
 nameWithKind : String -> String -> Element msg
 nameWithKind name kind =
@@ -5156,7 +5171,7 @@ nameWithKind name kind =
 
         suffix ->
             -- one run of text, so it clips and copies as one name
-            html (Html.span [] [ Html.span [] [ Html.text name ], Html.span [ Html.Attributes.style "color" (cssColor grey) ] [ Html.text suffix ] ])
+            html (Html.span [] (Html.span [] [ Html.text name ] :: suffixHtml suffix))
 
 
 shortKind : String -> String
@@ -6234,7 +6249,7 @@ membersTable model header addMember members =
                                         []
 
                                     else
-                                        [ Html.span [ Html.Attributes.style "color" (cssColor grey) ] [ Html.text (kindSuffix r.kind) ] ]
+                                        suffixHtml (kindSuffix r.kind)
                                    )
                             )
                             :: (if r.via /= name then
@@ -6388,7 +6403,7 @@ optionEditor model name field jsonType =
                 [ RuledColumn (px (codeWidth own)) "Value" (\o -> mono (T.showConst o.const))
                 , RuledColumn (fillPortion 2) "Title" (\o -> cellField model "Title" (FOptionTitle field o.const))
                 , RuledColumn (fillPortion 3) "Description" (\o -> cellField model "Description" (FOptionDescription field o.const))
-                , RuledColumn (fillPortion 2) "Constraints" (optionConstraints name field (constrainable model field))
+                , RuledColumn (fillPortion 2) "Validation" (optionConstraints name field (constrainable model field))
                 , RuledColumn (px 70) "" (\o -> rowAction red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
                 ]
                 own
@@ -6465,7 +6480,7 @@ optionConstraints name field candidates o =
             o.constraints
             ++ (case free of
                     first :: _ ->
-                        [ actionLink linkBlue (OpenConstraint field o.const first) "+ Constraint" ]
+                        [ actionLink linkBlue (OpenConstraint field o.const first) "+ Validation" ]
 
                     [] ->
                         []
@@ -6484,7 +6499,7 @@ constraintFormView model form =
         candidates =
             constrainable model form.field |> List.filter (\p -> not (List.member p constrained))
     in
-    column [ width fill, spacing 12, padding 12, Border.width 1, Border.color line, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New constraint") ]
+    column [ width fill, spacing 12, padding 12, Border.width 1, Border.color line, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New validation") ]
         [ paragraph [ Font.size 14 ] [ text ("When " ++ form.field ++ " is " ++ T.showConst form.const ++ ", require") ]
         , smallRadio "Primitive" form.prop (List.map (\p -> ( p, p )) candidates) (\p -> ConstraintFormChanged { form | prop = p })
         , smallRadio "Validation" (Maybe.withDefault "" form.format) formatChoices (\f -> ConstraintFormChanged { form | format = nonEmpty f })
@@ -6499,7 +6514,7 @@ constraintFormView model form =
           else
             none
         , dialogError form.error
-        , row [ spacing 8 ] [ button [] CancelConstraint "Cancel", primaryButton SubmitConstraint "Add constraint" ]
+        , row [ spacing 8 ] [ button [] CancelConstraint "Cancel", primaryButton SubmitConstraint "Add validation" ]
         ]
 
 
@@ -7376,7 +7391,7 @@ optionsTable header ( field, opts ) =
                             [ RuledColumn (fillPortion 2) prop (\o -> monoLine (List.map constraintText o.constraints |> String.join "; ")) ]
 
                         _ ->
-                            [ RuledColumn (fillPortion 2) "Constraint" (\o -> monoLine (T.showConstraints o.constraints)) ]
+                            [ RuledColumn (fillPortion 2) "Validation" (\o -> monoLine (T.showConstraints o.constraints)) ]
                    )
 
         constrainedProps =

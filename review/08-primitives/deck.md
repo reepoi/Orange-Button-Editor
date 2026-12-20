@@ -102,7 +102,7 @@ pattern of its own, this rule refuses that edit and says why.
 @code src/Main.elm::optionConstraints
 
 Each option lists its constraints, each with Remove. While some primitive is
-still free, "+ Constraint" opens a small form for that option.
+still free, "+ Validation" opens a small form for that option.
 
 @code src/Main.elm::ConstraintForm
 

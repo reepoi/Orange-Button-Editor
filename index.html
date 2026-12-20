@@ -6,6 +6,16 @@
     <link rel="icon" href="/ob.ico" />
     <title>Orange Button Taxonomy Editor</title>
     <style>
+      /* {} [] after object and array names and the list's ▸ ▾ arrows, from a six-glyph subset
+         of DejaVu Sans (public/fonts, licence beside it): the system fonts' versions of these
+         marks are narrow or tiny in some, such as Segoe UI */
+      @font-face {
+        font-family: "OB Marks";
+        src: url("/fonts/dejavu-marks.woff2") format("woff2");
+        unicode-range: U+5B, U+5D, U+7B, U+7D, U+25B8, U+25BE;
+        font-display: block;
+      }
+      .marks { font-family: "OB Marks", system-ui, sans-serif; }
       /* links in the Example and OpenAPI tabs' code (elm-ui's mouseOver cannot underline) */
       .link:hover { text-decoration: underline; }
       /* keyboard focus is ringed; a click is not (text fields show their own focus) */

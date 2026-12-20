@@ -97,14 +97,14 @@ test("add a Unit option", async () => {
   await page.getByText("Digits", { exact: true }).waitFor();
 });
 test("constrain Value when Unit is Digits", async () => {
-  await page.getByText("+ Constraint").click();
-  const form = page.getByLabel("New constraint");
+  await page.getByText("+ Validation").click();
+  const form = page.getByLabel("New validation");
   await form.getByText('When Unit is Digits, require').waitFor();
-  await form.getByRole("button", { name: "Add constraint" }).click();
+  await form.getByRole("button", { name: "Add validation" }).click();
   await form.getByText("Enter a pattern, or choose date or date-time.").waitFor();
   await form.getByLabel("Pattern").fill("^[0-9]+$");
   await shot("p-form");
-  await form.getByRole("button", { name: "Add constraint" }).click();
+  await form.getByRole("button", { name: "Add validation" }).click();
   await page.getByText("Value matches ^[0-9]+$").waitFor();
   await form.waitFor({ state: "detached" });
 });
