@@ -5073,9 +5073,7 @@ listRow ws p depth expandable open path r =
             el
                 [ width (px 12)
                 , Font.color grey
-                , -- the marks font's small triangles, at the size where they read as arrows
-                  Font.size 16
-                , htmlAttribute (Html.Attributes.style "line-height" "1")
+                , Font.size 12
                 , mouseOver [ Font.color ink ]
                 , htmlAttribute (Html.Events.stopPropagationOn "click" (D.succeed ( ToggleListMembers path, True )))
                 , htmlAttribute
@@ -5088,14 +5086,12 @@ listRow ws p depth expandable open path r =
                         )
                     )
                 ]
-                (el [ htmlAttribute (Html.Attributes.class "marks") ]
-                    (text
-                        (if open then
-                            "▾"
+                (text
+                    (if open then
+                        "▾"
 
-                         else
-                            "▸"
-                        )
+                     else
+                        "▸"
                     )
                 )
 
@@ -5151,15 +5147,15 @@ kindSuffix kind =
             ""
 
 
-{-| A kind's suffix in grey, a little apart from the name, in the marks font (index.html),
-whose braces and brackets are full width and spaced ("{ }") in every browser -}
+{-| A kind's suffix in grey, a little apart from the name, in the system monospace fonts
+(.braces in index.html), whose braces and brackets are full width in every OS -}
 suffixHtml : String -> List (Html.Html msg)
 suffixHtml suffix =
     if suffix == "" then
         []
 
     else
-        [ Html.span [ Html.Attributes.class "marks", Html.Attributes.style "color" (cssColor grey), Html.Attributes.style "margin-left" "0.2em" ] [ Html.text suffix ] ]
+        [ Html.span [ Html.Attributes.class "braces", Html.Attributes.style "color" (cssColor grey), Html.Attributes.style "margin-left" "0.2em" ] [ Html.text suffix ] ]
 
 
 {-| A schema's name with its kind's suffix, the suffix grey -}
