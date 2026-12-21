@@ -134,7 +134,7 @@ rows as it had, so it does not jump back to the top.
 A row leads with the name, struck through and grey when deprecated, then an
 orange dot when the schema changed since the file was opened (deck 07) and a
 red `!` when it breaks a hard rule. The kind is a small grey label at the
-row's end (`el`, `obj`, `arr`, `type`), so the names, not the kinds, are what
+row's end, spelled out (`element`, `object`, `array`, `item type`), so the names, not the kinds, are what
 the eye scans. Warnings show only on the schema's own page.
 
 @code src/Main.elm::kindSuffix

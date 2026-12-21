@@ -4985,12 +4985,11 @@ mixedKindTag rows kind =
         kindTag kind
 
 
-{-| A schema's kind where schemas are listed: small, grey and after the name, so the names
-lead; the whole word on hover. Every list of schemas shows it so; the header spells it out
-(design doc, Visual design). -}
+{-| A schema's kind where schemas are listed, spelled out: small, grey and after the name,
+so the names lead. Every list of schemas shows it so (design doc, Visual design). -}
 kindTag : String -> Element msg
 kindTag kind =
-    el [ Font.size 12, Font.color grey, kindTitle kind ] (text (shortKind kind))
+    el [ Font.size 12, Font.color grey ] (text (kindLabel kind))
 
 
 kindTitle : String -> Attribute msg
@@ -5119,7 +5118,7 @@ listRow ws p depth expandable open path r =
           else
             none
         , -- the kind, quiet and right-aligned, so the names lead (design doc, Visual design)
-          el [ width (px 32) ] (el [ alignRight ] (kindTag r.kind))
+          el [ width (px 64) ] (el [ alignRight ] (kindTag r.kind))
         ]
 
 
@@ -5168,25 +5167,6 @@ nameWithKind name kind =
         suffix ->
             -- one run of text, so it clips and copies as one name
             html (Html.span [] (Html.span [] [ Html.text name ] :: suffixHtml suffix))
-
-
-shortKind : String -> String
-shortKind kind =
-    case kind of
-        "element" ->
-            "el"
-
-        "object" ->
-            "obj"
-
-        "array" ->
-            "arr"
-
-        "item_type" ->
-            "type"
-
-        _ ->
-            kind
 
 
 
