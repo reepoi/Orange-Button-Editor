@@ -115,42 +115,42 @@ SELECT s.id, m.key,
 FROM part p JOIN schema s ON s.name = p.name, json_each(p.own, '$.properties') m
 WHERE p.kind = 'item_type';
 
--- Enum options, with title and description NULL where the file leaves them out
-CREATE TEMP TABLE raw_option (schema_id, field, const, title, description, body);
+-- Enumeration constants, with title and description NULL where the file leaves them out
+CREATE TEMP TABLE raw_enum_const (schema_id, field, const, title, description, body);
 
-INSERT INTO temp.raw_option  -- oneOf: [{properties: {Field: {const, ...}, Other: {...}}}]
+INSERT INTO temp.raw_enum_const  -- oneOf: [{properties: {Field: {const, ...}, Other: {...}}}]
 SELECT s.id, f.key, f.value -> '$.const', f.value ->> '$.title', f.value ->> '$.description', o.value
 FROM part p JOIN schema s ON s.name = p.name,
      json_each(p.own, '$.oneOf') o, json_each(o.value, '$.properties') f
 WHERE p.kind = 'item_type' AND f.value -> '$.const' IS NOT NULL;
 
-INSERT INTO temp.raw_option  -- an array property: items.oneOf: [{const, title, description}]
+INSERT INTO temp.raw_enum_const  -- an array property: items.oneOf: [{const, title, description}]
 SELECT s.id, m.key, o.value -> '$.const', o.value ->> '$.title', o.value ->> '$.description', NULL
 FROM part p JOIN schema s ON s.name = p.name,
      json_each(p.own, '$.properties') m, json_each(m.value, '$.items.oneOf') o
 WHERE p.kind = 'item_type';
 
-INSERT INTO enum_option (schema_id, field, const, title, description)
+INSERT INTO enum_const (schema_id, field, const, title, description)
 SELECT schema_id, field, const, coalesce(title, ''), coalesce(description, '')
-FROM temp.raw_option
+FROM temp.raw_enum_const
 WHERE title IS NOT NULL OR description IS NOT NULL;
 
--- An option with neither title nor description takes those of the same option in an
--- ancestor (the 20 bare options in today's file). Ancestors' options are inserted above,
--- because the bare options are all in item types that compose a parent.
-INSERT INTO enum_option (schema_id, field, const, title, description)
+-- An enumeration constant with neither title nor description takes those of the same constant in an
+-- ancestor (the 20 bare enumeration constants in today's file). Ancestors' constants are inserted above,
+-- because the bare enumeration constants are all in item types that compose a parent.
+INSERT INTO enum_const (schema_id, field, const, title, description)
 SELECT o.schema_id, o.field, o.const, coalesce(a.title, ''), coalesce(a.description, '')
-FROM temp.raw_option o
-LEFT JOIN enum_option a ON a.rowid = (
+FROM temp.raw_enum_const o
+LEFT JOIN enum_const a ON a.rowid = (
   SELECT e.rowid FROM lineage l
-  JOIN enum_option e ON e.schema_id = l.ancestor_id AND e.field = o.field AND e.const = o.const
+  JOIN enum_const e ON e.schema_id = l.ancestor_id AND e.field = o.field AND e.const = o.const
   JOIN schema s ON s.id = e.schema_id
   WHERE l.id = o.schema_id AND l.ancestor_id <> o.schema_id
   ORDER BY s.name LIMIT 1)
 WHERE o.title IS NULL AND o.description IS NULL;
 
--- What an option requires of its item type's other properties
-INSERT INTO enum_option_prop (schema_id, field, const, prop, format, pattern)
+-- What an enumeration constant requires of its item type's other properties
+INSERT INTO enum_const_prop (schema_id, field, const, prop, format, pattern)
 SELECT o.schema_id, o.field, o.const, q.key, q.value ->> '$.format', q.value ->> '$.pattern'
-FROM temp.raw_option o, json_each(o.body, '$.properties') q
+FROM temp.raw_enum_const o, json_each(o.body, '$.properties') q
 WHERE o.body IS NOT NULL AND q.key <> o.field;

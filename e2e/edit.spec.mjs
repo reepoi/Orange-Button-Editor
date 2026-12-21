@@ -147,7 +147,7 @@ test("new element is created and selected", async () => {
   await page.getByRole("dialog").getByText("PowerItemType", { exact: true }).click();
   await page.getByRole("button", { name: "Create" }).click();
   await page.waitForURL(/s=TestPower/);
-  await page.getByText("Unit options").first().waitFor({ timeout: 3000 }).catch(() => {});
+  await page.getByText("Unit enumeration").first().waitFor({ timeout: 3000 }).catch(() => {});
   await shot("e-new-element");
 });
 test("new item type narrows inherited units by picking", async () => {
@@ -163,9 +163,9 @@ test("new item type narrows inherited units by picking", async () => {
   await page.getByText("kW", { exact: true }).waitFor();
   await page.getByRole("button", { name: "+ W", exact: true }).click();
   await page.getByText("W", { exact: true }).waitFor();
-  await shot("e-options");
+  await shot("e-enumeration");
 });
-test("retitle an option in place", async () => {
+test("retitle an enumeration constant in place", async () => {
   const title = page.locator("input").filter({ hasNot: page.locator("xx") }).nth(3);
   const inputs = page.getByRole("textbox");
   const values = await inputs.evaluateAll(es => es.map(e => e.value));

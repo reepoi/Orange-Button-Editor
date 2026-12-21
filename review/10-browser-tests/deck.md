@@ -27,7 +27,7 @@ Steps find controls by role and label: the dialog is `getByRole("dialog")`,
 the picker's input is labelled "Schema", the pills' close buttons are
 "Remove kind:element". When a test could not find something this way, that
 was usually an accessibility gap in the app, fixed there (the dialog role,
-the per-field option labels). One exception: the list's scroll container has
+the per-field enumeration constant labels). One exception: the list's scroll container has
 no role, so `browse` finds it by elm-ui's class.
 
 ## Waiting for what is expected {#waiting}
@@ -49,7 +49,7 @@ The search box's value is polled until it matches.
 @code e2e/edit.spec.mjs:54-104
 
 Two steps in `edit` still sleep 300 ms before reading: here, for the picker's
-suggestions, and before checking a retitled option. They could wait for the
+suggestions, and before checking a retitled enumeration constant. They could wait for the
 text instead.
 
 # The stories
@@ -76,7 +76,7 @@ under the log until asked for, and taking back (deck 07).
 
 @code e2e/prims.spec.mjs
 
-`prims`: primitives and option constraints (deck 08).
+`prims`: primitives and enumeration constant constraints (deck 08).
 
 @code e2e/search.spec.mjs
 

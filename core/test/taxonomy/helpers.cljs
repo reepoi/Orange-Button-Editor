@@ -72,8 +72,8 @@
 
 (def intent
   (fc/record #js {:op (fc/constantFrom "create" "rename" "delete" "describe" "tips" "deprecate" "add-ref"
-                                       "remove-ref" "upsert-prop" "remove-prop" "upsert-option"
-                                       "remove-option" "upsert-option-prop" "remove-option-prop")
+                                       "remove-ref" "upsert-prop" "remove-prop" "upsert-enum-const"
+                                       "remove-enum-const" "upsert-enum-const-prop" "remove-enum-const-prop")
                   :a (fc/nat) :b (fc/nat) :c (fc/nat)
                   :text text
                   :flag (fc/boolean)}))
@@ -114,23 +114,23 @@
                                   :pattern (when (and (zero? (mod c 4)) (even? b)) "^[A-Z]*$")}})
       "remove-prop" (when-let [p (pick (rows "SELECT * FROM item_type_property ORDER BY 1, 2") a)]
                       {:tag "RemoveItemTypeProperty" :id (:item_type_id p) :prop (:prop p)})
-      "upsert-option" (when-let [p (pick (rows "SELECT * FROM item_type_property
+      "upsert-enum-const" (when-let [p (pick (rows "SELECT * FROM item_type_property
                                                 WHERE prop IN ('Value', 'Unit') ORDER BY 1, 2") a)]
-                        {:tag "UpsertEnumOption" :id (:item_type_id p)
-                         :option {:field (:prop p)
+                        {:tag "UpsertEnumConst" :id (:item_type_id p)
+                         :constant {:field (:prop p)
                                   :const (case (:json_type p)
                                            "string" (str "C" (mod b 5))
                                            "boolean" flag
                                            (mod b 5))
                                   :title text :description ""}})
-      "remove-option" (when-let [o (pick (rows "SELECT * FROM enum_option ORDER BY 1, 2, 3") a)]
-                        {:tag "RemoveEnumOption" :id (:schema_id o) :field (:field o)
+      "remove-enum-const" (when-let [o (pick (rows "SELECT * FROM enum_const ORDER BY 1, 2, 3") a)]
+                        {:tag "RemoveEnumConst" :id (:schema_id o) :field (:field o)
                          :const (js/JSON.parse (:const o))})
-      "upsert-option-prop" (when-let [o (pick (rows "SELECT * FROM enum_option ORDER BY 1, 2, 3") a)]
-                             {:tag "UpsertEnumOptionProp" :id (:schema_id o) :field (:field o)
+      "upsert-enum-const-prop" (when-let [o (pick (rows "SELECT * FROM enum_const ORDER BY 1, 2, 3") a)]
+                             {:tag "UpsertEnumConstProp" :id (:schema_id o) :field (:field o)
                               :const (js/JSON.parse (:const o))
                               :constraint {:prop (if (= "Value" (:field o)) "Unit" "Value")
                                            :pattern (pick ["^[0-9]+$" "^.*$"] b)}})
-      "remove-option-prop" (when-let [q (pick (rows "SELECT * FROM enum_option_prop ORDER BY 1, 2, 3, 4") a)]
-                             {:tag "RemoveEnumOptionProp" :id (:schema_id q) :field (:field q)
+      "remove-enum-const-prop" (when-let [q (pick (rows "SELECT * FROM enum_const_prop ORDER BY 1, 2, 3, 4") a)]
+                             {:tag "RemoveEnumConstProp" :id (:schema_id q) :field (:field q)
                               :const (js/JSON.parse (:const q)) :prop (:prop q)}))))

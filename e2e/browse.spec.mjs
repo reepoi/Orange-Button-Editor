@@ -208,7 +208,7 @@ test("in the Example tab a click on a closed node opens only that one", async ()
 
 test("an item type's value card", async () => {
   await page.goto("/bundled?s=MassItemType");
-  await page.getByText("Unit options", { exact: false }).first().waitFor();
+  await page.getByText("Unit enumeration", { exact: false }).first().waitFor();
 });
 
 test("drilling adds a breadcrumb, and Back removes it", async () => {

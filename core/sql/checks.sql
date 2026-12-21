@@ -109,37 +109,37 @@ HAVING count(DISTINCT p.format) > 1 OR count(DISTINCT p.pattern) > 1
     OR (count(p.format) > 0 AND count(p.pattern) > 0);
 
 -- check: enum_compatible hard
--- A descendant offers only options its ancestor has, and two unrelated item types in one
--- lineage have nested option sets. The message names an option that does not fit.
+-- A descendant offers only enumeration constants its ancestor has, and two unrelated item types in one
+-- lineage have nested enumerations. The message names a constant that does not fit.
 WITH e AS (
   SELECT DISTINCT l.id, l.ancestor_id AS t, o.field
   FROM temp.affected a
   JOIN lineage l ON l.id = a.id
-  JOIN enum_option o ON o.schema_id = l.ancestor_id),
-x AS (  -- t1 has an option t2 lacks: extra, the first of them
+  JOIN enum_const o ON o.schema_id = l.ancestor_id),
+x AS (  -- t1 has an enumeration constant t2 lacks: extra, the first of them
   SELECT * FROM (
     SELECT DISTINCT p.id, p.field, p.t AS t1, q.t AS t2,
-      (SELECT min(o.const) FROM enum_option o
+      (SELECT min(o.const) FROM enum_const o
        WHERE o.schema_id = p.t AND o.field = p.field
-         AND NOT EXISTS (SELECT 1 FROM enum_option k
+         AND NOT EXISTS (SELECT 1 FROM enum_const k
                          WHERE k.schema_id = q.t AND k.field = o.field AND k.const = o.const)) AS extra
     FROM e p JOIN e q ON q.id = p.id AND q.field = p.field AND q.t <> p.t)
   WHERE extra IS NOT NULL)
 SELECT s.name,
   CASE WHEN EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2)
     THEN CASE WHEN s.id = x.t1 THEN 'offers ' ELSE 'gets from ' || t1.name || ' ' END
-         || x.field || ' option ' || x.extra || ', which ' || t2.name || ' does not offer: '
-         || t1.name || ' builds on ' || t2.name || ', so it can only narrow its options'
+         || x.field || ' enumeration constant ' || x.extra || ', which ' || t2.name || ' does not offer: '
+         || t1.name || ' builds on ' || t2.name || ', so it can only narrow its enumeration'
     ELSE 'cannot compose both ' || t1.name || ' and ' || t2.name || ': their ' || x.field
-         || ' options differ (' || t1.name || ' has ' || x.extra || ', ' || t2.name || ' has '
+         || ' enumerations differ (' || t1.name || ' has ' || x.extra || ', ' || t2.name || ' has '
          || y.extra || '), and one list must contain the other'
   END,
   CASE WHEN EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2)
     THEN CASE WHEN s.id = x.t1 THEN 'would offer ' ELSE 'would get from ' || t1.name || ' ' END
-         || x.field || ' option ' || x.extra || ', which ' || t2.name || ' does not offer: '
-         || t1.name || ' builds on ' || t2.name || ', so it can only narrow its options'
+         || x.field || ' enumeration constant ' || x.extra || ', which ' || t2.name || ' does not offer: '
+         || t1.name || ' builds on ' || t2.name || ', so it can only narrow its enumeration'
     ELSE 'would compose both ' || t1.name || ' and ' || t2.name || ', whose ' || x.field
-         || ' options differ (' || t1.name || ' has ' || x.extra || ', ' || t2.name || ' has '
+         || ' enumerations differ (' || t1.name || ' has ' || x.extra || ', ' || t2.name || ' has '
          || y.extra || '); one list must contain the other'
   END
 FROM x
@@ -152,93 +152,93 @@ WHERE EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2
        AND x.t1 < x.t2
        AND y.id IS NOT NULL);
 
--- check: option_field hard
--- An enumerated field, and any property an option constrains, is declared in the lineage;
--- a constrained property is a string. An array field's options are bare values in
+-- check: enum_const_field hard
+-- An enumerated field, and any property a constant constrains, is declared in the lineage;
+-- a constrained property is a string. An array field's enumeration constants are bare values in
 -- items.oneOf, which have no place for validators, so they constrain nothing.
 SELECT s.name, o.field || ' is enumerated but not declared',
-       'would have ' || o.field || ' options without declaring ' || o.field
+       'would have an ' || o.field || ' enumeration without declaring ' || o.field
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
-JOIN enum_option o ON o.schema_id = a.id
+JOIN enum_const o ON o.schema_id = a.id
 WHERE NOT EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
                   ON p.item_type_id = l.ancestor_id AND p.prop = o.field WHERE l.id = a.id)
 GROUP BY s.id, o.field
 UNION ALL
-SELECT s.name, q.prop || ', constrained by option ' || q.const || ', is not a declared string',
-       'would constrain ' || q.prop || ' by option ' || q.const || ', though ' || q.prop
+SELECT s.name, q.prop || ', constrained by enumeration constant ' || q.const || ', is not a declared string',
+       'would constrain ' || q.prop || ' by enumeration constant ' || q.const || ', though ' || q.prop
        || ' is not a declared string'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
-JOIN enum_option_prop q ON q.schema_id = a.id
+JOIN enum_const_prop q ON q.schema_id = a.id
 WHERE NOT EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
                   ON p.item_type_id = l.ancestor_id AND p.prop = q.prop
                   WHERE l.id = a.id AND p.json_type = 'string')
 UNION ALL
-SELECT DISTINCT s.name, q.field || ' is an array, so its option ' || q.const
+SELECT DISTINCT s.name, q.field || ' is an array, so its enumeration constant ' || q.const
                 || ' cannot constrain ' || q.prop,
-       'would constrain ' || q.prop || ' by option ' || q.const || ' of ' || q.field
-       || ', though an array''s options constrain nothing'
+       'would constrain ' || q.prop || ' by enumeration constant ' || q.const || ' of ' || q.field
+       || ', though an array''s enumeration constants constrain nothing'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
-JOIN enum_option_prop q ON q.schema_id = a.id
+JOIN enum_const_prop q ON q.schema_id = a.id
 WHERE EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
               ON p.item_type_id = l.ancestor_id AND p.prop = q.field
               WHERE l.id = a.id AND p.is_array = 1);
 
 -- check: one_enumerated_field hard
--- An item type's oneOf lists the options of one field. JSON Schema's oneOf needs exactly
--- one entry to match, so with options on both Unit and Value no instance could be valid.
--- An array field's options live in its own items.oneOf and do not count.
+-- An item type's oneOf lists the constants of one field. JSON Schema's oneOf needs exactly
+-- one entry to match, so with enumeration constants on both Unit and Value no instance could be valid.
+-- An array field's enumeration constants live in its own items.oneOf and do not count.
 SELECT s.name, 'enumerates both ' || group_concat(DISTINCT o.field) || ' in one oneOf',
-       'would have options for both ' || replace(group_concat(DISTINCT o.field), ',', ' and ')
-       || '; an item type has options for one primitive'
+       'would have enumerations for both ' || replace(group_concat(DISTINCT o.field), ',', ' and ')
+       || '; an item type has an enumeration for one primitive'
 FROM temp.check_scope k
 JOIN schema s ON s.id = k.id
-JOIN enum_option o ON o.schema_id = s.id
+JOIN enum_const o ON o.schema_id = s.id
 WHERE NOT EXISTS (SELECT 1 FROM item_type_property p
                   WHERE p.item_type_id = s.id AND p.prop = o.field AND p.is_array = 1)
 GROUP BY s.id
 HAVING count(DISTINCT o.field) > 1;
 
--- check: option_props_agree hard
--- An option's constraints match the same option's in every ancestor, and a property with a
--- format or pattern in the lineage takes no per-option one.
+-- check: enum_const_props_agree hard
+-- An enumeration constant's constraints match the same constant's in every ancestor, and a property with a
+-- format or pattern in the lineage takes no per-constant one.
 WITH mine AS (
   SELECT a.id, anc.ancestor_id AS t, q.field, q.const, q.prop, q.format, q.pattern
   FROM temp.affected a
   JOIN lineage anc ON anc.id = a.id
-  JOIN enum_option_prop q ON q.schema_id = anc.ancestor_id),
-shared AS (  -- options a schema shares with one of its ancestors
+  JOIN enum_const_prop q ON q.schema_id = anc.ancestor_id),
+shared AS (  -- enumeration constants a schema shares with one of its ancestors
   SELECT DISTINCT a.id, l.ancestor_id AS t, o.field, o.const
   FROM temp.affected a
   JOIN lineage l ON l.id = a.id AND l.ancestor_id <> a.id
-  JOIN enum_option o ON o.schema_id = a.id
-  JOIN enum_option k ON k.schema_id = l.ancestor_id AND k.field = o.field AND k.const = o.const)
+  JOIN enum_const o ON o.schema_id = a.id
+  JOIN enum_const k ON k.schema_id = l.ancestor_id AND k.field = o.field AND k.const = o.const)
 SELECT s.name, sh.field || ' ' || sh.const || ' is constrained differently in ' || t.name,
-       'would constrain ' || sh.field || ' option ' || sh.const || ' differently from ' || t.name
+       'would constrain ' || sh.field || ' enumeration constant ' || sh.const || ' differently from ' || t.name
        || ', which it builds on'
 FROM shared sh
 JOIN schema s ON s.id = sh.id
 JOIN schema t ON t.id = sh.t
 WHERE EXISTS (
-  SELECT prop, format, pattern FROM enum_option_prop
+  SELECT prop, format, pattern FROM enum_const_prop
   WHERE schema_id = sh.id AND field = sh.field AND const = sh.const
   EXCEPT
-  SELECT prop, format, pattern FROM enum_option_prop
+  SELECT prop, format, pattern FROM enum_const_prop
   WHERE schema_id = sh.t AND field = sh.field AND const = sh.const)
 OR EXISTS (
-  SELECT prop, format, pattern FROM enum_option_prop
+  SELECT prop, format, pattern FROM enum_const_prop
   WHERE schema_id = sh.t AND field = sh.field AND const = sh.const
   EXCEPT
-  SELECT prop, format, pattern FROM enum_option_prop
+  SELECT prop, format, pattern FROM enum_const_prop
   WHERE schema_id = sh.id AND field = sh.field AND const = sh.const)
 UNION ALL
 SELECT s.name, m.prop || ' has a format or pattern, so '
-                || CASE WHEN count(DISTINCT m.const) > 1 THEN 'options ' ELSE 'option ' END
+                || CASE WHEN count(DISTINCT m.const) > 1 THEN 'enumeration constants ' ELSE 'enumeration constant ' END
                 || replace(group_concat(DISTINCT m.const), ',', ', ') || ' cannot add one',
        'would constrain ' || m.prop || ' both by a format or pattern and by '
-       || CASE WHEN count(DISTINCT m.const) > 1 THEN 'options ' ELSE 'option ' END
+       || CASE WHEN count(DISTINCT m.const) > 1 THEN 'enumeration constants ' ELSE 'enumeration constant ' END
        || replace(group_concat(DISTINCT m.const), ',', ', ')
        || '; ' || m.prop || ' may have one or the other'
 FROM mine m
@@ -250,13 +250,13 @@ GROUP BY s.id, m.prop;
 
 -- check: const_value hard
 -- Every const has its property's type and matches its format or pattern, in every schema
--- that inherits the option: composing an item type can add a format the option breaks.
+-- that inherits the enumeration constant: composing an item type can add a format the constant breaks.
 WITH decl AS (
   SELECT a.id AS x, o.schema_id AS owner, o.field, o.const, p.json_type,
          max(p.format) AS format, max(p.pattern) AS pattern
   FROM temp.affected a
   JOIN lineage lo ON lo.id = a.id
-  JOIN enum_option o ON o.schema_id = lo.ancestor_id
+  JOIN enum_const o ON o.schema_id = lo.ancestor_id
   JOIN lineage l ON l.id = a.id
   JOIN item_type_property p ON p.item_type_id = l.ancestor_id AND p.prop = o.field
   GROUP BY a.id, o.schema_id, o.field, o.const),
@@ -274,7 +274,7 @@ judged AS (
   FROM decl d)
 SELECT s.name, j.field || ' ' || j.const
        || CASE WHEN j.owner <> j.x THEN ' (from ' || o.name || ')' ELSE '' END || j.problem,
-       'would offer ' || j.field || ' option ' || j.const
+       'would offer ' || j.field || ' enumeration constant ' || j.const
        || CASE WHEN j.owner <> j.x THEN ' (from ' || o.name || ')' ELSE '' END || ', which' || j.problem
 FROM judged j JOIN schema s ON s.id = j.x JOIN schema o ON o.id = j.owner
 WHERE j.problem IS NOT NULL;

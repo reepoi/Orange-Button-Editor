@@ -18,13 +18,13 @@
 ;; goes to unmodelled.
 
 (def ^:private item-type-part
-  (let [option ["const" "title" "description"]]
+  (let [enum-const ["const" "title" "description"]]
     (concat ["type" "properties" "properties/*" "required" "required/[]"
              "oneOf" "oneOf/[]" "oneOf/[]/properties" "oneOf/[]/properties/*"]
             (for [k ["type" "format" "pattern" "uniqueItems" "items"]] (str "properties/*/" k))
             (for [k ["type" "format" "pattern" "oneOf" "oneOf/[]"]] (str "properties/*/items/" k))
-            (for [k option] (str "properties/*/items/oneOf/[]/" k))
-            (for [k (concat option ["format" "pattern"])] (str "oneOf/[]/properties/*/" k)))))
+            (for [k enum-const] (str "properties/*/items/oneOf/[]/" k))
+            (for [k (concat enum-const ["format" "pattern"])] (str "oneOf/[]/properties/*/" k)))))
 
 (def ^:private ref-list ["allOf" "allOf/[]" "allOf/[]/$ref"])
 
@@ -97,7 +97,7 @@
           {:keys [json-path value]} (sweep kind (js/JSON.parse body))]
     (db/run! conn "INSERT INTO unmodelled VALUES (?, ?, ?)"
              [id json-path (js/JSON.stringify value)]))
-  (.exec conn (str "DROP VIEW temp.part; DROP TABLE temp.raw_reference; DROP TABLE temp.raw_option; "
+  (.exec conn (str "DROP VIEW temp.part; DROP TABLE temp.raw_reference; DROP TABLE temp.raw_enum_const; "
                    "DROP TABLE temp.raw_schema; DROP TABLE temp.raw_document; "
                    "DROP TABLE temp.import_problem"))
   (.exec conn (.-triggers_sql sql)))

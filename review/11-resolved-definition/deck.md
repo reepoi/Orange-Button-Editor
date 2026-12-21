@@ -12,8 +12,8 @@ its primitives. Parents and `$ref`s to objects, arrays and item types stay as
 written, and link to their schema, so nothing nests and the text is short.
 
 Comments name an inlined element where its name would be lost (`items:  #
-AnswerOption`), and where a primitive or an option set comes from:
-`Value:  # from StringItemType`, `oneOf:  # Unit options from
+AnswerOption`), and where a primitive or an enumeration comes from:
+`Value:  # from StringItemType`, `oneOf:  # Unit enumeration from
 IdentifierTypeItemType`.
 
 ## One schema {#definition}
@@ -41,13 +41,13 @@ shown object's members drill into them.
 Description, deprecated and type come first, usage tips last. An inlined
 element's empty texts are left out: there they say nothing.
 
-## Primitives and options {#primitives}
+## Primitives and enumeration constants {#primitives}
 
 @code core/src/taxonomy/resolve.cljs::primitive-part
 
 Each primitive's declaration, merged over the lineage, notes the item types
-that declare it. The options in effect are the narrowest set, and `oneOf`
-notes the item type that has it. An enumeration of one required primitive, whose options constrain nothing else, sits under that
+that declare it. The enumeration constants in effect are the narrowest set, and `oneOf`
+notes the item type that has it. An enumeration of one required primitive, whose constants constrain nothing else, sits under that
 primitive, as sugar writes it.
 
 @code core/src/taxonomy/model.cljs::primitives
@@ -55,10 +55,10 @@ primitive, as sugar writes it.
 `primitives` (shared with examples) keeps `:sources` per prop and `:owner`
 per enumerated field.
 
-@code core/src/taxonomy/resolve.cljs::option-text
+@code core/src/taxonomy/resolve.cljs::enum-const-text
 
-An option at the top sits under `properties`, with what it requires of the
-other primitives, as in the export. An array's options, and those under their
+An enumeration constant at the top sits under `properties`, with what it requires of the
+other primitives, as in the export. An array's enumeration constants, and those under their
 primitive, are the values themselves.
 
 ## YAML with comments {#yaml}
@@ -156,11 +156,11 @@ are only comments.
 @code core/test/taxonomy/resolve_test.cljs:46-60
 
 With every schema replaced by its definition, every full example still
-validates, and what the file rejects is still rejected: an option the
-lineage does not offer, a unit's pattern, an option of an inlined member.
+validates, and what the file rejects is still rejected: an enumeration constant the
+lineage does not offer, a unit's pattern, an enumeration constant of an inlined member.
 
 <!-- at core/test/taxonomy/resolve_test.cljs from "(test \"only $refs to elements" until "(test \"a member's key drills" -->
 @code core/test/taxonomy/resolve_test.cljs:62-112
 
 What is inlined and what stays a `$ref`, and the comments for
-an element, its options and an item type.
+an element, its enumeration constants and an item type.

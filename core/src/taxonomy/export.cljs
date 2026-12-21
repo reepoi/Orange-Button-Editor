@@ -37,30 +37,30 @@
 
 (defn- ref [name] (object ["$ref" (str "#/components/schemas/" name)]))
 
-(defn- option-text [o]
+(defn- enum-const-text [o]
   (object ["const" (js/JSON.parse (:const o))] ["title" (:title o)] ["description" (:description o)]))
 
 (defn- property
   "One primitive's declaration; an array's enumeration goes in its items."
-  [p options]
+  [p enum-consts]
   (let [array? (= 1 (:is_array p))
         restrict [["format" (:format p)] ["pattern" (:pattern p)]]]
     (if array?
       (object ["type" "array"]
               ["items" (apply object ["type" (:json_type p)]
                               (conj restrict
-                                    ["oneOf" (when (seq options) (mapv option-text options))]))]
+                                    ["oneOf" (when (seq enum-consts) (mapv enum-const-text enum-consts))]))]
               ["uniqueItems" (when (= 1 (:unique_items p)) true)])
       (apply object ["type" (:json_type p)] restrict))))
 
 (defn- item-type-part
   "properties, required and oneOf of an item type, or nil each when it has none"
-  [props options option-props]
+  [props enum-consts enum-const-props]
   (let [array-fields (set (keep #(when (= 1 (:is_array %)) (:prop %)) props))
-        by-field (group-by-id options "field")
-        top-options (remove #(contains? array-fields (:field %)) options)
+        by-field (group-by-id enum-consts "field")
+        top-enum-consts (remove #(contains? array-fields (:field %)) enum-consts)
         constraints (js/Map.)]
-    (doseq [q option-props]
+    (doseq [q enum-const-props]
       (let [k (str (:field q) " " (:const q))]
         (when-not (.has constraints k) (.set constraints k #js []))
         (.push (.get constraints k) q)))
@@ -69,16 +69,16 @@
                                      [(:prop p) (property p (rows-of by-field (:prop p)))])))]
      ["required" (let [r (vec (keep #(when (= 1 (:required %)) (:prop %)) props))]
                    (when (seq r) r))]
-     ["oneOf" (when (seq top-options)
-                (vec (for [o top-options
-                           :let [own [(:field o) (option-text o)]
+     ["oneOf" (when (seq top-enum-consts)
+                (vec (for [o top-enum-consts
+                           :let [own [(:field o) (enum-const-text o)]
                                  others (for [q (rows-of constraints (str (:field o) " " (:const o)))]
                                           [(:prop q) (object ["format" (:format q)]
                                                              ["pattern" (:pattern q)])])]]
                        (object ["properties"
                                 (apply object (sort-by first (cons own others)))]))))]]))
 
-(defn- schema-body [s refs props options option-props]
+(defn- schema-body [s refs props enum-consts enum-const-props]
   (let [desc ["description" (:description s)]
         ;; only when true: a schema that is not deprecated has no deprecated key
         deprecated ["deprecated" (when (= 1 (:deprecated s)) true)]
@@ -89,7 +89,7 @@
       (object desc deprecated ["allOf" (vec (refs-named "allOf"))] tips)
 
       "item_type"
-      (let [part (item-type-part props options option-props)
+      (let [part (item-type-part props enum-consts enum-const-props)
             composes (vec (refs-named "allOf"))]
         (if (seq composes)
           ;; its own part has no type, which marks it as an item type's part
@@ -159,9 +159,9 @@
   (let [refs (group-by-id (db/rows conn (reference-query "")) "parent_id")
         props (group-by-id (db/rows conn "SELECT * FROM item_type_property ORDER BY item_type_id, prop")
                            "item_type_id")
-        options (group-by-id (db/rows conn "SELECT * FROM enum_option ORDER BY schema_id, field, const")
+        enum-consts (group-by-id (db/rows conn "SELECT * FROM enum_const ORDER BY schema_id, field, const")
                              "schema_id")
-        option-props (group-by-id (db/rows conn "SELECT * FROM enum_option_prop
+        enum-const-props (group-by-id (db/rows conn "SELECT * FROM enum_const_prop
                                                  ORDER BY schema_id, field, const, prop")
                                   "schema_id")
         unmodelled (group-by-id (db/rows conn "SELECT * FROM unmodelled ORDER BY schema_id, json_path")
@@ -170,7 +170,7 @@
                        (for [s (db/rows conn "SELECT * FROM schema ORDER BY name")
                              :let [id (:id s)
                                    body (schema-body s (rows-of refs id) (rows-of props id)
-                                                     (rows-of options id) (rows-of option-props id))]]
+                                                     (rows-of enum-consts id) (rows-of enum-const-props id))]]
                          (do (doseq [u (rows-of unmodelled id)]
                                (merge-unmodelled! body (:json_path u) (js/JSON.parse (:value u))))
                              [(:name s) body])))
@@ -191,8 +191,8 @@
           body (schema-body s
                             (of (reference-query "WHERE r.parent_id = ?"))
                             (of "SELECT * FROM item_type_property WHERE item_type_id = ? ORDER BY prop")
-                            (of "SELECT * FROM enum_option WHERE schema_id = ? ORDER BY field, const")
-                            (of "SELECT * FROM enum_option_prop WHERE schema_id = ? ORDER BY field, const, prop"))]
+                            (of "SELECT * FROM enum_const WHERE schema_id = ? ORDER BY field, const")
+                            (of "SELECT * FROM enum_const_prop WHERE schema_id = ? ORDER BY field, const, prop"))]
       (doseq [u (of "SELECT * FROM unmodelled WHERE schema_id = ? ORDER BY json_path")]
         (merge-unmodelled! body (:json_path u) (js/JSON.parse (:value u))))
       body)))

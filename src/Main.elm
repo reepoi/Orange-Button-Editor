@@ -149,7 +149,7 @@ type Purpose
     | PHeader
     | PReferences
     | PPrimitives
-    | POptions
+    | PEnumConsts
     | PUsers String
     | PExample
     | PDefinition
@@ -190,7 +190,7 @@ summarySql =
 {-| What to do once an edit is applied, or where to show why it was not -}
 type After
     = AfterDraft String
-    | AfterNewOption String
+    | AfterNewEnumConst String
     | AfterRename String
     | AfterDelete
     | AfterCreate String
@@ -218,8 +218,8 @@ type alias Draft =
 type Field
     = FDescription
     | FUsageTips
-    | FOptionTitle String String
-    | FOptionDescription String String
+    | FEnumConstTitle String String
+    | FEnumConstDescription String String
     | FNewConst String
     | FNewTitle String
     | FNewDescription String
@@ -235,11 +235,11 @@ fieldKey field =
         FUsageTips ->
             "usage_tips"
 
-        FOptionTitle f c ->
-            "option-title " ++ f ++ " " ++ c
+        FEnumConstTitle f c ->
+            "enum-const-title " ++ f ++ " " ++ c
 
-        FOptionDescription f c ->
-            "option-description " ++ f ++ " " ++ c
+        FEnumConstDescription f c ->
+            "enum-const-description " ++ f ++ " " ++ c
 
         FNewConst f ->
             "new-const " ++ f
@@ -270,7 +270,7 @@ type alias SuggestCursor =
     ( Int, String )
 
 
-{-| Adding a constraint to one of an item type's own options -}
+{-| Adding a constraint to one of an item type's own enumeration constants -}
 type alias ConstraintForm =
     { field : String
     , const : String
@@ -375,7 +375,7 @@ type alias Detail =
     , missing : Bool
     , references : List T.Reference
     , primitives : List T.Primitive
-    , options : List T.Option
+    , enumConsts : List T.EnumConst
     }
 
 
@@ -458,7 +458,7 @@ type alias Model =
     , compareOther : Bool
     , compareForm : SourceForm
     , constraintForm : Maybe ConstraintForm
-    , optionsChosen : Dict String Bool -- per primitive of the open item type, whether options or another format was chosen while it has no option
+    , enumerationChosen : Dict String Bool -- per primitive of the open item type, whether enumeration or another format was chosen while it has no constant
     , exportMenu : Bool
     , taxonomyRepo : String
     , gitHub : Maybe { login : String, name : String }
@@ -476,7 +476,7 @@ emptyList =
 
 emptyDetail : Detail
 emptyDetail =
-    { header = Nothing, missing = False, references = [], primitives = [], options = [] }
+    { header = Nothing, missing = False, references = [], primitives = [], enumConsts = [] }
 
 
 emptyUsedBy : UsedByState
@@ -547,7 +547,7 @@ init flags url key =
                 _ ->
                     { owner = "", repo = "", ref = "", open = Nothing, typed = False, index = 0, compare = True }
         , constraintForm = Nothing
-        , optionsChosen = Dict.empty
+        , enumerationChosen = Dict.empty
         , exportMenu = False
         , taxonomyRepo = taxonomyRepoOf flags
         , gitHub =
@@ -593,7 +593,7 @@ settle : Model -> Model
 settle model =
     let
         reloading =
-            List.any (\p -> List.member p [ PHeader, PReferences, PPrimitives, POptions ]) (Dict.values model.pending)
+            List.any (\p -> List.member p [ PHeader, PReferences, PPrimitives, PEnumConsts ]) (Dict.values model.pending)
     in
     if List.isEmpty model.settling || reloading then
         model
@@ -1089,7 +1089,7 @@ loadDetail db selected model =
     let
         cleared =
             -- drafts are kept per field, not per schema: another schema's form starts clean
-            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing, optionsChosen = Dict.empty, drafts = Dict.empty }
+            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing, enumerationChosen = Dict.empty, drafts = Dict.empty }
                 |> dropPending
                     (\p ->
                         case p of
@@ -1102,7 +1102,7 @@ loadDetail db selected model =
                             PPrimitives ->
                                 True
 
-                            POptions ->
+                            PEnumConsts ->
                                 True
 
                             PUsers _ ->
@@ -1127,7 +1127,7 @@ loadDetail db selected model =
                 |> andThen (query PHeader db T.headerSql [ E.string name ])
                 |> andThen (query PReferences db T.referencesSql [ E.string name ])
                 |> andThen (query PPrimitives db T.primitivesSql [ E.string name ])
-                |> andThen (query POptions db T.optionsSql [ E.string name ])
+                |> andThen (query PEnumConsts db T.enumConstsSql [ E.string name ])
 
 
 loadTab : String -> Params -> Model -> ( Model, Cmd Msg )
@@ -1214,7 +1214,7 @@ refresh model =
                     model.usedBy
 
                 cleared =
-                    dropPending (\x -> List.member x [ PListPage, PListCount, PHeader, PReferences, PPrimitives, POptions, PExample, PDefinition ]) model
+                    dropPending (\x -> List.member x [ PListPage, PListCount, PHeader, PReferences, PPrimitives, PEnumConsts, PExample, PDefinition ]) model
             in
             ( { cleared
                 | list = { list | compiled = compiled, loading = True, error = Nothing }
@@ -1234,7 +1234,7 @@ refresh model =
                                     |> andThen (query PHeader db T.headerSql [ E.string name ])
                                     |> andThen (query PReferences db T.referencesSql [ E.string name ])
                                     |> andThen (query PPrimitives db T.primitivesSql [ E.string name ])
-                                    |> andThen (query POptions db T.optionsSql [ E.string name ])
+                                    |> andThen (query PEnumConsts db T.enumConstsSql [ E.string name ])
 
                             Nothing ->
                                 query PSummary db summarySql [] m
@@ -1898,7 +1898,7 @@ type Msg
     | CommitDraft Field
     | RevertDraft Field
     | ApplyEdit After Edit
-    | AddFreeOption String String
+    | AddFreeEnumConst String String
     | SetPrimitive Edit.Property
     | ChooseFormat String Bool (Maybe Edit.Property)
     | OpenConstraint String String String
@@ -2641,7 +2641,7 @@ update msg model =
         ApplyEdit after edit ->
             applyEdit after edit model
 
-        AddFreeOption field jsonType ->
+        AddFreeEnumConst field jsonType ->
             let
                 textOf f =
                     Dict.get (fieldKey f) model.drafts |> Maybe.map .text |> Maybe.withDefault ""
@@ -2651,8 +2651,8 @@ update msg model =
             in
             case ( parseConst jsonType constText, model.detail.header ) of
                 ( Ok const, Just header ) ->
-                    applyEdit (AfterNewOption field)
-                        (Edit.UpsertEnumOption header.name
+                    applyEdit (AfterNewEnumConst field)
+                        (Edit.UpsertEnumConst header.name
                             { field = field, const = const, title = textOf (FNewTitle field), description = textOf (FNewDescription field) }
                         )
                         model
@@ -2671,10 +2671,10 @@ update msg model =
                 Nothing ->
                     ( model, Cmd.none )
 
-        ChooseFormat prop options property ->
+        ChooseFormat prop enumeration property ->
             let
                 chosen =
-                    { model | optionsChosen = Dict.insert prop options model.optionsChosen }
+                    { model | enumerationChosen = Dict.insert prop enumeration model.enumerationChosen }
             in
             case property of
                 Just q ->
@@ -2704,7 +2704,7 @@ update msg model =
 
                     else
                         applyEdit AfterConstraint
-                            (Edit.UpsertEnumOptionProp header.name
+                            (Edit.UpsertEnumConstProp header.name
                                 form.field
                                 (constValue form.const)
                                 { prop = form.prop
@@ -3015,7 +3015,7 @@ newSuggestions text model =
             ( model, Cmd.none )
 
 
-{-| A free-entry option's const, typed as its primitive is -}
+{-| A free-entry enumeration constant's const, typed as its primitive is -}
 parseConst : String -> String -> Result String E.Value
 parseConst jsonType text =
     if text == "" then
@@ -3053,8 +3053,8 @@ constValue c =
 fieldEdit : Model -> Field -> String -> Maybe ( String, Edit )
 fieldEdit model field text =
     let
-        ownOption name f c =
-            model.detail.options |> List.filter (\o -> o.source == name && o.field == f && o.const == c) |> List.head
+        ownEnumConst name f c =
+            model.detail.enumConsts |> List.filter (\o -> o.source == name && o.field == f && o.const == c) |> List.head
     in
     model.detail.header
         |> Maybe.andThen
@@ -3066,13 +3066,13 @@ fieldEdit model field text =
                     FUsageTips ->
                         Just ( h.usageTips, Edit.SetUsageTips h.name text )
 
-                    FOptionTitle f c ->
-                        ownOption h.name f c
-                            |> Maybe.map (\o -> ( o.title, Edit.UpsertEnumOption h.name { field = f, const = constValue c, title = text, description = o.description } ))
+                    FEnumConstTitle f c ->
+                        ownEnumConst h.name f c
+                            |> Maybe.map (\o -> ( o.title, Edit.UpsertEnumConst h.name { field = f, const = constValue c, title = text, description = o.description } ))
 
-                    FOptionDescription f c ->
-                        ownOption h.name f c
-                            |> Maybe.map (\o -> ( o.description, Edit.UpsertEnumOption h.name { field = f, const = constValue c, title = o.title, description = text } ))
+                    FEnumConstDescription f c ->
+                        ownEnumConst h.name f c
+                            |> Maybe.map (\o -> ( o.description, Edit.UpsertEnumConst h.name { field = f, const = constValue c, title = o.title, description = text } ))
 
                     FPattern prop ->
                         ownPrimitive model h.name prop
@@ -3177,7 +3177,7 @@ rejected after err model =
         AfterDraft key ->
             { model | drafts = Dict.update key (Maybe.map (\d -> { d | error = Just err })) model.drafts }
 
-        AfterNewOption field ->
+        AfterNewEnumConst field ->
             { model
                 | drafts =
                     Dict.update (fieldKey (FNewConst field))
@@ -3250,7 +3250,7 @@ applied after value model =
                                 updated.settling
                 }
 
-        AfterNewOption field ->
+        AfterNewEnumConst field ->
             refresh { updated | drafts = List.foldl (\f -> Dict.remove (fieldKey f)) updated.drafts [ FNewConst field, FNewTitle field, FNewDescription field ] }
 
         AfterRename name ->
@@ -3894,12 +3894,12 @@ respond purpose tag value model =
                 in
                 ( { model | detail = { detail | primitives = rowsOf T.primitiveDecoder value } }, Cmd.none )
 
-            POptions ->
+            PEnumConsts ->
                 let
                     detail =
                         model.detail
                 in
-                ( { model | detail = { detail | options = rowsOf T.optionDecoder value } }, Cmd.none )
+                ( { model | detail = { detail | enumConsts = rowsOf T.enumConstDecoder value } }, Cmd.none )
 
             PListMembers db name ->
                 let
@@ -6219,7 +6219,7 @@ details model header =
 {-| An object's members, one line each, its own and those it inherits together: elements,
 then objects, then arrays, each by name. The name links and reads as text until hovered,
 with {} after an object's and [] after an array's; an inherited member names the object it
-comes from in grey. The value says what a document holds there ("string · 11 unit options",
+comes from in grey. The value says what a document holds there ("string · 11 unit enumeration constants",
 "array of Warranty"). In Edit mode its own have a remove action, and the adder is last. -}
 membersTable : Model -> T.Header -> Element Msg -> List T.Reference -> Element Msg
 membersTable model header addMember members =
@@ -6373,20 +6373,20 @@ memberValue name r =
             )
 
 
-{-| An item type's own options of one field, editable in place. When something in its
-lineage already enumerates the field, new options come from the narrowest inherited set,
+{-| An item type's own enumeration constants of one field, editable in place. When something in its
+lineage already enumerates the field, new constants come from the narrowest inherited set,
 with their titles and descriptions; only then are they compatible. Otherwise any value of
 the field's type can be entered. -}
-optionEditor : Model -> String -> String -> String -> Element Msg
-optionEditor model name field jsonType =
+enumerationEditor : Model -> String -> String -> String -> Element Msg
+enumerationEditor model name field jsonType =
     let
         own =
-            List.filter (\o -> o.source == name && o.field == field) model.detail.options
+            List.filter (\o -> o.source == name && o.field == field) model.detail.enumConsts
 
         inherited =
-            model.detail.options
+            model.detail.enumConsts
                 |> List.filter (\o -> o.source /= name && o.field == field)
-                |> T.effectiveOptions
+                |> T.effectiveEnumerations
                 |> List.head
                 |> Maybe.map Tuple.second
 
@@ -6396,15 +6396,15 @@ optionEditor model name field jsonType =
     column [ width fill, spacing 12 ]
         [ -- under the primitive's heading and its Format, the table needs no title
           if List.isEmpty own then
-            el [ Font.color grey, Font.size 12 ] (text "No enumeration values of its own yet.")
+            el [ Font.color grey, Font.size 12 ] (text "No constants of its own yet.")
 
           else
             ruledTable
-                [ RuledColumn (px (codeWidth own)) "Value" (\o -> mono (T.showConst o.const))
-                , RuledColumn (fillPortion 2) "Title" (\o -> cellField model "Title" (FOptionTitle field o.const))
-                , RuledColumn (fillPortion 3) "Description" (\o -> cellField model "Description" (FOptionDescription field o.const))
-                , RuledColumn (fillPortion 2) "Validation" (optionConstraints name field (constrainable model field))
-                , RuledColumn (px 70) "" (\o -> rowAction red (ApplyEdit AfterPlain (Edit.RemoveEnumOption name field (constValue o.const))) "Remove")
+                [ RuledColumn (px (codeWidth own)) "Constant" (\o -> mono (T.showConst o.const))
+                , RuledColumn (fillPortion 2) "Title" (\o -> cellField model "Title" (FEnumConstTitle field o.const))
+                , RuledColumn (fillPortion 3) "Description" (\o -> cellField model "Description" (FEnumConstDescription field o.const))
+                , RuledColumn (fillPortion 2) "Validation" (enumConstConstraints name field (constrainable model field))
+                , RuledColumn (px 70) "" (\o -> rowAction red (ApplyEdit AfterPlain (Edit.RemoveEnumConst name field (constValue o.const))) "Remove")
                 ]
                 own
         , case model.constraintForm of
@@ -6418,13 +6418,13 @@ optionEditor model name field jsonType =
             Nothing ->
                 none
         , case inherited of
-            Just opts ->
+            Just values ->
                 let
                     source =
-                        List.head opts |> Maybe.map .source |> Maybe.withDefault ""
+                        List.head values |> Maybe.map .source |> Maybe.withDefault ""
 
                     candidates =
-                        List.filter (\o -> not (List.member o.const ownConsts)) opts
+                        List.filter (\o -> not (List.member o.const ownConsts)) values
                 in
                 column [ spacing 6, width fill ]
                     [ el [ Font.color grey, Font.size 12 ] (text ("Add from " ++ source ++ ", the narrowest enumeration it inherits:"))
@@ -6432,7 +6432,7 @@ optionEditor model name field jsonType =
                         (List.map
                             (\o ->
                                 button [ Font.size 12, paddingXY 6 4 ]
-                                    (ApplyEdit AfterPlain (Edit.UpsertEnumOption name { field = field, const = constValue o.const, title = o.title, description = o.description }))
+                                    (ApplyEdit AfterPlain (Edit.UpsertEnumConst name { field = field, const = constValue o.const, title = o.title, description = o.description }))
                                     ("+ " ++ T.showConst o.const)
                             )
                             candidates
@@ -6444,13 +6444,13 @@ optionEditor model name field jsonType =
                     [ el [ width (fillPortion 1) ] (textField model False ("New " ++ field) (FNewConst field))
                     , el [ width (fillPortion 2) ] (textField model False "Title" (FNewTitle field))
                     , el [ width (fillPortion 3) ] (textField model False "Description" (FNewDescription field))
-                    , el [ alignBottom ] (button [] (AddFreeOption field jsonType) "Add")
+                    , el [ alignBottom ] (button [] (AddFreeEnumConst field jsonType) "Add")
                     ]
         ]
 
 
-{-| The primitives an option of field may constrain: the item type's others that have no
-format or pattern in the lineage, since the rules let only those take one per option -}
+{-| The primitives an enumeration constant of field may constrain: the item type's others that have no
+format or pattern in the lineage, since the rules let only those take one per constant -}
 constrainable : Model -> String -> List String
 constrainable model field =
     T.primitives model.detail.primitives
@@ -6459,8 +6459,8 @@ constrainable model field =
         |> List.map .prop
 
 
-optionConstraints : String -> String -> List String -> T.Option -> Element Msg
-optionConstraints name field candidates o =
+enumConstConstraints : String -> String -> List String -> T.EnumConst -> Element Msg
+enumConstConstraints name field candidates o =
     let
         constrained =
             List.map .prop o.constraints
@@ -6474,7 +6474,7 @@ optionConstraints name field candidates o =
                 -- a long pattern is cut to the line, whole on hover
                 row [ width fill, spacing 6 ]
                     [ monoLine (T.showConstraints [ c ])
-                    , actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumOptionProp name field (constValue o.const) c.prop)) "Remove"
+                    , actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumConstProp name field (constValue o.const) c.prop)) "Remove"
                     ]
             )
             o.constraints
@@ -6492,7 +6492,7 @@ constraintFormView : Model -> ConstraintForm -> Element Msg
 constraintFormView model form =
     let
         constrained =
-            model.detail.options
+            model.detail.enumConsts
                 |> List.filter (\o -> o.field == form.field && o.const == form.const)
                 |> List.concatMap (.constraints >> List.map .prop)
 
@@ -6634,9 +6634,9 @@ newPrimitive model prop =
             }
 
 
-{-| An item type's own primitives, editable in place, each with its options under it when its
-format is options; what it inherits shows in the table above and is edited on the item type it
-comes from. An inherited Value or Unit is listed too, so its options can be narrowed here. -}
+{-| An item type's own primitives, editable in place, each with its enumeration constants under it when its
+format is enumeration; what it inherits shows in the table above and is edited on the item type it
+comes from. An inherited Value or Unit is listed too, so its enumeration constants can be narrowed here. -}
 primitiveEditor : Model -> String -> Element Msg
 primitiveEditor model name =
     let
@@ -6713,8 +6713,8 @@ primitiveEditor model name =
         inheritedRow p =
             column [ width fill, spacing 8, paddingXY 0 12, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
                 [ heading p (row [ Font.color grey, Font.size 12, spacing 4 ] [ text "from", schemaLink ("in:" ++ name) p.source ])
-                , if hasOptions model p.prop || Dict.get p.prop model.optionsChosen == Just True then
-                    optionEditor model name p.prop p.jsonType
+                , if hasEnumeration model p.prop || Dict.get p.prop model.enumerationChosen == Just True then
+                    enumerationEditor model name p.prop p.jsonType
 
                   else
                     actionLink linkBlue (ChooseFormat p.prop True Nothing) "+ Enumeration"
@@ -6741,11 +6741,11 @@ primitiveEditor model name =
         ]
 
 
-{-| Whether a primitive with no option, format or pattern shows the options format: as chosen
+{-| Whether a primitive with no enumeration constant, format or pattern shows the enumeration format: as chosen
 while the item type is open, else for a Unit, since units are almost always a set -}
-optionsByDefault : String -> Model -> Bool
-optionsByDefault prop model =
-    Dict.get prop model.optionsChosen |> Maybe.withDefault (prop == "Unit")
+enumerationByDefault : String -> Model -> Bool
+enumerationByDefault prop model =
+    Dict.get prop model.enumerationChosen |> Maybe.withDefault (prop == "Unit")
 
 
 {-| Value and Unit may be enumerated -}
@@ -6754,22 +6754,22 @@ enumerable prop =
     prop == "Value" || prop == "Unit"
 
 
-hasOptions : Model -> String -> Bool
-hasOptions model prop =
-    List.any (\o -> o.field == prop) model.detail.options
+hasEnumeration : Model -> String -> Bool
+hasEnumeration model prop =
+    List.any (\o -> o.field == prop) model.detail.enumConsts
 
 
 {-| How a primitive's values are limited: a pattern (empty for none), a date or date-time
-format, or a set of options, which is offered as a format too. Options, once there are any,
+format, or an enumeration, which is offered as a format too. Enumeration constants, once there are any,
 fix the choice until they are removed. -}
 formatEditor : Model -> String -> T.Primitive -> Element Msg
 formatEditor model name p =
     let
-        options =
-            List.filter (\o -> o.field == p.prop) model.detail.options
+        enumConsts =
+            List.filter (\o -> o.field == p.prop) model.detail.enumConsts
 
-        ownOptions =
-            List.filter (\o -> o.source == name) options
+        ownEnumConsts =
+            List.filter (\o -> o.source == name) enumConsts
 
         isString =
             p.jsonType == "string"
@@ -6780,8 +6780,8 @@ formatEditor model name p =
                     f
 
                 Nothing ->
-                    if enumerable p.prop && (not (List.isEmpty options) || (p.pattern == Nothing && optionsByDefault p.prop model)) then
-                        "options"
+                    if enumerable p.prop && (not (List.isEmpty enumConsts) || (p.pattern == Nothing && enumerationByDefault p.prop model)) then
+                        "enumeration"
 
                     else
                         "pattern"
@@ -6794,20 +6794,20 @@ formatEditor model name p =
                 [ ( "pattern", "any" ) ]
             )
                 ++ (if enumerable p.prop then
-                        [ ( "options", "enumeration" ) ]
+                        [ ( "enumeration", "enumeration" ) ]
 
                     else
                         []
                    )
 
         choose f =
-            if not (List.isEmpty options) && f /= "options" then
-                -- options fix the format until they are removed
+            if not (List.isEmpty enumConsts) && f /= "enumeration" then
+                -- enumeration constants fix the format until they are removed
                 ChooseFormat p.prop True Nothing
 
             else
                 case f of
-                    "options" ->
+                    "enumeration" ->
                         ChooseFormat p.prop
                             True
                             (if p.format /= Nothing || p.pattern /= Nothing then
@@ -6835,24 +6835,24 @@ formatEditor model name p =
 
     else
         column [ width fill, spacing 8 ]
-            [ -- options fix the format until they are removed
-              smallRadioWith "Validation" selected choices (\f -> f /= "options" && not (List.isEmpty options)) choose
+            [ -- enumeration constants fix the format until they are removed
+              smallRadioWith "Validation" selected choices (\f -> f /= "enumeration" && not (List.isEmpty enumConsts)) choose
             , if selected == "pattern" && isString then
                 el [ width (fill |> maximum 480) ] (textField model False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
 
               else
                 none
-            , if selected == "options" then
+            , if selected == "enumeration" then
                 column [ width fill, spacing 6 ]
-                    [ if not (List.isEmpty ownOptions) then
-                        el [ Font.color grey, Font.size 12 ] (text "Remove its enumeration values to choose another validation.")
+                    [ if not (List.isEmpty ownEnumConsts) then
+                        el [ Font.color grey, Font.size 12 ] (text "Remove its constants to choose another validation.")
 
-                      else if not (List.isEmpty options) then
+                      else if not (List.isEmpty enumConsts) then
                         el [ Font.color grey, Font.size 12 ] (text "Its enumeration comes from the item types it composes, so the validation stays enumeration.")
 
                       else
                         none
-                    , optionEditor model name p.prop p.jsonType
+                    , enumerationEditor model name p.prop p.jsonType
                     ]
 
               else
@@ -7242,7 +7242,7 @@ dialogBody model dialog =
 
 
 {-| An element's or item type's value at a glance: its primitives merged over the lineage,
-and the options in effect -}
+and the enumeration constants in effect -}
 valueCard : Model -> T.Header -> Element Msg
 valueCard model header =
     let
@@ -7252,37 +7252,37 @@ valueCard model header =
         prims =
             T.primitives model.detail.primitives
 
-        options =
-            T.effectiveOptions model.detail.options
+        enumConsts =
+            T.effectiveEnumerations model.detail.enumConsts
 
     in
     column [ width fill, spacing 32 ]
         [ -- the same line in Edit mode: the editor below has each primitive's own part
-          valueSummary header model.detail.primitives prims options
+          valueSummary header model.detail.primitives prims enumConsts
         , if model.editing && header.kind == "item_type" then
             primitiveEditor model name
 
           else
-            column [ width fill, spacing 32 ] (List.map (optionsTable header) options)
+            column [ width fill, spacing 32 ] (List.map (enumerationTable header) enumConsts)
         ]
 
 
 {-| The value in one line, a part per primitive: "Value string, required · Unit one of 11
-options". An item type says where a primitive comes from when another item type declares it;
+constants". An item type says where a primitive comes from when another item type declares it;
 an element's item types are in its header already. -}
-valueSummary : T.Header -> List T.Primitive -> List ( T.Primitive, List String ) -> List ( String, List T.Option ) -> Element Msg
-valueSummary header declared prims options =
+valueSummary : T.Header -> List T.Primitive -> List ( T.Primitive, List String ) -> List ( String, List T.EnumConst ) -> Element Msg
+valueSummary header declared prims enumConsts =
     let
         links names =
             List.intersperse (el [ Font.color grey ] (text " and ")) (List.map (schemaLink ("in:" ++ header.name)) names)
 
         part ( p, sources ) =
             let
-                optionCount =
-                    options |> List.filter (\( f, _ ) -> f == p.prop) |> List.head |> Maybe.map (Tuple.second >> List.length)
+                enumConstCount =
+                    enumConsts |> List.filter (\( f, _ ) -> f == p.prop) |> List.head |> Maybe.map (Tuple.second >> List.length)
 
                 shape =
-                    case optionCount of
+                    case enumConstCount of
                         Just n ->
                             [ text
                                 ((if p.isArray then
@@ -7292,7 +7292,7 @@ valueSummary header declared prims options =
                                     "one of "
                                  )
                                     ++ String.fromInt n
-                                    ++ " options"
+                                    ++ " constants"
                                 )
                             ]
 
@@ -7364,19 +7364,19 @@ valueSummary header declared prims options =
             )
 
 
-{-| An option set as a table of one-line rows: code, title, description and what the option
+{-| An enumeration as a table of one-line rows: code, title, description and what the constant
 requires of another primitive. An item type says which item type the set comes from when it
 is not its own. -}
-optionsTable : T.Header -> ( String, List T.Option ) -> Element Msg
-optionsTable header ( field, opts ) =
+enumerationTable : T.Header -> ( String, List T.EnumConst ) -> Element Msg
+enumerationTable header ( field, values ) =
     let
         source =
-            List.head opts |> Maybe.map .source |> Maybe.withDefault ""
+            List.head values |> Maybe.map .source |> Maybe.withDefault ""
 
         columns =
-            [ RuledColumn (px (codeWidth opts)) "Value" (\o -> mono (T.showConst o.const)) ]
+            [ RuledColumn (px (codeWidth values)) "Constant" (\o -> mono (T.showConst o.const)) ]
                 ++ [ RuledColumn (fillPortion 3) "Title" (\o -> oneLine [] o.title) ]
-                ++ (if List.any (\o -> o.description /= "") opts then
+                ++ (if List.any (\o -> o.description /= "") values then
                         [ RuledColumn (fillPortion 5) "Description" (\o -> oneLine [ Font.color grey ] (firstLineWhole o.description)) ]
 
                     else
@@ -7395,7 +7395,7 @@ optionsTable header ( field, opts ) =
                    )
 
         constrainedProps =
-            opts |> List.concatMap (.constraints >> List.map .prop) |> Set.fromList |> Set.toList
+            values |> List.concatMap (.constraints >> List.map .prop) |> Set.fromList |> Set.toList
 
         constraintText c =
             case ( c.format, c.pattern ) of
@@ -7410,15 +7410,15 @@ optionsTable header ( field, opts ) =
     in
     column [ width fill, spacing 12 ]
         [ row [ spacing 8, Font.size 16 ]
-            [ el [ Font.semiBold ] (text (field ++ " options"))
-            , el [ Font.color grey ] (text (String.fromInt (List.length opts)))
+            [ el [ Font.semiBold ] (text (field ++ " enumeration"))
+            , el [ Font.color grey ] (text (String.fromInt (List.length values)))
             , if header.kind == "item_type" && source /= header.name then
                 row [ Font.color grey, Font.size 12, spacing 4 ] [ text "from", schemaLink ("in:" ++ header.name) source ]
 
               else
                 none
             ]
-        , ruledTable columns opts
+        , ruledTable columns values
         ]
 
 
@@ -7482,10 +7482,10 @@ monoLine =
     oneLine [ Font.family [ Font.monospace ], Font.size 12 ]
 
 
-{-| Wide enough for the longest option code, in monospace -}
-codeWidth : List T.Option -> Int
-codeWidth opts =
-    opts |> List.map (.const >> T.showConst >> String.length) |> List.maximum |> Maybe.withDefault 4 |> (\n -> min 260 (n * 8 + 16))
+{-| Wide enough for the longest constant, in monospace, and for the Constant header -}
+codeWidth : List T.EnumConst -> Int
+codeWidth values =
+    values |> List.map (.const >> T.showConst >> String.length) |> List.maximum |> Maybe.withDefault 4 |> (\n -> max 72 (min 260 (n * 8 + 16)))
 
 
 {-| The primitives merged over an item type's lineage, while editing it: what each is, and
@@ -7604,7 +7604,7 @@ definitionView model =
             , el
                 [ Font.size 12
                 , Font.color grey
-                , htmlAttribute (Html.Attributes.title "With each element it uses resolved: its item types merged. A comment names an element where its name would be lost, and where a primitive or an option set comes from.")
+                , htmlAttribute (Html.Attributes.title "With each element it uses resolved: its item types merged. A comment names an element where its name would be lost, and where a primitive or an enumeration comes from.")
                 ]
                 (text "As the file writes it, with item types merged")
             ]
@@ -8446,16 +8446,16 @@ describeEdit e =
         "RemoveItemTypeProperty" ->
             "Remove " ++ str "prop" ++ " from " ++ str "id"
 
-        "UpsertEnumOption" ->
-            "Option " ++ constAt [ "option", "const" ] ++ " of " ++ str "id" ++ "'s " ++ at [ "option", "field" ] ++ ": " ++ quote (at [ "option", "title" ])
+        "UpsertEnumConst" ->
+            "Enumeration constant " ++ constAt [ "constant", "const" ] ++ " of " ++ str "id" ++ "'s " ++ at [ "constant", "field" ] ++ ": " ++ quote (at [ "constant", "title" ])
 
-        "RemoveEnumOption" ->
-            "Remove option " ++ constAt [ "const" ] ++ " from " ++ str "id" ++ "'s " ++ str "field"
+        "RemoveEnumConst" ->
+            "Remove enumeration constant " ++ constAt [ "const" ] ++ " from " ++ str "id" ++ "'s " ++ str "field"
 
-        "UpsertEnumOptionProp" ->
+        "UpsertEnumConstProp" ->
             "When " ++ str "id" ++ "'s " ++ str "field" ++ " is " ++ constAt [ "const" ] ++ ", constrain " ++ at [ "constraint", "prop" ]
 
-        "RemoveEnumOptionProp" ->
+        "RemoveEnumConstProp" ->
             "When " ++ str "id" ++ "'s " ++ str "field" ++ " is " ++ constAt [ "const" ] ++ ", stop constraining " ++ str "prop"
 
         tag ->

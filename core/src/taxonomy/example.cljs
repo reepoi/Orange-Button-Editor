@@ -111,13 +111,13 @@
 
 (defn- primitive-instance
   "An element's or item type's value: every primitive it declares. Enumerated fields are
-  drawn first, Unit before Value, so an option's constraints (a unit's pattern for Value)
-  apply to what follows; a unit is drawn only if some Value option meets its constraint."
+  drawn first, Unit before Value, so an enumeration constant's constraints (a unit's pattern for Value)
+  apply to what follows; a unit is drawn only if some Value enumeration constant meets its constraint."
   [mdl name rnd]
-  (let [{:keys [decls options]} (model/primitives mdl name)
+  (let [{:keys [decls enum-consts]} (model/primitives mdl name)
         out #js {}
         extra (js/Map.)
-        consts-of (fn [field] (:consts (get options field)))
+        consts-of (fn [field] (:consts (get enum-consts field)))
         ;; the numbers drawn, by primitive: [prop [value decimals precision]]
         values (atom [])
         on-number (fn [prop] (fn [drawn] (swap! values conj [prop drawn])))
@@ -127,13 +127,13 @@
     (doseq [field ["Unit" "Value"]
             :let [p (.get decls field)
                   consts (usable field (consts-of field))
-                  ;; options whose constraints leave every enumerated field something to pick
+                  ;; enumeration constants whose constraints leave every enumerated field something to pick
                   consts (let [ok (filterv (fn [c]
                                              (every? (fn [[prop constraint]]
                                                        (let [others (consts-of prop)]
                                                          (or (empty? others)
                                                              (some #(satisfies? % constraint) others))))
-                                                     (model/option-constraints mdl name field c)))
+                                                     (model/enum-const-constraints mdl name field c)))
                                            consts)]
                            (if (seq ok) ok consts))]
             :when (and p (seq consts))]
@@ -149,7 +149,7 @@
           (aset out field (mapv #(js/JSON.parse %) picked)))
         (let [c (pick rnd consts)]
           (aset out field (js/JSON.parse c))
-          (doseq [[prop constraint] (model/option-constraints mdl name field c)]
+          (doseq [[prop constraint] (model/enum-const-constraints mdl name field c)]
             (.set extra prop constraint)))))
     ;; the rest, by name
     (doseq [prop (sort (js/Array.from (.keys decls)))

@@ -9,7 +9,7 @@
             [taxonomy.edit :as edit]))
 
 (def ^:private tables
-  ["schema" "schema_reference" "item_type_property" "enum_option" "enum_option_prop"
+  ["schema" "schema_reference" "item_type_property" "enum_const" "enum_const_prop"
    "unmodelled" "document_meta" "lineage"])
 
 (defn- dump
@@ -68,16 +68,16 @@
           (ok! db {:tag "UpsertItemTypeProperty" :id color
                    :property {:prop "Unit" :json_type "string" :is_array false :required false}})
           (doseq [c ["Red" "Blue"]]
-            (ok! db {:tag "UpsertEnumOption" :id color
-                     :option {:field "Value" :const c :title c :description ""}}))
-          (ok! db {:tag "UpsertEnumOptionProp" :id color :field "Value" :const "Red"
+            (ok! db {:tag "UpsertEnumConst" :id color
+                     :constant {:field "Value" :const c :title c :description ""}}))
+          (ok! db {:tag "UpsertEnumConstProp" :id color :field "Value" :const "Red"
                    :constraint {:prop "Unit" :pattern "^[A-Z]+$"}})
-          (ok! db {:tag "UpsertEnumOptionProp" :id color :field "Value" :const "Blue"
+          (ok! db {:tag "UpsertEnumConstProp" :id color :field "Value" :const "Blue"
                    :constraint {:prop "Unit" :pattern "^[a-z]+$"}})
-          (ok! db {:tag "RemoveEnumOptionProp" :id color :field "Value" :const "Blue" :prop "Unit"})
-          (ok! db {:tag "UpsertEnumOption" :id color
-                   :option {:field "Value" :const "Green" :title "Green" :description "temporary"}})
-          (ok! db {:tag "RemoveEnumOption" :id color :field "Value" :const "Green"})
+          (ok! db {:tag "RemoveEnumConstProp" :id color :field "Value" :const "Blue" :prop "Unit"})
+          (ok! db {:tag "UpsertEnumConst" :id color
+                   :constant {:field "Value" :const "Green" :title "Green" :description "temporary"}})
+          (ok! db {:tag "RemoveEnumConst" :id color :field "Value" :const "Green"})
           (ok! db {:tag "UpsertItemTypeProperty" :id color
                    :property {:prop "Decimals" :json_type "integer" :is_array false :required false}})
           (ok! db {:tag "RemoveItemTypeProperty" :id color :prop "Decimals"})
@@ -135,11 +135,11 @@
                       "not a valid regular expression"]
                      [{:tag "AddReference" :parent role :relation "allOf" :child ahj}
                       (str "AccountRole would compose both AHJLevelCodeItemType and AccountRoleItemType, "
-                           "whose Value options differ")]
-                     [{:tag "UpsertEnumOption" :id ob-power
-                       :option {:field "Unit" :const "furlong" :title "Furlong" :description ""}}
-                      (str "OBElectricalPower would offer Unit option \"furlong\", which PowerItemType does not "
-                           "offer: OBElectricalPower builds on PowerItemType, so it can only narrow its options")]]]
+                           "whose Value enumerations differ")]
+                     [{:tag "UpsertEnumConst" :id ob-power
+                       :constant {:field "Unit" :const "furlong" :title "Furlong" :description ""}}
+                      (str "OBElectricalPower would offer Unit enumeration constant \"furlong\", which PowerItemType does not "
+                           "offer: OBElectricalPower builds on PowerItemType, so it can only narrow its enumeration")]]]
           (doseq [[e message] tries]
             (let [r (edit/apply! db e)]
               (assert/equal (:ok r) false (:tag e))

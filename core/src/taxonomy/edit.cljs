@@ -12,10 +12,10 @@
     {tag: 'UpsertItemTypeProperty', id, property: {prop, json_type, is_array, format,
                                                    pattern, unique_items, required}}
     {tag: 'RemoveItemTypeProperty', id, prop}
-    {tag: 'UpsertEnumOption', id, option: {field, const, title, description}}
-    {tag: 'RemoveEnumOption', id, field, const}
-    {tag: 'UpsertEnumOptionProp', id, field, const, constraint: {prop, format, pattern}}
-    {tag: 'RemoveEnumOptionProp', id, field, const, prop}
+    {tag: 'UpsertEnumConst', id, constant: {field, const, title, description}}
+    {tag: 'RemoveEnumConst', id, field, const}
+    {tag: 'UpsertEnumConstProp', id, field, const, constraint: {prop, format, pattern}}
+    {tag: 'RemoveEnumConstProp', id, field, const, prop}
 
   Ids are schema ids, or schema names, which are resolved when the edit runs (a diff names
   schemas, since those it creates have no id yet). const is a JSON value. Two forms appear only in edit_log: a
@@ -61,16 +61,16 @@
     {:prop (:prop p) :json_type (:json_type p) :is_array (:is_array p) :format (:format p)
      :pattern (:pattern p) :unique_items (:unique_items p) :required (:required p)}))
 
-(defn- options-of [conn where bind]
-  (vec (for [o (db/rows conn (str "SELECT * FROM enum_option WHERE " where " ORDER BY field, const") bind)]
-         {:tag "UpsertEnumOption" :id (:schema_id o)
-          :option {:field (:field o) :const (js/JSON.parse (:const o))
+(defn- enum-consts-of [conn where bind]
+  (vec (for [o (db/rows conn (str "SELECT * FROM enum_const WHERE " where " ORDER BY field, const") bind)]
+         {:tag "UpsertEnumConst" :id (:schema_id o)
+          :constant {:field (:field o) :const (js/JSON.parse (:const o))
                    :title (:title o) :description (:description o)}})))
 
-(defn- option-props-of [conn where bind]
-  (vec (for [q (db/rows conn (str "SELECT * FROM enum_option_prop WHERE " where
+(defn- enum-const-props-of [conn where bind]
+  (vec (for [q (db/rows conn (str "SELECT * FROM enum_const_prop WHERE " where
                                   " ORDER BY field, const, prop") bind)]
-         {:tag "UpsertEnumOptionProp" :id (:schema_id q) :field (:field q)
+         {:tag "UpsertEnumConstProp" :id (:schema_id q) :field (:field q)
           :const (js/JSON.parse (:const q))
           :constraint {:prop (:prop q) :format (:format q) :pattern (:pattern q)}})))
 
@@ -79,7 +79,7 @@
 
 (defn- delete-inverse
   "Everything needed to bring a schema back: itself with its own references, the references
-  to it, and its properties, options and their constraints"
+  to it, and its properties, enumeration constants and their constraints"
   [conn id]
   (let [s (schema-row conn id)
         own (db/rows conn "SELECT r.relation, r.child_id FROM schema_reference r
@@ -99,8 +99,8 @@
         {:tag "AddReference" :parent (:parent_id r) :relation (:relation r) :child id})
       (for [p (db/rows conn "SELECT prop FROM item_type_property WHERE item_type_id = ? ORDER BY prop" [id])]
         {:tag "UpsertItemTypeProperty" :id id :property (property-of conn id (:prop p))})
-      (options-of conn "schema_id = ?" [id])
-      (option-props-of conn "schema_id = ?" [id])))))
+      (enum-consts-of conn "schema_id = ?" [id])
+      (enum-const-props-of conn "schema_id = ?" [id])))))
 
 ;; Applying one edit: returns [inverse logged-edit touched-ids]
 
@@ -188,49 +188,49 @@
     (db/run! conn "DELETE FROM item_type_property WHERE item_type_id = ? AND prop = ?" [(:id e) (:prop e)])
     [{:tag "UpsertItemTypeProperty" :id (:id e) :property old} e [(:id e)]]))
 
-(defn- upsert-option! [conn e]
+(defn- upsert-enum-const! [conn e]
   (let [id (:id e)
-        o (:option e)
+        o (:constant e)
         c (const-text conn (:const o))
-        old (first (options-of conn "schema_id = ? AND field = ? AND const = ?" [id (:field o) c]))]
-    (db/run! conn "INSERT INTO enum_option (schema_id, field, const, title, description)
+        old (first (enum-consts-of conn "schema_id = ? AND field = ? AND const = ?" [id (:field o) c]))]
+    (db/run! conn "INSERT INTO enum_const (schema_id, field, const, title, description)
                    VALUES (?, ?, ?, ?, ?)
                    ON CONFLICT (schema_id, field, const) DO UPDATE SET
                      title = excluded.title, description = excluded.description"
              [id (:field o) c (or (:title o) "") (or (:description o) "")])
-    [(or old {:tag "RemoveEnumOption" :id id :field (:field o) :const (:const o)}) e [id]]))
+    [(or old {:tag "RemoveEnumConst" :id id :field (:field o) :const (:const o)}) e [id]]))
 
-(defn- remove-option! [conn e]
+(defn- remove-enum-const! [conn e]
   (let [id (:id e)
         c (const-text conn (:const e))
         bind [id (:field e) c]
-        old (or (first (options-of conn "schema_id = ? AND field = ? AND const = ?" bind))
-                (fail! "there is no such option"))
-        props (option-props-of conn "schema_id = ? AND field = ? AND const = ?" bind)]
-    (db/run! conn "DELETE FROM enum_option WHERE schema_id = ? AND field = ? AND const = ?" bind)
+        old (or (first (enum-consts-of conn "schema_id = ? AND field = ? AND const = ?" bind))
+                (fail! "there is no such enumeration constant"))
+        props (enum-const-props-of conn "schema_id = ? AND field = ? AND const = ?" bind)]
+    (db/run! conn "DELETE FROM enum_const WHERE schema_id = ? AND field = ? AND const = ?" bind)
     [(compound (cons old props)) e [id]]))
 
-(defn- upsert-option-prop! [conn e]
+(defn- upsert-enum-const-prop! [conn e]
   (let [id (:id e)
         c (const-text conn (:const e))
         q (:constraint e)
         _ (valid-pattern! (:pattern q))
-        old (first (option-props-of conn "schema_id = ? AND field = ? AND const = ? AND prop = ?"
+        old (first (enum-const-props-of conn "schema_id = ? AND field = ? AND const = ? AND prop = ?"
                                     [id (:field e) c (:prop q)]))]
-    (db/run! conn "INSERT INTO enum_option_prop (schema_id, field, const, prop, format, pattern)
+    (db/run! conn "INSERT INTO enum_const_prop (schema_id, field, const, prop, format, pattern)
                    VALUES (?, ?, ?, ?, ?, ?)
                    ON CONFLICT (schema_id, field, const, prop) DO UPDATE SET
                      format = excluded.format, pattern = excluded.pattern"
              [id (:field e) c (:prop q) (:format q) (:pattern q)])
-    [(or old {:tag "RemoveEnumOptionProp" :id id :field (:field e) :const (:const e) :prop (:prop q)})
+    [(or old {:tag "RemoveEnumConstProp" :id id :field (:field e) :const (:const e) :prop (:prop q)})
      e [id]]))
 
-(defn- remove-option-prop! [conn e]
+(defn- remove-enum-const-prop! [conn e]
   (let [id (:id e)
         bind [id (:field e) (const-text conn (:const e)) (:prop e)]
-        old (or (first (option-props-of conn "schema_id = ? AND field = ? AND const = ? AND prop = ?" bind))
+        old (or (first (enum-const-props-of conn "schema_id = ? AND field = ? AND const = ? AND prop = ?" bind))
                 (fail! "there is no such constraint"))]
-    (db/run! conn "DELETE FROM enum_option_prop WHERE schema_id = ? AND field = ? AND const = ? AND prop = ?"
+    (db/run! conn "DELETE FROM enum_const_prop WHERE schema_id = ? AND field = ? AND const = ? AND prop = ?"
              bind)
     [old e [id]]))
 
@@ -285,10 +285,10 @@
     "SetRelation" (set-relation! conn e)
     "UpsertItemTypeProperty" (upsert-property! conn e)
     "RemoveItemTypeProperty" (remove-property! conn e)
-    "UpsertEnumOption" (upsert-option! conn e)
-    "RemoveEnumOption" (remove-option! conn e)
-    "UpsertEnumOptionProp" (upsert-option-prop! conn e)
-    "RemoveEnumOptionProp" (remove-option-prop! conn e)
+    "UpsertEnumConst" (upsert-enum-const! conn e)
+    "RemoveEnumConst" (remove-enum-const! conn e)
+    "UpsertEnumConstProp" (upsert-enum-const-prop! conn e)
+    "RemoveEnumConstProp" (remove-enum-const-prop! conn e)
     "Compound" (compound! conn e)
     (fail! (str "unknown edit " (:tag e))))))
 

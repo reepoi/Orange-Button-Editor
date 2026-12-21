@@ -114,7 +114,7 @@
                              "\"double\"" "line\nbreak" "050" "true" "null" "1.5" "- item"
                              "{x}" "multi\n\nparagraph\n" "tab\there" "\\backslash")))
 
-(test "property: any description, usage tip or option text survives the round trip"
+(test "property: any description, usage tip or enumeration constant text survives the round trip"
       ^:async (fn []
         (js-await
          (fc/assert
@@ -123,13 +123,13 @@
            ^:async (fn [doc desc tips title]
              (let [{:keys [db]} (js-await (import/import-yaml (yaml/dump doc export/yaml-options)))]
                (.exec db #js {:sql "UPDATE schema SET description = ?, usage_tips = ?" :bind #js [desc tips]})
-               (.exec db #js {:sql "UPDATE enum_option SET title = ?" :bind #js [title]})
+               (.exec db #js {:sql "UPDATE enum_const SET title = ?" :bind #js [title]})
                (let [x (export/export-yaml db)
                      {db2 :db} (js-await (import/import-yaml x))]
                  (assert/deepEqual (.selectValues db2 "SELECT DISTINCT description FROM schema") #js [desc])
                  (assert/deepEqual (.selectValues db2 "SELECT DISTINCT usage_tips FROM schema") #js [tips])
-                 (when (pos? (.selectValue db2 "SELECT count(*) FROM enum_option"))
-                   (assert/deepEqual (.selectValues db2 "SELECT DISTINCT title FROM enum_option") #js [title]))
+                 (when (pos? (.selectValue db2 "SELECT count(*) FROM enum_const"))
+                   (assert/deepEqual (.selectValues db2 "SELECT DISTINCT title FROM enum_const") #js [title]))
                  (assert/equal (export/export-yaml db2) x)
                  (.close db) (.close db2)))))
           (clj->js (h/fc-options 30))))))

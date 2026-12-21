@@ -73,20 +73,20 @@
 ;; the whole body of one that composes nothing, its inline part otherwise.
 
 (defn- enum-field
-  "The primitive a top-level oneOf enumerates, when every option names only it"
-  [options]
-  (when (and (array? options) (pos? (count options)))
+  "The primitive a top-level oneOf enumerates, when every constant names only it"
+  [enum-consts]
+  (when (and (array? enum-consts) (pos? (count enum-consts)))
     (let [fields (map (fn [o]
                         (when (and (obj? o) (= ["properties"] (keys-of o)) (obj? (aget o "properties")))
                           (let [ps (keys-of (aget o "properties"))]
                             (when (and (= 1 (count ps)) (has? (aget (aget o "properties") (first ps)) "const"))
                               (first ps)))))
-                      options)]
+                      enum-consts)]
       (when (and (every? some? fields) (apply = fields)) (first fields)))))
 
 (defn- sugar-enum [part required?]
-  (let [options (aget part "oneOf")
-        field (enum-field options)
+  (let [enum-consts (aget part "oneOf")
+        field (enum-field enum-consts)
         decl (when field (aget (aget part "properties") field))]
     (if (and field (obj? decl) (string? (aget decl "type")) (not= "array" (aget decl "type"))
              (not (has? decl "oneOf")) (required? field))
@@ -95,7 +95,7 @@
                  [k (build (for [[p d] (entries v)]
                              [p (if (= p field)
                                   (build (conj (entries d)
-                                               ["oneOf" (mapv #(aget (aget % "properties") field) options)]))
+                                               ["oneOf" (mapv #(aget (aget % "properties") field) enum-consts)]))
                                   d)]))]
                  [k v])))
       part)))
@@ -109,7 +109,7 @@
                           (entries props)))]
     (if (and (= 1 (count nested)) (not (has? part "oneOf")) (required? (first (first nested))))
       (let [[field decl] (first nested)
-            options (mapv #(build [["properties" (build [[field %]])]]) (aget decl "oneOf"))
+            enum-consts (mapv #(build [["properties" (build [[field %]])]]) (aget decl "oneOf"))
             after (if (has? part "required") "required" "properties")]
         (build (mapcat (fn [[k v]]
                          (let [v (if (= "properties" k)
@@ -118,7 +118,7 @@
                                                  (build (for [[dk dv] (entries d) :when (not= "oneOf" dk)] [dk dv]))
                                                  d)]))
                                    v)]
-                           (if (= k after) [[k v] ["oneOf" options]] [[k v]])))
+                           (if (= k after) [[k v] ["oneOf" enum-consts]] [[k v]])))
                        (entries part))))
       part)))
 

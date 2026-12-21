@@ -3,10 +3,10 @@
   writes it, with every $ref to an element replaced by that
   element's resolved definition, its item types merged. Other $refs, and parents, stay as
   written. Written as YAML whose comments name an inlined element where its name would be
-  lost, and where a primitive or an option set comes from.
+  lost, and where a primitive or an enumeration comes from.
 
   Empty descriptions and usage tips of an inlined element are left out, since they say
-  nothing there. An option keeps its title and description even when empty, as the export
+  nothing there. An enumeration constant keeps its title and description even when empty, as the export
   writes it."
   (:require ["js-yaml$default" :as yaml]
             [taxonomy.export :as export]
@@ -40,16 +40,16 @@
 
 ;; Item types and elements: their primitives over the lineage
 
-(defn- option-body
-  "An option as the export writes it: const, title and description, even when empty"
+(defn- enum-const-body
+  "An enumeration constant as the export writes it: const, title and description, even when empty"
   [o]
   (object ["const" (js/JSON.parse (:const o))] ["title" (:title o)] ["description" (:description o)]))
 
-(defn- option-text
-  "An option of a field that is not an array, as the export writes it: under properties,
+(defn- enum-const-text
+  "An enumeration constant of a field that is not an array, as the export writes it: under properties,
   with what it requires of the other primitives"
   [o constraints notes self]
-  (let [own [(:field o) (option-body o)]
+  (let [own [(:field o) (enum-const-body o)]
         others (for [[prop c] constraints]
                  [prop (object ["format" (:format c)] ["pattern" (:pattern c)])])
         props (apply object (sort-by first (cons own others)))]
@@ -59,30 +59,30 @@
 
 (defn- primitive-part
   "properties, required and oneOf of an element or item type, resolved over its lineage. An
-  enumeration of one required primitive whose options constrain nothing else sits under that
+  enumeration of one required primitive whose constants constrain nothing else sits under that
   primitive, as the file writes it."
   [mdl name notes]
-  (let [{:keys [decls options]} (model/primitives mdl name)
+  (let [{:keys [decls enum-consts]} (model/primitives mdl name)
         props (sort-by :prop (js/Array.from (.values decls)))
         array? (fn [field] (some #(and (= field (:prop %)) (= 1 (:is_array %))) props))
         top-fields (remove array? ["Value" "Unit"])
-        enumerated (filterv #(get options %) top-fields)
+        enumerated (filterv #(get enum-consts %) top-fields)
         nested (when (= 1 (count enumerated))
                  (let [f (first enumerated)]
                    (when (and (some #(and (= f (:prop %)) (= 1 (:required %))) props)
-                              (every? #(zero? (count (js/Object.keys (model/option-constraints mdl name f (:const %)))))
-                                      (:rows (get options f))))
+                              (every? #(zero? (count (js/Object.keys (model/enum-const-constraints mdl name f (:const %)))))
+                                      (:rows (get enum-consts f))))
                      f)))
-        options-of (fn [field]
-                     (when-let [{:keys [rows]} (get options field)]
+        enum-consts-of (fn [field]
+                     (when-let [{:keys [rows]} (get enum-consts field)]
                        (vec (for [o rows]
                               (if (or (array? field) (= field nested))
-                                ;; an array's options are its items' values themselves, and so
+                                ;; an array's enumeration constants are its items' values themselves, and so
                                 ;; are those under their primitive
-                                (option-body o)
-                                (option-text o (model/option-constraints mdl name field (:const o)) notes name))))))
+                                (enum-const-body o)
+                                (enum-const-text o (model/enum-const-constraints mdl name field (:const o)) notes name))))))
         owner-note (fn [field label]
-                     (let [owner (:owner (get options field))]
+                     (let [owner (:owner (get enum-consts field))]
                        (when (and owner (not= owner name)) (str label (from [owner])))))
         properties (when (seq props)
                      (let [o #js {}]
@@ -91,28 +91,28 @@
                                      body (cond
                                             (= 1 (:is_array p))
                                             (let [items (apply object ["type" (:json_type p)]
-                                                               (conj restrict ["oneOf" (options-of (:prop p))]))]
-                                              (note! notes items "oneOf" (owner-note (:prop p) "options "))
+                                                               (conj restrict ["oneOf" (enum-consts-of (:prop p))]))]
+                                              (note! notes items "oneOf" (owner-note (:prop p) "enumeration "))
                                               (object ["type" "array"] ["items" items]
                                                       ["uniqueItems" (when (= 1 (:unique_items p)) true)]))
 
                                             (= nested (:prop p))
                                             (let [d (apply object ["type" (:json_type p)]
-                                                           (conj restrict ["oneOf" (options-of (:prop p))]))]
-                                              (note! notes d "oneOf" (owner-note (:prop p) "options "))
+                                                           (conj restrict ["oneOf" (enum-consts-of (:prop p))]))]
+                                              (note! notes d "oneOf" (owner-note (:prop p) "enumeration "))
                                               d)
 
                                             :else (apply object ["type" (:json_type p)] restrict))]]
                          (aset o (:prop p) body)
                          (note! notes o (:prop p) (from (remove #(= name %) (:sources p)))))
                        o))
-        top-options (vec (mapcat options-of (remove #(= nested %) top-fields)))
+        top-enum-consts (vec (mapcat enum-consts-of (remove #(= nested %) top-fields)))
         required (vec (keep #(when (= 1 (:required %)) (:prop %)) props))
         part [["properties" properties]
               ["required" (when (seq required) required)]
-              ["oneOf" (when (seq top-options) top-options)]]]
+              ["oneOf" (when (seq top-enum-consts) top-enum-consts)]]]
     {:pairs part
-     :oneOf-note (let [notes-of (keep #(owner-note % (str % " options ")) (remove #(= nested %) top-fields))]
+     :oneOf-note (let [notes-of (keep #(owner-note % (str % " enumeration ")) (remove #(= nested %) top-fields))]
                    (when (seq notes-of) (.join (vec notes-of) "; ")))}))
 
 ;; An element, resolved; any schema, with the elements it refers to resolved in place

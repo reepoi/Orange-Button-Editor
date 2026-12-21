@@ -26,7 +26,7 @@
 
 (def ^:private singular
   {"members" "member" "parents" "parent" "items" "item" "variants" "variant" "item types" "item type"
-   "units" "unit" "enum values" "enum value" "primitives" "primitive"
+   "units" "unit" "enumeration constants" "enumeration constant" "primitives" "primitive"
    "descriptions of" "the description of"})
 
 (defn- const-text [c] (if (string? c) c (js/JSON.stringify c)))
@@ -65,14 +65,14 @@
         "UpsertItemTypeProperty" (when-not (new? (:id e))
                                    (note! (:id e) ["sets" "primitives"] (:prop (:property e))))
         "RemoveItemTypeProperty" (note! (:id e) ["removes" "primitives"] (:prop e))
-        "UpsertEnumOption" (when-not (new? (:id e))
-                             (note! (:id e) ["sets" (if (= "Unit" (:field (:option e))) "units" "enum values")]
-                                    (const-text (:const (:option e)))))
-        "RemoveEnumOption" (note! (:id e) ["removes" (if (= "Unit" (:field e)) "units" "enum values")]
+        "UpsertEnumConst" (when-not (new? (:id e))
+                             (note! (:id e) ["sets" (if (= "Unit" (:field (:constant e))) "units" "enumeration constants")]
+                                    (const-text (:const (:constant e)))))
+        "RemoveEnumConst" (note! (:id e) ["removes" (if (= "Unit" (:field e)) "units" "enumeration constants")]
                                   (const-text (:const e)))
-        "UpsertEnumOptionProp" (when-not (new? (:id e))
+        "UpsertEnumConstProp" (when-not (new? (:id e))
                                  (note! (:id e) ["sets" "validators of"] (const-text (:const e))))
-        "RemoveEnumOptionProp" (note! (:id e) ["removes" "validators of"] (const-text (:const e)))
+        "RemoveEnumConstProp" (note! (:id e) ["removes" "validators of"] (const-text (:const e)))
         nil))
     (vec
      (remove nil?

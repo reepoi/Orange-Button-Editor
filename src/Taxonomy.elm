@@ -2,22 +2,22 @@ module Taxonomy exposing
     ( Header
     , Json(..)
     , ListRow
-    , Option
-    , OptionConstraint
+    , EnumConst
+    , EnumConstConstraint
     , Primitive
     , Problem
     , Reference
     , User
     , countSql
-    , effectiveOptions
+    , effectiveEnumerations
     , headerDecoder
     , headerSql
     , jsonDecoder
     , listRowDecoder
     , membersSql
-    , optionDecoder
+    , enumConstDecoder
     , namesSql
-    , optionsSql
+    , enumConstsSql
     , showConstraints
     , pageSize
     , pageSql
@@ -172,8 +172,8 @@ headerDecoder =
 
 {-| A schema this one refers to, through its own references or one it inherits (via names
 the schema the reference belongs to). Its value says what a document holds there: for an
-element its Value's type and how many options its Value and Unit have ("string · 11 unit
-options"), for an array what it is an array of, whose names are its items. -}
+element its Value's type and how many enumeration constants its Value and Unit have ("string · 11 unit
+enumeration constants"), for an array what it is an array of, whose names are its items. -}
 type alias Reference =
     { relation : String
     , name : String
@@ -185,8 +185,8 @@ type alias Reference =
     }
 
 
-{-| An element's option counts are those of the narrowest set in its lineage, the set with the
-fewest options, since descendants only narrow -}
+{-| An element's enumeration constant counts are those of the narrowest set in its lineage, the set with the
+fewest enumeration constants, since descendants only narrow -}
 referencesSql : String
 referencesSql =
     """SELECT r.relation, c.name, c.kind, c.description, p.name AS via,
@@ -197,13 +197,13 @@ referencesSql =
      ORDER BY ip.format IS NULL, ip.is_array DESC LIMIT 1)
   END AS value_type,
   CASE WHEN c.kind = 'element' THEN
-    (SELECT count(*) FROM lineage l2 JOIN enum_option o ON o.schema_id = l2.ancestor_id
+    (SELECT count(*) FROM lineage l2 JOIN enum_const o ON o.schema_id = l2.ancestor_id
      WHERE l2.id = c.id AND o.field = 'Value' GROUP BY o.schema_id ORDER BY count(*) LIMIT 1)
-  END AS value_options,
+  END AS value_enum_consts,
   CASE WHEN c.kind = 'element' THEN
-    (SELECT count(*) FROM lineage l2 JOIN enum_option o ON o.schema_id = l2.ancestor_id
+    (SELECT count(*) FROM lineage l2 JOIN enum_const o ON o.schema_id = l2.ancestor_id
      WHERE l2.id = c.id AND o.field = 'Unit' GROUP BY o.schema_id ORDER BY count(*) LIMIT 1)
-  END AS unit_options,
+  END AS unit_enum_consts,
   CASE WHEN c.kind = 'array' THEN
     (SELECT group_concat(x.name, ', ' ORDER BY x.name) FROM schema_reference r2 JOIN schema x ON x.id = r2.child_id
      WHERE r2.parent_id = c.id)
@@ -229,10 +229,10 @@ referenceDecoder =
         (D.field "via" D.string)
         (D.map2 referenceValue
             (D.field "kind" D.string)
-            (D.map5 (\t v u items rel -> { valueType = t, valueOptions = v, unitOptions = u, arrayItems = items, arrayRelation = rel })
+            (D.map5 (\t v u items rel -> { valueType = t, valueEnumConsts = v, unitEnumConsts = u, arrayItems = items, arrayRelation = rel })
                 (D.field "value_type" (D.nullable D.string))
-                (D.field "value_options" (D.nullable D.int))
-                (D.field "unit_options" (D.nullable D.int))
+                (D.field "value_enum_consts" (D.nullable D.int))
+                (D.field "unit_enum_consts" (D.nullable D.int))
                 (D.field "array_items" (D.nullable D.string))
                 (D.field "array_relation" (D.nullable D.string))
             )
@@ -242,14 +242,14 @@ referenceDecoder =
 
 referenceValue :
     String
-    -> { valueType : Maybe String, valueOptions : Maybe Int, unitOptions : Maybe Int, arrayItems : Maybe String, arrayRelation : Maybe String }
+    -> { valueType : Maybe String, valueEnumConsts : Maybe Int, unitEnumConsts : Maybe Int, arrayItems : Maybe String, arrayRelation : Maybe String }
     -> String
 referenceValue kind v =
     case kind of
         "element" ->
             [ v.valueType
-            , Maybe.map (\n -> String.fromInt n ++ " options") v.valueOptions
-            , Maybe.map (\n -> String.fromInt n ++ " unit options") v.unitOptions
+            , Maybe.map (\n -> String.fromInt n ++ " enumeration constants") v.valueEnumConsts
+            , Maybe.map (\n -> String.fromInt n ++ " unit enumeration constants") v.unitEnumConsts
             ]
                 |> List.filterMap identity
                 |> String.join " · "
@@ -355,18 +355,18 @@ orElse a b =
             b
 
 
-type alias Option =
+type alias EnumConst =
     { source : String
     , field : String
     , const : String
     , title : String
     , description : String
-    , constraints : List OptionConstraint
+    , constraints : List EnumConstConstraint
     }
 
 
-{-| What an option requires of another primitive: a format or a pattern -}
-type alias OptionConstraint =
+{-| What an enumeration constant requires of another primitive: a format or a pattern -}
+type alias EnumConstConstraint =
     { prop : String
     , format : Maybe String
     , pattern : Maybe String
@@ -374,7 +374,7 @@ type alias OptionConstraint =
 
 
 {-| "Value matches ^[0-9]+$; …" -}
-showConstraints : List OptionConstraint -> String
+showConstraints : List EnumConstConstraint -> String
 showConstraints cs =
     cs
         |> List.map
@@ -394,22 +394,22 @@ showConstraints cs =
         |> String.join "; "
 
 
-optionsSql : String
-optionsSql =
+enumConstsSql : String
+enumConstsSql =
     """SELECT a.name AS source, o.field, o.const, o.title, o.description,
   (SELECT json_group_array(json_object('prop', q.prop, 'format', q.format, 'pattern', q.pattern))
-   FROM (SELECT * FROM enum_option_prop ORDER BY prop) q
+   FROM (SELECT * FROM enum_const_prop ORDER BY prop) q
    WHERE q.schema_id = o.schema_id AND q.field = o.field AND q.const = o.const) AS constraints
 FROM lineage l
 JOIN schema a ON a.id = l.ancestor_id
-JOIN enum_option o ON o.schema_id = a.id
+JOIN enum_const o ON o.schema_id = a.id
 WHERE l.id = (SELECT id FROM schema WHERE name = ?)
 ORDER BY o.field DESC, o.const"""
 
 
-optionDecoder : Decoder Option
-optionDecoder =
-    D.map6 Option
+enumConstDecoder : Decoder EnumConst
+enumConstDecoder =
+    D.map6 EnumConst
         (D.field "source" D.string)
         (D.field "field" D.string)
         (D.field "const" D.string)
@@ -418,9 +418,9 @@ optionDecoder =
         (D.field "constraints" (D.string |> D.andThen (embedded (D.list constraintDecoder))))
 
 
-constraintDecoder : Decoder OptionConstraint
+constraintDecoder : Decoder EnumConstConstraint
 constraintDecoder =
-    D.map3 OptionConstraint
+    D.map3 EnumConstConstraint
         (D.field "prop" D.string)
         (D.field "format" (D.nullable D.string))
         (D.field "pattern" (D.nullable D.string))
@@ -437,12 +437,12 @@ embedded decoder json =
             D.fail (D.errorToString e)
 
 
-{-| The options in effect for each field: the narrowest set in the lineage, which the rules
+{-| The enumeration constants in effect for each field: the narrowest set in the lineage, which the rules
 guarantee every other set contains -}
-effectiveOptions : List Option -> List ( String, List Option )
-effectiveOptions rows =
+effectiveEnumerations : List EnumConst -> List ( String, List EnumConst )
+effectiveEnumerations rows =
     let
-        bySource : Dict ( String, String ) (List Option)
+        bySource : Dict ( String, String ) (List EnumConst)
         bySource =
             List.foldr (\o -> Dict.update ( o.field, o.source ) (\v -> Just (o :: Maybe.withDefault [] v))) Dict.empty rows
 
@@ -457,7 +457,7 @@ effectiveOptions rows =
                     |> List.map Tuple.second
                     |> List.sortBy List.length
                     |> List.head
-                    |> Maybe.map (\opts -> ( field, opts ))
+                    |> Maybe.map (\values -> ( field, values ))
             )
 
 

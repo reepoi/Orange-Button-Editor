@@ -1,4 +1,4 @@
-// Editing an item type's primitives, its options and their per-option constraints.
+// Editing an item type's primitives, its enumeration constants and their per-constant constraints.
 // The steps run in order on one page, each building on the last, as a person would use the app.
 import { test, expect } from "@playwright/test";
 
@@ -38,7 +38,7 @@ test("declare Value and Unit", async () => {
   await page.getByRole("heading", { name: "Own primitives 1", exact: true }).waitFor();
   await page.getByRole("button", { name: "+ Unit" }).click();
   await page.getByRole("heading", { name: "Own primitives 2", exact: true }).waitFor();
-  await page.getByText("No enumeration values of its own yet.").waitFor();
+  await page.getByText("No constants of its own yet.").waitFor();
 });
 test("make Value an array of unique integers, then a string again", async () => {
   await page.getByRole("radio", { name: "integer" }).first().click();
@@ -90,7 +90,7 @@ test("a valid pattern shows in the value summary", async () => {
   await page.getByRole("heading", { name: "Own primitives 2", exact: true }).click();
   await shown.waitFor({ state: "detached" });
 });
-test("add a Unit option", async () => {
+test("add a Unit enumeration constant", async () => {
   await page.getByLabel("New Unit", { exact: true }).fill("Digits");
   await page.getByLabel("Title", { exact: true }).last().fill("Digits only");
   await page.getByRole("button", { name: "Add", exact: true }).last().click();
@@ -108,10 +108,10 @@ test("constrain Value when Unit is Digits", async () => {
   await page.getByText("Value matches ^[0-9]+$").waitFor();
   await form.waitFor({ state: "detached" });
 });
-test("Value with a pattern of its own can no longer be constrained per option", async () => {
+test("Value with a pattern of its own can no longer be constrained per constant", async () => {
   await page.getByLabel("Pattern of Value (empty for none)").fill("^[0-9A-Z]+$");
   await page.getByRole("heading", { name: "Own primitives 2", exact: true }).click();
-  await page.getByText(/would constrain Value both by a format or pattern and by option .*; Value may have one or the other/).first().waitFor();
+  await page.getByText(/would constrain Value both by a format or pattern and by enumeration constant .*; Value may have one or the other/).first().waitFor();
   await shot("p-refused");
   await page.getByRole("button", { name: "Revert" }).click();
 });

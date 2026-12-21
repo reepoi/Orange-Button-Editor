@@ -30,10 +30,10 @@
    :props (group (db/rows conn "SELECT s.name AS schema, p.* FROM item_type_property p
                                 JOIN schema s ON s.id = p.item_type_id ORDER BY p.prop")
                  #(:schema %))
-   :options (group (db/rows conn "SELECT s.name AS schema, o.field, o.const, o.title, o.description
-                                  FROM enum_option o JOIN schema s ON s.id = o.schema_id ORDER BY o.const")
+   :enum-consts (group (db/rows conn "SELECT s.name AS schema, o.field, o.const, o.title, o.description
+                                  FROM enum_const o JOIN schema s ON s.id = o.schema_id ORDER BY o.const")
                    #(str (:schema %) " " (:field %)))
-   :option-props (group (db/rows conn "SELECT s.name AS schema, q.* FROM enum_option_prop q
+   :enum-const-props (group (db/rows conn "SELECT s.name AS schema, q.* FROM enum_const_prop q
                                        JOIN schema s ON s.id = q.schema_id ORDER BY q.prop")
                         #(str (:schema %) " " (:field %) " " (:const %)))})
 
@@ -56,7 +56,7 @@
 (defn primitives
   "The primitives of an element or item type over its lineage: each prop's declaration (one
   per prop, since the rules make the lineage agree, keeping any format or pattern, with
-  :sources, the item types that declare it), and the options in effect for each enumerated
+  :sources, the item types that declare it), and the enumeration constants in effect for each enumerated
   field (the narrowest set, i.e. their intersection, with :owner, the item type that has it)"
   [mdl name]
   (let [lineage (ancestors-of mdl name)
@@ -71,8 +71,8 @@
                        :sources (conj (:sources old) a))
                 (assoc p :sources [a])))))
     {:decls decls
-     :options (into {} (for [field ["Unit" "Value"]
-                             :let [sets (keep (fn [a] (let [os (rows-of (:options mdl) (str a " " field))]
+     :enum-consts (into {} (for [field ["Unit" "Value"]
+                             :let [sets (keep (fn [a] (let [os (rows-of (:enum-consts mdl) (str a " " field))]
                                                          (when (seq os) [a os])))
                                               lineage)]
                              :when (seq sets)]
@@ -82,12 +82,12 @@
                                    :rows (filterv in-all? os)
                                    :consts (mapv #(:const %) (filterv in-all? os))})]))}))
 
-(defn option-constraints
-  "{prop {:format :pattern :from}} that choosing an option puts on the other primitives, from
-  any item type in the lineage that has the option (:from names it)"
+(defn enum-const-constraints
+  "{prop {:format :pattern :from}} that choosing an enumeration constant puts on the other primitives, from
+  any item type in the lineage that has the enumeration constant (:from names it)"
   [mdl name field c]
   (into {} (for [a (ancestors-of mdl name)
-                 q (rows-of (:option-props mdl) (str a " " field " " c))]
+                 q (rows-of (:enum-const-props mdl) (str a " " field " " c))]
              [(:prop q) {:format (:format q) :pattern (:pattern q) :from a}])))
 
 (defn members

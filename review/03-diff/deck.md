@@ -16,7 +16,7 @@ workspace against the file it was opened from.
 @code core/src/taxonomy/diff.cljs::snapshot
 
 `snapshot` reads each table into a map keyed by names: a reference by
-(parent, relation, child), an option by (schema, field, const).
+(parent, relation, child), an enumeration constant by (schema, field, const).
 
 @code core/src/taxonomy/diff.cljs::changed
 
@@ -47,7 +47,7 @@ is one edit and the references to it follow.
 
 Creates and renames come first, so the names exist; then row changes and
 added references; then removed references; then deletes. A schema whose kind
-changed is deleted first and created again. Removing an option also removes
+changed is deleted first and created again. Removing an enumeration constant also removes
 its constraints, so those are not listed twice.
 
 ## Applying a diff {#apply}
@@ -70,9 +70,9 @@ name; `schemas-named` lists the names an edit uses.
 
 @code core/src/taxonomy/diff.cljs::dependencies
 
-Also: a create on the delete that frees its name, an option on the property
-it enumerates, a constraint on its option and the properties it involves, and
-removing a property on removing the options and constraints that use it.
+Also: a create on the delete that frees its name, an enumeration constant on the property
+it enumerates, a constraint on its constant and the properties it involves, and
+removing a property on removing the enumeration constants and constraints that use it.
 
 ## Dropping with dependents {#drop}
 
@@ -96,7 +96,7 @@ description of Mass".
 
 Names are sorted and listed as "A, B and C"; one name takes the singular
 noun. Deprecations get their own sentence, "Deprecates A and B", even for a
-new schema. A new schema's own references, primitives and options are part of its
+new schema. A new schema's own references, primitives and enumeration constants are part of its
 "Adds" sentence, not listed again.
 
 @code core/src/taxonomy/changelog.cljs::relation-words

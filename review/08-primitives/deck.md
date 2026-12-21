@@ -39,7 +39,7 @@ there, and neither spec has a narrower word for format and pattern alone.
 Choosing enumeration shows the primitive's own values (Value, Title,
 Description, Constraints) under it; once it has values, the other choices are
 greyed out until they are removed. With nothing set, a Unit shows enumeration
-and a Value a pattern (`optionsByDefault`).
+and a Value a pattern (`enumerationByDefault`).
 
 ## The pattern field {#pattern}
 
@@ -65,18 +65,18 @@ it (a rule requires that); otherwise it takes the usual shape: Value a
 required string, Decimals and Precision integers, StartTime and EndTime
 date-times.
 
-# Per-option constraints
+# Per-enumeration-value constraints
 
 ## Structured constraints {#structured}
 
-An option can require something of another primitive: Unit `Digits` requires
+An enumeration constant can require something of another primitive: Unit `Digits` requires
 Value to match `^[0-9]+$`.
 
-@code src/Taxonomy.elm::optionsSql
+@code src/Taxonomy.elm::enumConstsSql
 
-The options query returns each option's constraints as a JSON array.
+The enumeration constants query returns each constant's constraints as a JSON array.
 
-@code src/Taxonomy.elm::OptionConstraint
+@code src/Taxonomy.elm::EnumConstConstraint
 
 Elm decodes them into records, so the view can offer Remove on each one.
 
@@ -91,22 +91,22 @@ Elm decodes them into records, so the view can offer Remove on each one.
 Only string primitives with no format or pattern anywhere in the lineage. The
 form offers just those, so most refusals cannot happen.
 
-<!-- at core/sql/checks.sql from "-- check: option_props_agree" until "-- check: const_value" -->
+<!-- at core/sql/checks.sql from "-- check: enum_const_props_agree" until "-- check: const_value" -->
 @code core/sql/checks.sql:204-249
 
-The rules let only those take a per-option one. If the primitive later gets a
+The rules let only those take a per-constant one. If the primitive later gets a
 pattern of its own, this rule refuses that edit and says why.
 
 ## The form {#form}
 
-@code src/Main.elm::optionConstraints
+@code src/Main.elm::enumConstConstraints
 
-Each option lists its constraints, each with Remove. While some primitive is
-still free, "+ Validation" opens a small form for that option.
+Each enumeration constant lists its constraints, each with Remove. While some primitive is
+still free, "+ Validation" opens a small form for that enumeration constant.
 
 @code src/Main.elm::ConstraintForm
 
-The form's state lives in the model: the option (field and const), the
+The form's state lives in the model: the enumeration constant (field and const), the
 primitive, a format or a pattern, and the reason if the edit was refused.
 
 @code src/Main.elm::constraintFormView
@@ -126,5 +126,5 @@ reason when it does not.
 
 `prims.spec.mjs` creates a bare item type, declares Value and Unit, changes
 the type and the array flags, is refused an invalid pattern, adds a Unit
-option with a constraint on Value, is refused a pattern that conflicts with
+enumeration constant with a constraint on Value, is refused a pattern that conflicts with
 it, and checks that the example follows the constraint.

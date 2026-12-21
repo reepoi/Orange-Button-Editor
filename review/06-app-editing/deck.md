@@ -208,11 +208,11 @@ in turn; a chosen suggestion says so, and a second click takes it out. Each
 pick shows as a chip whose × (`closeMark`) is grey, darkening on hover, as
 every × in the app is: the mark says remove without colour.
 
-## Options with their titles {#options}
+## Enumeration constants with their titles {#enumeration}
 
-@code src/Main.elm::optionEditor
+@code src/Main.elm::enumerationEditor
 
-A new option of a field that something in the lineage already enumerates
+A new enumeration constant of a field that something in the lineage already enumerates
 comes from the narrowest inherited set, with its title and description: only
 those are compatible.
 
@@ -258,4 +258,4 @@ from its file, deck 07.)
 `edit.spec.mjs` edits a description, undoes it, adds and removes a member,
 checks that the picker offers only allowed kinds, renames with a bad and a
 good name, creates schemas (and is refused when an element would compose two
-basic item types), retitles an option, deletes, and exports.
+basic item types), retitles an enumeration constant, deletes, and exports.

@@ -7,11 +7,11 @@
             [taxonomy.export :as export]
             [taxonomy.checks :as checks]))
 
-(defn- item-type [props & [options]]
+(defn- item-type [props & [enum-consts]]
   (cond-> {:description "" :type "object" :properties props}
-    options (assoc :oneOf options)))
+    enum-consts (assoc :oneOf enum-consts)))
 
-(defn- unit-options [& units]
+(defn- unit-enum-consts [& units]
   (mapv (fn [u] {:properties {:Unit {:const u :title u :description ""}}}) units))
 
 (defn- ref [n] {"$ref" (str "#/components/schemas/" n)})
@@ -19,11 +19,11 @@
 (def ^:private base
   {"StringItemType" (item-type {:Value {:type "string"}})
    "NumberItemType" (item-type {:Value {:type "number"}})
-   "PowerItemType" (item-type {:Unit {:type "string"}} (unit-options "W" "kW" "MW"))
+   "PowerItemType" (item-type {:Unit {:type "string"}} (unit-enum-consts "W" "kW" "MW"))
    "SmallPowerItemType" {:description ""
                          :allOf [(ref "PowerItemType")
                                  {:properties {:Unit {:type "string"}}
-                                  :oneOf (unit-options "W" "kW")}]}
+                                  :oneOf (unit-enum-consts "W" "kW")}]}
    "Power" {:description "" :allOf [(ref "NumberItemType") (ref "PowerItemType")]}})
 
 (defn ^:async problems-of
@@ -45,19 +45,19 @@
                           ;; the two also disagree on Value's type
                           [["element_basic_item_type" "Both"] ["type_agreement" "Both"]])))
 
-(test "a descendant may narrow its parent's options but not add to them"
+(test "a descendant may narrow its parent's enumeration but not add to it"
       ^:async (fn []
         (assert/deepEqual (js-await (problems-of {"BigPowerItemType"
                                                   {:description ""
                                                    :allOf [(ref "PowerItemType")
                                                            {:properties {:Unit {:type "string"}}
-                                                            :oneOf (unit-options "MW" "GW")}]}}))
+                                                            :oneOf (unit-enum-consts "MW" "GW")}]}}))
                           [["enum_compatible" "BigPowerItemType"]])))
 
-(test "unrelated option sets in one element must nest"
+(test "unrelated enumerations in one element must nest"
       ^:async (fn []
         (let [found (js-await (problems-of {"OtherPowerItemType" (item-type {:Unit {:type "string"}}
-                                                                            (unit-options "W" "GW"))
+                                                                            (unit-enum-consts "W" "GW"))
                                             "Odd" {:description ""
                                                    :allOf [(ref "NumberItemType") (ref "SmallPowerItemType")
                                                            (ref "OtherPowerItemType")]}}))]
@@ -82,14 +82,14 @@
                            ["const_value" "TextPowerItemType"] ["const_value" "TextPowerItemType"]
                            ["const_value" "TextPowerItemType"]])))
 
-(test "an array field's options cannot carry validators"
+(test "an array field's enumeration constants cannot carry validators"
       ^:async (fn []
         (assert/deepEqual (js-await (problems-of {"SchemeItemType"
                                                   (item-type {:Unit {:type "array" :items {:type "string"}}
                                                               :Value {:type "string"}}
                                                              [{:properties {:Unit {:const "A" :title "" :description ""}
                                                                             :Value {:pattern "^[0-9]+$"}}}])}))
-                          [["option_field" "SchemeItemType"]])))
+                          [["enum_const_field" "SchemeItemType"]])))
 
 (test "a schema cannot compose itself"
       ^:async (fn []
@@ -98,7 +98,7 @@
                                                                           {:properties {:Value {:type "string"}}}]}}))
                           [["allof_cycle" "LoopItemType"]])))
 
-(test "an option must suit every schema that inherits it"
+(test "an enumeration constant must suit every schema that inherits it"
       ^:async (fn []
         (assert/deepEqual (js-await (problems-of {"DateItemType" (item-type {:Value {:type "string" :format "date"}})
                                                   "CodeItemType" (item-type {:Value {:type "string"}}

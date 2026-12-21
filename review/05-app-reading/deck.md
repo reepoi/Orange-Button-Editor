@@ -177,7 +177,7 @@ After an edit the open ones load again; the old rows stay until they arrive.
 @code src/Main.elm::loadDetail
 
 Selecting a schema runs four queries at once: the header, its references,
-its primitives over the lineage and its options over the lineage. Each answer
+its primitives over the lineage and its enumeration constants over the lineage. Each answer
 fills its part of `detail` as it arrives.
 
 @code src/Taxonomy.elm::referencesSql
@@ -197,20 +197,20 @@ An element's or item type's value at a glance.
 The primitives merged over the lineage: one per prop, keeping any format or
 pattern, each linked to the item types that declare it.
 
-@code src/Taxonomy.elm::effectiveOptions
+@code src/Taxonomy.elm::effectiveEnumerations
 
-The options in effect, which are the narrowest set in the lineage, since the
+The enumeration constants in effect, which are the narrowest set in the lineage, since the
 rules guarantee every other set contains it.
 
 @code src/Main.elm::valueCard
 
-The card itself: a one-line summary, then a table per option set. In Edit
+The card itself: a one-line summary, then a table per enumeration. In Edit
 mode an item type keeps the summary and gets its editor under it (deck 08).
 
 @code src/Main.elm::valueSummary
 
 The summary says each fact once, a part per primitive: `Value string,
-required · Unit one of 11 options`. An item type says which item types
+required · Unit one of 11 constants`. An item type says which item types
 require a primitive when it does not itself ("required by PowerItemType"), and
 where a primitive it does not declare comes from.
 
@@ -230,7 +230,7 @@ into the taxonomy.
 
 @code src/Main.elm::membersTable
 
-Members say what each holds (`string · 11 unit options`, `array of Comment`).
+Members say what each holds (`string · 11 unit enumeration constants`, `array of Comment`).
 The object's own and inherited members are one list: elements, then objects,
 then arrays, each by name (`kindOrder`). An inherited one says "from System"
 after its name, linking to where it is edited. One header stays while the rows

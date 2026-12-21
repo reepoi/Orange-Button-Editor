@@ -14,7 +14,7 @@ and moving through it shows each slide's code beside it.
 | `05-app-reading` | the Elm app: opening, the list, a schema, the tabs |
 | `06-app-editing` | editing in the app: drafts, the picker, dialogs, undo |
 | `07-changes-view` | changes since opening, taking edits back |
-| `08-primitives` | editing primitives and per-option constraints |
+| `08-primitives` | editing primitives and per-constant constraints |
 | `09-search` | the search language, pills and completions |
 | `10-browser-tests` | the Playwright tests |
 | `11-resolved-definition` | the OpenAPI tab: a schema as the file writes it, its elements resolved, with comments on where parts come from |

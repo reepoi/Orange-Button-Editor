@@ -39,7 +39,7 @@
             (assert/ok (not (and (.-allOf b) (= 1 (count (.-allOf b))) (not (.-type b)))) n)
             (assert/ok (not (some-> b .-items .-allOf (.-length) (= 1))) n))
           (assert/equal (count (filter #(.-oneOf (aget sugared %)) (filter #(.endsWith % "ItemType") (js/Object.keys sugared))))
-                        1 "only the item type whose options constrain another primitive keeps a top-level oneOf")
+                        1 "only the item type whose enumeration constants constrain another primitive keeps a top-level oneOf")
           ;; the core form: metadata on top, items always a list
           (assert/deepEqual (js/Object.keys (aget core "ACOutputs")) ["description" "allOf" "x-ob-usage-tips"])
           (assert/deepEqual (.-items (aget (.-allOf (aget core "ACOutputs")) 0))
@@ -118,7 +118,7 @@
      :back (schemas (sugar/desugar (sugar/sugar core)))
      :core (schemas core)}))
 
-(def ^:private unit-options
+(def ^:private unit-enum-consts
   [{"properties" {"Unit" {"const" "a" "title" "A" "description" ""}}}
    {"properties" {"Unit" {"const" "b" "title" "B" "description" ""}}}])
 
@@ -126,11 +126,11 @@
       (fn []
         (let [{:keys [sugared back core]}
               (round {"Required" {"type" "object" "properties" {"Unit" {"type" "string"}}
-                                  "required" ["Unit"] "oneOf" unit-options}
+                                  "required" ["Unit"] "oneOf" unit-enum-consts}
                       "Optional" {"type" "object" "properties" {"Unit" {"type" "string"}}
-                                  "oneOf" unit-options}
+                                  "oneOf" unit-enum-consts}
                       "Composed" {"allOf" [{"$ref" "#/components/schemas/Required"}
-                                           {"properties" {"Unit" {"type" "string"}} "oneOf" unit-options}]}
+                                           {"properties" {"Unit" {"type" "string"}} "oneOf" unit-enum-consts}]}
                       "Crossed" {"type" "object" "properties" {"Unit" {"type" "string"} "Value" {"type" "string"}}
                                  "required" ["Unit"]
                                  "oneOf" [{"properties" {"Unit" {"const" "a" "title" "" "description" ""}

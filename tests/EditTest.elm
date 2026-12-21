@@ -17,7 +17,7 @@ expected =
       , CreateSchema { name = "FixturePowerItemType", kind = "item_type", references = [ ( AllOf, "PowerItemType" ) ] }
       )
     , ( "narrow its units to one"
-      , UpsertEnumOption "FixturePowerItemType" { field = "Unit", const = E.string "kW", title = "Kilowatt", description = "" }
+      , UpsertEnumConst "FixturePowerItemType" { field = "Unit", const = E.string "kW", title = "Kilowatt", description = "" }
       )
     , ( "create an item type with no references"
       , CreateSchema { name = "FixtureCodeItemType", kind = "item_type", references = [] }
@@ -30,23 +30,23 @@ expected =
       , UpsertItemTypeProperty "FixtureCodeItemType"
             { prop = "Unit", jsonType = "string", isArray = False, format = Nothing, pattern = Nothing, uniqueItems = False, required = False }
       )
-    , ( "add an option"
-      , UpsertEnumOption "FixtureCodeItemType" { field = "Unit", const = E.string "Digits", title = "Digits", description = "Only digits" }
+    , ( "add an enumeration constant"
+      , UpsertEnumConst "FixtureCodeItemType" { field = "Unit", const = E.string "Digits", title = "Digits", description = "Only digits" }
       )
-    , ( "constrain another primitive by an option"
-      , UpsertEnumOptionProp "FixtureCodeItemType" "Unit" (E.string "Digits") { prop = "Value", format = Nothing, pattern = Just "^[0-9]+$" }
+    , ( "constrain another primitive by an enumeration constant"
+      , UpsertEnumConstProp "FixtureCodeItemType" "Unit" (E.string "Digits") { prop = "Value", format = Nothing, pattern = Just "^[0-9]+$" }
       )
-    , ( "remove the constraint", RemoveEnumOptionProp "FixtureCodeItemType" "Unit" (E.string "Digits") "Value" )
-    , ( "remove the option", RemoveEnumOption "FixtureCodeItemType" "Unit" (E.string "Digits") )
+    , ( "remove the constraint", RemoveEnumConstProp "FixtureCodeItemType" "Unit" (E.string "Digits") "Value" )
+    , ( "remove the enumeration constant", RemoveEnumConst "FixtureCodeItemType" "Unit" (E.string "Digits") )
     , ( "remove a primitive", RemoveItemTypeProperty "FixtureCodeItemType" "Unit" )
     , ( "create an element"
       , CreateSchema { name = "FixtureCount", kind = "element", references = [ ( AllOf, "IntegerItemType" ) ] }
       )
-    , ( "add a number option"
+    , ( "add a number enumeration constant"
       , CreateSchema { name = "FixtureLevelItemType", kind = "item_type", references = [ ( AllOf, "IntegerItemType" ) ] }
       )
-    , ( "option with an integer const"
-      , UpsertEnumOption "FixtureLevelItemType" { field = "Value", const = E.int 3, title = "Three", description = "" }
+    , ( "enumeration constant with an integer const"
+      , UpsertEnumConst "FixtureLevelItemType" { field = "Value", const = E.int 3, title = "Three", description = "" }
       )
     , ( "set a description", SetDescription "FixtureCount" "How many there are" )
     , ( "set usage tips", SetUsageTips "FixtureCount" "Count whole items only." )

@@ -1,7 +1,7 @@
 module Edit exposing
     ( Constraint
     , Edit(..)
-    , EnumOption
+    , EnumConst
     , Property
     , Relation(..)
     , encode
@@ -14,7 +14,7 @@ bridge as tagged JSON, the shapes core/src/taxonomy/edit.cljs lists; shared fixt
 that this encoder produces them.
 
 Schemas are named rather than numbered: the app reads names, and the core resolves them when
-the edit runs. A const is a JSON value, so a number option stays a number.
+the edit runs. A const is a JSON value, so a number enumeration constant stays a number.
 
 -}
 
@@ -43,7 +43,7 @@ type alias Property =
     }
 
 
-type alias EnumOption =
+type alias EnumConst =
     { field : String
     , const : E.Value
     , title : String
@@ -70,10 +70,10 @@ type Edit
     | SetRelation { parent : SchemaName, from : Relation, to : Relation }
     | UpsertItemTypeProperty SchemaName Property
     | RemoveItemTypeProperty SchemaName String
-    | UpsertEnumOption SchemaName EnumOption
-    | RemoveEnumOption SchemaName String E.Value
-    | UpsertEnumOptionProp SchemaName String E.Value Constraint
-    | RemoveEnumOptionProp SchemaName String E.Value String
+    | UpsertEnumConst SchemaName EnumConst
+    | RemoveEnumConst SchemaName String E.Value
+    | UpsertEnumConstProp SchemaName String E.Value Constraint
+    | RemoveEnumConstProp SchemaName String E.Value String
 
 
 relationToString : Relation -> String
@@ -187,10 +187,10 @@ encode edit =
         RemoveItemTypeProperty id prop ->
             tagged "RemoveItemTypeProperty" [ ( "id", E.string id ), ( "prop", E.string prop ) ]
 
-        UpsertEnumOption id o ->
-            tagged "UpsertEnumOption"
+        UpsertEnumConst id o ->
+            tagged "UpsertEnumConst"
                 [ ( "id", E.string id )
-                , ( "option"
+                , ( "constant"
                   , E.object
                         [ ( "field", E.string o.field )
                         , ( "const", o.const )
@@ -200,16 +200,16 @@ encode edit =
                   )
                 ]
 
-        RemoveEnumOption id field const ->
-            tagged "RemoveEnumOption" [ ( "id", E.string id ), ( "field", E.string field ), ( "const", const ) ]
+        RemoveEnumConst id field const ->
+            tagged "RemoveEnumConst" [ ( "id", E.string id ), ( "field", E.string field ), ( "const", const ) ]
 
-        UpsertEnumOptionProp id field const c ->
-            tagged "UpsertEnumOptionProp"
+        UpsertEnumConstProp id field const c ->
+            tagged "UpsertEnumConstProp"
                 [ ( "id", E.string id )
                 , ( "field", E.string field )
                 , ( "const", const )
                 , ( "constraint", E.object [ ( "prop", E.string c.prop ), ( "format", nullable c.format ), ( "pattern", nullable c.pattern ) ] )
                 ]
 
-        RemoveEnumOptionProp id field const prop ->
-            tagged "RemoveEnumOptionProp" [ ( "id", E.string id ), ( "field", E.string field ), ( "const", const ), ( "prop", E.string prop ) ]
+        RemoveEnumConstProp id field const prop ->
+            tagged "RemoveEnumConstProp" [ ( "id", E.string id ), ( "field", E.string field ), ( "const", const ), ( "prop", E.string prop ) ]

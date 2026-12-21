@@ -22,11 +22,11 @@
                                      p.pattern, p.unique_items, p.required
                               FROM item_type_property p JOIN schema s ON s.id = p.item_type_id")
                   #(str (:schema %) "\u0000" (:prop %)))
-   :options (by-key (rows conn "SELECT s.name AS schema, o.field, o.const, o.title, o.description
-                                FROM enum_option o JOIN schema s ON s.id = o.schema_id")
+   :enum-consts (by-key (rows conn "SELECT s.name AS schema, o.field, o.const, o.title, o.description
+                                FROM enum_const o JOIN schema s ON s.id = o.schema_id")
                     #(str (:schema %) "\u0000" (:field %) "\u0000" (:const %)))
-   :option-props (by-key (rows conn "SELECT s.name AS schema, q.field, q.const, q.prop, q.format, q.pattern
-                                     FROM enum_option_prop q JOIN schema s ON s.id = q.schema_id")
+   :enum-const-props (by-key (rows conn "SELECT s.name AS schema, q.field, q.const, q.prop, q.format, q.pattern
+                                     FROM enum_const_prop q JOIN schema s ON s.id = q.schema_id")
                          #(str (:schema %) "\u0000" (:field %) "\u0000" (:const %) "\u0000" (:prop %)))})
 
 (defn- rename-in
@@ -43,9 +43,9 @@
        :refs (rekey (:refs snap) [:parent :child]
                     #(str (:parent %) "\u0000" (:relation %) "\u0000" (:child %)))
        :props (rekey (:props snap) [:schema] #(str (:schema %) "\u0000" (:prop %)))
-       :options (rekey (:options snap) [:schema]
+       :enum-consts (rekey (:enum-consts snap) [:schema]
                        #(str (:schema %) "\u0000" (:field %) "\u0000" (:const %)))
-       :option-props (rekey (:option-props snap) [:schema]
+       :enum-const-props (rekey (:enum-const-props snap) [:schema]
                             #(str (:schema %) "\u0000" (:field %) "\u0000" (:const %) "\u0000" (:prop %)))})))
 
 (defn- signature
@@ -59,7 +59,7 @@
      [(:kind s) (:description s) (:usage_tips s) (:deprecated s)
       (sort (for [[_ r] (:refs snap) :when (= name (:parent r))]
               (str (:relation r) " " (if (= name (:child r)) "@self" (:child r)))))
-      (own :props :schema) (own :options :schema) (own :option-props :schema)])))
+      (own :props :schema) (own :enum-consts :schema) (own :enum-const-props :schema)])))
 
 (defn- find-renames
   "{base-name target-name} for deleted and created schemas that match apart from the name,
@@ -81,13 +81,13 @@
               :format (:format p) :pattern (:pattern p)
               :unique_items (= 1 (:unique_items p)) :required (= 1 (:required p))}})
 
-(defn- option-edit [o]
-  {:tag "UpsertEnumOption" :id (:schema o)
-   :option {:field (:field o) :const (js/JSON.parse (:const o))
+(defn- enum-const-edit [o]
+  {:tag "UpsertEnumConst" :id (:schema o)
+   :constant {:field (:field o) :const (js/JSON.parse (:const o))
             :title (:title o) :description (:description o)}})
 
-(defn- option-prop-edit [q]
-  {:tag "UpsertEnumOptionProp" :id (:schema q) :field (:field q) :const (js/JSON.parse (:const q))
+(defn- enum-const-prop-edit [q]
+  {:tag "UpsertEnumConstProp" :id (:schema q) :field (:field q) :const (js/JSON.parse (:const q))
    :constraint {:prop (:prop q) :format (:format q) :pattern (:pattern q)}})
 
 (defn- changed
@@ -129,13 +129,13 @@
         base-live {:schemas (live (:schemas base) :name)
                    :refs (into {} (remove (fn [[_ r]] (or (gone? (:parent r)) (gone? (:child r)))) (:refs base)))
                    :props (live (:props base) :schema)
-                   :options (live (:options base) :schema)
-                   :option-props (live (:option-props base) :schema)}
+                   :enum-consts (live (:enum-consts base) :schema)
+                   :enum-const-props (live (:enum-const-props base) :schema)}
         [props+ props-] (changed (:props base-live) (:props target))
-        [options+ options-] (changed (:options base-live) (:options target))
-        [oprops+ oprops-] (changed (:option-props base-live) (:option-props target))
+        [enum-consts+ enum-consts-] (changed (:enum-consts base-live) (:enum-consts target))
+        [enum-const-props+ enum-const-props-] (changed (:enum-const-props base-live) (:enum-const-props target))
         [refs+ refs-] (changed (:refs base-live) (:refs target))
-        removed-options (set (for [o options-] (str (:schema o) "\u0000" (:field o) "\u0000" (:const o))))]
+        removed-enum-consts (set (for [o enum-consts-] (str (:schema o) "\u0000" (:field o) "\u0000" (:const o))))]
     (vec
      (concat
       ;; a schema whose kind changed goes first, so its name is free for the create
@@ -159,14 +159,14 @@
         {:tag "SetDeprecated" :id n :deprecated (= 1 (:deprecated t))})
       (for [p props-] {:tag "RemoveItemTypeProperty" :id (:schema p) :prop (:prop p)})
       (map property-edit props+)
-      (for [q oprops-
-            :when (not (contains? removed-options (str (:schema q) "\u0000" (:field q) "\u0000" (:const q))))]
-        {:tag "RemoveEnumOptionProp" :id (:schema q) :field (:field q)
+      (for [q enum-const-props-
+            :when (not (contains? removed-enum-consts (str (:schema q) "\u0000" (:field q) "\u0000" (:const q))))]
+        {:tag "RemoveEnumConstProp" :id (:schema q) :field (:field q)
          :const (js/JSON.parse (:const q)) :prop (:prop q)})
-      (for [o options-]
-        {:tag "RemoveEnumOption" :id (:schema o) :field (:field o) :const (js/JSON.parse (:const o))})
-      (map option-edit options+)
-      (map option-prop-edit oprops+)
+      (for [o enum-consts-]
+        {:tag "RemoveEnumConst" :id (:schema o) :field (:field o) :const (js/JSON.parse (:const o))})
+      (map enum-const-edit enum-consts+)
+      (map enum-const-prop-edit enum-const-props+)
       (for [r refs+] {:tag "AddReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
       ;; removed references, then deletes
       (for [r refs-] {:tag "RemoveReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
@@ -182,8 +182,8 @@
 
 ;; Removing edits from a diff. An edit depends on the edits that make what it names exist:
 ;; the create or rename that gives a schema its name, the delete that frees a name for a
-;; create, the property an option enumerates or constrains, and the option a constraint is
-;; on. A property is removed only after the options and constraints that use it.
+;; create, the property an enumeration constant enumerates or constrains, and the constant a constraint is
+;; on. A property is removed only after the enumeration constants and constraints that use it.
 
 (defn- schemas-named
   "The schema names an edit mentions"
@@ -192,7 +192,7 @@
                          (when (= "CreateSchema" (:tag e)) [(:name e)])
                          (map #(:child %) (:references e)))))
 
-(defn- option-key [e] (str (:id e) "\u0000" (:field e) "\u0000" (js/JSON.stringify (:const e))))
+(defn- enum-const-key [e] (str (:id e) "\u0000" (:field e) "\u0000" (js/JSON.stringify (:const e))))
 
 (defn dependencies
   "For each edit, the indexes of the edits in the list it depends on"
@@ -213,16 +213,16 @@
                    j)
                  (case (:tag e)
                    "CreateSchema" (tagged "DeleteSchema" #(= (:name e) (:id %)))
-                   "UpsertEnumOption" (property (:id e) (:field (:option e)))
-                   "UpsertEnumOptionProp" (concat (property (:id e) (:field e))
+                   "UpsertEnumConst" (property (:id e) (:field (:constant e)))
+                   "UpsertEnumConstProp" (concat (property (:id e) (:field e))
                                                   (property (:id e) (:prop (:constraint e)))
-                                                  (tagged "UpsertEnumOption"
-                                                          #(= (option-key e)
-                                                              (option-key (assoc % :field (:field (:option %))
-                                                                                   :const (:const (:option %)))))))
-                   "RemoveItemTypeProperty" (concat (tagged "RemoveEnumOption"
+                                                  (tagged "UpsertEnumConst"
+                                                          #(= (enum-const-key e)
+                                                              (enum-const-key (assoc % :field (:field (:constant %))
+                                                                                   :const (:const (:constant %)))))))
+                   "RemoveItemTypeProperty" (concat (tagged "RemoveEnumConst"
                                                             #(and (= (:id e) (:id %)) (= (:prop e) (:field %))))
-                                                    (tagged "RemoveEnumOptionProp"
+                                                    (tagged "RemoveEnumConstProp"
                                                             #(and (= (:id e) (:id %))
                                                                   (or (= (:prop e) (:field %)) (= (:prop e) (:prop %))))))
                    []))))))))

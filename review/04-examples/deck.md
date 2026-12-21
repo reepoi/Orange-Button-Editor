@@ -56,8 +56,8 @@ It drops it after any edit (`changed!`), so Regenerate does not query SQLite.
 
 An element's value is the union of its item types' primitives. Each prop has
 one declaration (the rules make the lineage agree), and each enumerated field
-takes the options in effect: the narrowest set in the lineage. It also notes
-which item types declare each prop and which one owns the options, for the
+takes the enumeration constants in effect: the narrowest set in the lineage. It also notes
+which item types declare each prop and which one owns the enumeration constants, for the
 resolved definition's comments.
 
 ## Units before values {#units-first}
@@ -68,9 +68,9 @@ Enumerated fields are drawn first, Unit before Value, because a unit can
 constrain the value: Unit `LEI` requires Value to match `^[0-9A-Za-z]{20}$`.
 A period's EndTime comes after its StartTime.
 
-@code core/src/taxonomy/model.cljs::option-constraints
+@code core/src/taxonomy/model.cljs::enum-const-constraints
 
-A unit is drawn only if some Value option meets its constraint, so the
+A unit is drawn only if some Value enumeration constant meets its constraint, so the
 example never paints itself into a corner.
 
 ## Scalars from formats and patterns {#scalars}

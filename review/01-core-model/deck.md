@@ -27,15 +27,15 @@ An object's variants are a `oneOf` or `anyOf` list of objects beside its
 `allOf`: a value of it is also exactly one, or at least one, of them. Unlike
 its parents, they add no lineage.
 
-## Item types: primitives, options, constraints {#item-types}
+## Item types: primitives, enumeration constants, constraints {#item-types}
 
 <!-- at core/sql/schema.sql from "-- Item types: the primitives" until "-- Escape hatch" -->
 @code core/sql/schema.sql:62-105
 
 An item type declares primitives (`Value`, `Unit`, `Decimals`, ...), each with
 a JSON type, an optional format or pattern, array and required flags
-(`item_type_property`). It may enumerate one field (`enum_option`, its
-`oneOf`), and an option may constrain another primitive (`enum_option_prop`:
+(`item_type_property`). It may enumerate one field (`enum_const`, its
+`oneOf`), and a constant may constrain another primitive (`enum_const_prop`:
 Unit `LEI` requires Value to match a pattern). Consts are stored as JSON text,
 so `3` and `"3"` stay different.
 
@@ -134,7 +134,7 @@ its time interval last.
 
 @code core/src/taxonomy/export.cljs::yaml-options
 
-Options by const.
+Enumeration constants by const.
 
 @code core/src/taxonomy/export.cljs::export-yaml
 
@@ -177,7 +177,7 @@ the nested form and fail the top-level one.
 
 @code core/src/taxonomy/sugar.cljs::sugar-enum
 
-Every option must name only that primitive: one whose Unit options set a
+Every enumeration constant must name only that primitive: one whose Unit constants set a
 pattern on Value keeps the top-level form.
 
 # Rules
@@ -222,12 +222,12 @@ file is still valid OpenAPI.
 
 ## A rule, for example {#enum-compatible}
 
-<!-- at core/sql/checks.sql from "-- check: enum_compatible" until "-- check: option_field" -->
+<!-- at core/sql/checks.sql from "-- check: enum_compatible" until "-- check: enum_const_field" -->
 @code core/sql/checks.sql:111-153
 
 Enumerations along a lineage must be compatible: a descendant offers only
-options its ancestor has, and two unrelated item types in one lineage (two
-item types an element composes) must have nested option sets, so the
+enumeration constants its ancestor has, and two unrelated item types in one lineage (two
+item types an element composes) must have nested enumerations, so the
 narrower set is the one in effect.
 
 ## Rules about one row are triggers {#triggers}
@@ -265,7 +265,7 @@ spellcheck of name parts is not run.
 
 ## Each rule, broken on purpose {#checks-tests}
 
-<!-- at core/test/taxonomy/checks_test.cljs from "(defn ^:async problems-of" until "(test \"unrelated option sets" -->
+<!-- at core/test/taxonomy/checks_test.cljs from "(defn ^:async problems-of" until "(test \"unrelated enumerations" -->
 @code core/test/taxonomy/checks_test.cljs:29-55
 
 `checks_test` starts from a small file that is clean (power item types, one

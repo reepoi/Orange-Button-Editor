@@ -51,11 +51,11 @@
             (doseq [n (names db)]
               (let [v (:value (example/generate-in mdl n 1 nil))]
                 (assert/equal (valid? n v) nil (str n ": " (js/JSON.stringify (valid? n v))))))
-            ;; an option the lineage does not offer, and a unit's pattern from an item type it composes
+            ;; an enumeration constant the lineage does not offer, and a unit's pattern from an item type it composes
             (assert/notEqual (valid? "AccountRole" #js {:Value "NotARole"}) nil)
             (assert/notEqual (valid? "ProdID" #js {:Unit "LEI" :Value "too short"}) nil)
             (assert/equal (valid? "ProdID" #js {:Unit "LEI" :Value "ABCDEFGHIJ0123456789"}) nil)
-            ;; a member resolved in place still checks its options
+            ;; a member resolved in place still checks its enumeration constants
             (assert/notEqual (valid? "Account" #js {:AccountRole #js {:Value "NotARole"}}) nil))
           (.close db))))
 
@@ -92,21 +92,21 @@
                                   "AnswerOptions:\n  description: ''\n  type: array\n  items:  # AnswerOption\n"))
           (.close db))))
 
-(test "comments name where a part comes from, and options sit under their primitive"
+(test "comments name where a part comes from, and enumeration constants sit under their primitive"
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
               mdl (model/model db)
               text (fn [n] (:yaml (resolve/definition-in db mdl n)))]
           (assert/deepEqual (comments (text "AccountRole"))
                             ["    Value:  # from AccountRoleItemType and StringItemType"
-                             "      oneOf:  # options from AccountRoleItemType"])
-          ;; an option keeps an empty description, as the export writes it
+                             "      oneOf:  # enumeration from AccountRoleItemType"])
+          ;; an enumeration constant keeps an empty description, as the export writes it
           (assert/ok (.includes (text "AccountRole")
                                 (str "      - const: AccountsReceivableNet\n"
                                      "        title: AccountsReceivableNet\n"
                                      "        description: ''\n")))
-          ;; options that constrain another primitive stay at the top
-          (assert/ok (.includes (text "ProdID") "  oneOf:  # Unit options from IdentifierTypeItemType\n"))
+          ;; enumeration constants that constrain another primitive stay at the top
+          (assert/ok (.includes (text "ProdID") "  oneOf:  # Unit enumeration from IdentifierTypeItemType\n"))
           ;; an item type is shown as the file writes it, so its own parts carry no comment
           (assert/deepEqual (comments (text "MassUnitItemType")) [])
           (.close db))))

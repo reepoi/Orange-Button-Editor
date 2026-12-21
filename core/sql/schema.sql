@@ -78,7 +78,7 @@ CREATE TABLE item_type_property (
 );
 
 -- Enumeration entries: oneOf on an item type, or items.oneOf when the property is an array
-CREATE TABLE enum_option (
+CREATE TABLE enum_const (
   schema_id   INTEGER NOT NULL REFERENCES schema(id) ON DELETE CASCADE,
   field       TEXT NOT NULL CHECK (field IN ('Value', 'Unit')),
   const       TEXT NOT NULL CHECK (json_valid(const)),  -- JSON, so its type is kept
@@ -87,12 +87,12 @@ CREATE TABLE enum_option (
   PRIMARY KEY (schema_id, field, const)  -- exported sorted by const
 );
 
--- What an enum option requires of another property of the same item type,
+-- What an enumeration constant requires of another property of the same item type,
 -- e.g. Unit = 'LEI' requires Value to match ^[0-9A-Za-z]{20}$
-CREATE TABLE enum_option_prop (
+CREATE TABLE enum_const_prop (
   schema_id INTEGER NOT NULL,
-  field     TEXT NOT NULL,   -- the option's property, e.g. 'Unit'
-  const     TEXT NOT NULL,   -- the option, e.g. '"LEI"'
+  field     TEXT NOT NULL,   -- the enumeration constant's property, e.g. 'Unit'
+  const     TEXT NOT NULL,   -- the enumeration constant, e.g. '"LEI"'
   prop      TEXT NOT NULL,   -- the property it constrains, e.g. 'Value'
   format    TEXT,
   pattern   TEXT,
@@ -100,7 +100,7 @@ CREATE TABLE enum_option_prop (
   CHECK (format IS NULL OR pattern IS NULL),
   CHECK (format IS NOT NULL OR pattern IS NOT NULL),
   PRIMARY KEY (schema_id, field, const, prop),
-  FOREIGN KEY (schema_id, field, const) REFERENCES enum_option
+  FOREIGN KEY (schema_id, field, const) REFERENCES enum_const
     ON DELETE CASCADE ON UPDATE CASCADE
 );
 

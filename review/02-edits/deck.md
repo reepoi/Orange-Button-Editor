@@ -22,17 +22,17 @@ because a diff creates schemas that have no id yet.
 the edit as applied (with resolved ids), and the ids of the schemas it
 touched, for the checks.
 
-@code core/src/taxonomy/edit.cljs::upsert-option!
+@code core/src/taxonomy/edit.cljs::upsert-enum-const!
 
 The inverse is read from the rows before they change, so undo needs no
-snapshot. Here, the option as it was, or a delete if it is new.
+snapshot. Here, the enumeration constant as it was, or a delete if it is new.
 
 ## Deleting brings everything back {#delete}
 
 @code core/src/taxonomy/edit.cljs::delete-inverse
 
 A delete's inverse must restore the schema, its own references, the
-references other schemas had to it, its primitives, options and their
+references other schemas had to it, its primitives, enumeration constants and their
 constraints, and any unmodelled keys. `delete-inverse` gathers them into one
 Compound edit.
 
@@ -70,7 +70,7 @@ breaks a rule. Warnings (soft rules) go back with the result.
 
 A refused edit leaves nothing wrong, so the refusal says what the edited
 schema would be, from each hard check's third column: "IdentifierTypeItemType
-would constrain Value both by a format or pattern and by options …". Schemas
+would constrain Value both by a format or pattern and by enumeration constants …". Schemas
 that use it follow only for a reason of their own, said once with three of
 them: "AHJID, AssemblyID, ChecklistTemplateID and 35 more, which use
 IdentifierTypeItemType, would compose 2 basic item types; …".
