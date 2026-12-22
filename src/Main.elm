@@ -28,6 +28,8 @@ import Random
 import Route exposing (Params, Route(..), Source(..), Tab(..))
 import Search
 import Set exposing (Set)
+import Svg
+import Svg.Attributes as SA
 import Task
 import Taxonomy as T
 import Time
@@ -4290,15 +4292,41 @@ exportButtons model =
         [ Input.button [ paddingXY 12 6, Border.roundEach { topLeft = 4, bottomLeft = 4, topRight = 0, bottomRight = 0 }, Border.width 1, Border.color line, mouseOver [ Background.color hairline ] ]
             { onPress = Just (ExportYaml "sugared"), label = text "Export YAML" }
         , Input.button
-            [ paddingXY 8 6
+            -- as tall as Export YAML beside it: the caret alone is shorter than a line of text
+            [ height fill
+            , paddingXY 8 0
             , Border.roundEach { topLeft = 0, bottomLeft = 0, topRight = 4, bottomRight = 4 }
             , Border.widthEach { top = 1, bottom = 1, right = 1, left = 0 }
             , Border.color line
             , mouseOver [ Background.color hairline ]
             , htmlAttribute (Html.Attributes.attribute "aria-label" "Export options")
             ]
-            { onPress = Just ToggleExportMenu, label = text "▾" }
+            { onPress = Just ToggleExportMenu, label = disclosure True }
         ]
+
+
+{-| The triangle that opens and closes a list of members, and the Export menu's caret: drawn,
+not a font's ▸ ▾, which most system fonts draw small and each a different size. It is filled
+with the text colour (currentColor), so Font.color and mouseOver colour it. -}
+disclosure : Bool -> Element msg
+disclosure open =
+    el [ centerY ]
+        (html
+            (Svg.svg [ SA.width "10", SA.height "10", SA.viewBox "0 0 10 10", Html.Attributes.attribute "aria-hidden" "true" ]
+                [ Svg.polygon
+                    [ SA.fill "currentColor"
+                    , SA.points
+                        (if open then
+                            "0,2 10,2 5,8"
+
+                         else
+                            "2,0 8,5 2,10"
+                        )
+                    ]
+                    []
+                ]
+            )
+        )
 
 
 topBar : Model -> Element Msg
@@ -5085,14 +5113,7 @@ listRow ws p depth expandable open path r =
                         )
                     )
                 ]
-                (text
-                    (if open then
-                        "▾"
-
-                     else
-                        "▸"
-                    )
-                )
+                (disclosure open)
 
           else
             el [ width (px 12) ] none
@@ -7499,14 +7520,7 @@ usersTree model name =
                         column [ spacing 6 ]
                             [ row [ spacing 8 ]
                                 [ el [ pointer, width (px 14), Font.color grey, Events.onClick (ToggleUsers u.name) ]
-                                    (text
-                                        (if open then
-                                            "▾"
-
-                                         else
-                                            "▸"
-                                        )
-                                    )
+                                    (disclosure open)
                                 , schemaLink ("contains:" ++ name) u.name
                                 , el [ Font.color grey, Font.size 12 ] (text (relationLabel u.relation))
                                 , kindTag u.kind
