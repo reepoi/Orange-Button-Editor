@@ -5065,8 +5065,27 @@ listRows model ws p parents r =
 
             else
                 []
+
+        -- a line down from the open triangle's point to the last member, so it shows where
+        -- the members end without indenting them further; drawn in front of the rows, whose
+        -- backgrounds would hide it, and letting clicks through
+        guide =
+            el
+                [ width (px 1)
+                , height fill
+                , moveRight (toFloat (12 + 16 * List.length parents + 5))
+                , Background.color faint
+                , htmlAttribute (Html.Attributes.style "pointer-events" "none")
+                ]
+                none
     in
-    listRow ws p (List.length parents) expandable open path r :: members
+    if List.isEmpty members then
+        [ listRow ws p (List.length parents) expandable open path r ]
+
+    else
+        [ listRow ws p (List.length parents) expandable open path r
+        , column [ width fill, inFront guide ] members
+        ]
 
 
 listRow : Workspace -> Params -> Int -> Bool -> Bool -> List String -> T.ListRow -> Element Msg
@@ -5083,7 +5102,7 @@ listRow ws p depth expandable open path r =
     in
     row
         [ width fill
-        , paddingEach { left = 12 + 16 * depth, right = 12, top = 4, bottom = 4 }
+        , paddingEach { left = 16 * depth, right = 12, top = 0, bottom = 0 }
         , spacing 8
         , pointer
         , Events.onClick (Select r.name)
@@ -5095,10 +5114,13 @@ listRow ws p depth expandable open path r =
             )
         , mouseOver [ Background.color wash ]
         ]
-        [ -- the disclosure toggles the members without selecting the row
+        [ -- the disclosure toggles the members without selecting the row; it takes the whole
+          -- block left of the name, the row's height, so it needs no aim
           if expandable then
             el
-                [ width (px 12)
+                [ width (px 24)
+                , height fill
+                , paddingEach { left = 12, right = 2, top = 0, bottom = 0 }
                 , Font.color grey
                 , Font.size 12
                 , mouseOver [ Font.color ink ]
@@ -5116,10 +5138,11 @@ listRow ws p depth expandable open path r =
                 (disclosure open)
 
           else
-            el [ width (px 12) ] none
+            el [ width (px 24) ] none
         , el
-            -- clip cuts at the text's line box, so the padding inside it keeps descenders (g, y)
-            ([ width fill, clip, paddingXY 0 4 ]
+            -- clip cuts at the text's line box, so the padding inside it keeps descenders (g, y);
+            -- the row's own height comes from it, so the disclosure's block is the row's height
+            ([ width fill, clip, paddingXY 0 8 ]
                 ++ (if r.deprecated then
                         [ Font.strike, Font.color grey, htmlAttribute (Html.Attributes.title "deprecated") ]
 
