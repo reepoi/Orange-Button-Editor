@@ -718,6 +718,11 @@ components:
     AnyURIItemType:
       description: 'Enum source prefixes: stdi'
       type: object
+      properties:
+        Value:
+          type: string
+      required:
+      - Value
       x-ob-usage-tips: ''
     ApplicationProtocol:
       description: Protocol for Application Layer as referenced in OSI 7-layer stack
@@ -4088,6 +4093,11 @@ components:
     DomainItemType:
       description: 'Enum source prefixes: nonnum'
       type: object
+      properties:
+        Value:
+          type: string
+      required:
+      - Value
       x-ob-usage-tips: ''
     DownTime:
       description: An object containing data describing a time period during which a PV system is not capable of operating.
@@ -11549,6 +11559,11 @@ components:
     Receiver:
       description: Entity receiving the service from the provider
       type: object
+      properties:
+        Value:
+          type: string
+      required:
+      - Value
       x-ob-usage-tips: ''
     RefCellCalibrationConstantAtRptCond:
       description: Ratio of reference cell current to irradiance at spectrum for reporting condition, termed C_RC in ASTM E2848-11. Units of A/(W/m2).
@@ -14231,6 +14246,11 @@ components:
     TextBlockItemType:
       description: textBlockItemType specializes xmlNodesItemType. The unescaped content MUST have mixed content containing a simple string, or a fragment of XHTML or a mixture of both.
       type: object
+      properties:
+        Value:
+          type: string
+      required:
+      - Value
       x-ob-usage-tips: ''
     Tilt:
       description: Tilt is the angle relative to horizontal. Horizontal is defined as the x,y plane of a right-hand coordinate system where the the x-axis is East, y-axis is North, and the z-axis is vertical.
@@ -14335,6 +14355,11 @@ components:
     Token:
       description: 'Enum source prefixes: xs'
       type: object
+      properties:
+        Value:
+          type: string
+      required:
+      - Value
       x-ob-usage-tips: ''
     ToolItem:
       description: A tool or piece of equipment
