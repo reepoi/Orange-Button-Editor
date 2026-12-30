@@ -7547,7 +7547,7 @@ dialogBody gitHub tab dialog =
         SignInDialog d ->
             [ el [ Font.size 16, Font.semiBold ] (text "Sign in to GitHub")
             , paragraph []
-                [ text "Paste a personal access token. The editor keeps it in this browser tab's memory only: it is gone when the page reloads or you sign out." ]
+                [ text "Paste a personal access token. The editor keeps it for this browser tab only: it is gone when you close the tab or sign out." ]
             , paragraph [ Font.color grey, Font.size 12 ]
                 [ text ("A fine-grained token needs access to " ++ gitHub.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
                 , newTabLink [ Font.color linkBlue ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }

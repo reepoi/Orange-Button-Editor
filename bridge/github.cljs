@@ -354,10 +354,14 @@
     (js-await (pull taxonomy-repo (.-number pr)))))
 
 (defn ^:async review!
-  "A review of pull request number: APPROVE or REQUEST_CHANGES, with a comment or not"
-  [repo number event body]
+  "A review of pull request number: APPROVE or REQUEST_CHANGES, with a comment or not. It is of
+  sha, the commit the workspace shows: without one GitHub takes the latest, which the
+  reviewer may not have seen."
+  [repo number sha event body]
   (js-await (request "POST" (str "/repos/" repo "/pulls/" number "/reviews")
-                     (if (seq body) #js {:event event :body body} #js {:event event})))
+                     (if (seq body)
+                       #js {:commit_id sha :event event :body body}
+                       #js {:commit_id sha :event event})))
   (js-await (pull repo number)))
 
 (defn ^:async merge!

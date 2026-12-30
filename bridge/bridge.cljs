@@ -408,8 +408,9 @@
         "OpenPull" (assoc (js-await (open-pull! (workspace db) (.trim (.-title req)))) :tag "Pull" :id id)
         "Pull" (assoc (js-await (github/pull (.-repo req) (.-number req))) :tag "Pull" :id id)
         "Pulls" {:tag "Pulls" :id id :pulls (js-await (github/pulls))}
-        "Review" (assoc (js-await (github/review! (.-repo req) (.-number req) (.-event req) (.trim (or (.-body req) ""))))
-                        :tag "Pull" :id id)
+        "Review" (let [w (workspace db)]
+                   (assoc (js-await (github/review! (.-repo req) (.-number req) (:sha (:github w)) (.-event req) (.trim (or (.-body req) ""))))
+                          :tag "Pull" :id id))
         "Merge" (let [w (workspace db)]
                   (assoc (js-await (github/merge! (.-repo req) (.-number req) (:sha (:github w)))) :tag "Pull" :id id))
         "Close" (do (.delete opening db)

@@ -190,6 +190,7 @@ test("main opens from the taxonomy repository, read from its JSON at the commit 
 
 test("a token GitHub refuses is not kept", async () => {
   await page.getByRole("button", { name: "Sign in to GitHub" }).click();
+  await expect(page.getByRole("dialog")).toContainText("for this browser tab only: it is gone when you close the tab or sign out.");
   await page.locator("#github-token").fill("wrong-token");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByText("GitHub did not accept the token.", { exact: false }).waitFor();
@@ -368,7 +369,7 @@ test("the start screen lists the open pull requests, and one opens with its chan
   await expect(bar.getByRole("button", { name: "Merge…" })).toHaveCount(0);
 });
 
-test("a review asks for a comment when it requests changes, and is sent", async () => {
+test("a review asks for a comment when it requests changes, and is of the commit on screen", async () => {
   fake.sent = [];
   await page.locator("#pull-bar").getByRole("button", { name: "Request changes…" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Request changes" }).click();
@@ -376,11 +377,14 @@ test("a review asks for a comment when it requests changes, and is sent", async 
   await page.getByRole("button", { name: "Cancel" }).click();
   await page.locator("#pull-bar").getByRole("button", { name: "Approve…" }).click();
   await page.locator("#review-body").fill("Looks right.");
+  // bob pushes a commit the reviewer has not seen
+  fake.pulls[9].sha = "bob-newer";
   await page.getByRole("dialog").getByRole("button", { name: "Approve" }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const [review] = sent("POST", "/reviews");
   expect(review.path).toBe(`/repos/${repo}/pulls/9/reviews`);
-  expect(review.body).toEqual({ event: "APPROVE", body: "Looks right." });
+  expect(review.body).toEqual({ event: "APPROVE", body: "Looks right.", commit_id: "bob-head" });
+  fake.pulls[9].sha = "bob-head";
 });
 
 test("on someone else's pull request edits go to a new branch, and the workspace becomes it", async () => {
