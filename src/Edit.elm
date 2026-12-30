@@ -16,6 +16,8 @@ that this encoder produces them.
 Schemas are named rather than numbered: the app reads names, and the core resolves them when
 the edit runs. A const is a JSON value, so a number enumeration constant stays a number.
 
+Compound is several edits as one: checked when all are made, and undone together.
+
 -}
 
 import Json.Encode as E
@@ -74,6 +76,7 @@ type Edit
     | RemoveEnumConst SchemaName String E.Value
     | UpsertEnumConstProp SchemaName String E.Value Constraint
     | RemoveEnumConstProp SchemaName String E.Value String
+    | Compound (List Edit)
 
 
 relationToString : Relation -> String
@@ -213,3 +216,6 @@ encode edit =
 
         RemoveEnumConstProp id field const prop ->
             tagged "RemoveEnumConstProp" [ ( "id", E.string id ), ( "field", E.string field ), ( "const", const ), ( "prop", E.string prop ) ]
+
+        Compound edits ->
+            tagged "Compound" [ ( "edits", E.list encode edits ) ]

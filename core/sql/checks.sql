@@ -152,17 +152,26 @@ WHERE EXISTS (SELECT 1 FROM lineage d WHERE d.id = x.t1 AND d.ancestor_id = x.t2
        AND x.t1 < x.t2
        AND y.id IS NOT NULL);
 
+-- check: no_primitives hard
+-- An item type says something of its value: it declares a primitive or composes an item type.
+SELECT s.name, 'declares no primitives and composes no item type',
+       'would declare no primitives and compose no item type; an item type does at least one'
+FROM schema s JOIN temp.check_scope k ON k.id = s.id
+WHERE s.kind = 'item_type'
+  AND NOT EXISTS (SELECT 1 FROM item_type_property p WHERE p.item_type_id = s.id)
+  AND NOT EXISTS (SELECT 1 FROM schema_reference r WHERE r.parent_id = s.id AND r.relation = 'allOf');
+
 -- check: enum_const_field hard
--- An enumerated field, and any property a constant constrains, is declared in the lineage;
--- a constrained property is a string. An array field's enumeration constants are bare values in
+-- An item type declares the field it enumerates itself, also when it inherits it. A property a
+-- constant constrains is declared in the lineage and is a string. An array field's enumeration constants are bare values in
 -- items.oneOf, which have no place for validators, so they constrain nothing.
-SELECT s.name, o.field || ' is enumerated but not declared',
-       'would have an ' || o.field || ' enumeration without declaring ' || o.field
+SELECT s.name, o.field || ' is enumerated but not declared by the item type itself',
+       'would have enumeration constants for ' || o.field || ' without declaring ' || o.field || ' itself'
 FROM temp.affected a
 JOIN schema s ON s.id = a.id
 JOIN enum_const o ON o.schema_id = a.id
-WHERE NOT EXISTS (SELECT 1 FROM lineage l JOIN item_type_property p
-                  ON p.item_type_id = l.ancestor_id AND p.prop = o.field WHERE l.id = a.id)
+WHERE NOT EXISTS (SELECT 1 FROM item_type_property p
+                  WHERE p.item_type_id = a.id AND p.prop = o.field)
 GROUP BY s.id, o.field
 UNION ALL
 SELECT s.name, q.prop || ', constrained by enumeration constant ' || q.const || ', is not a declared string',

@@ -87,13 +87,23 @@
         rows (fn [q] (vec (.selectObjects conn q)))]
     (case op
       "create" (let [kind (pick kinds a)
-                     basic (pick (ids "WHERE name IN (SELECT name FROM fixed_item_type WHERE role = 'basic')") b)]
-                 {:tag "CreateSchema" :name (str "New" a "x" b) :kind kind
-                  :references (case kind
-                                "element" [{:relation "allOf" :child basic}]
-                                "array" (if-let [e (pick (ids "WHERE kind = 'element'") c)]
-                                          [{:relation "allOf" :child e}] [])
-                                [])})
+                     basic (pick (ids "WHERE name IN (SELECT name FROM fixed_item_type WHERE role = 'basic')") b)
+                     name (str "New" a "x" b)
+                     create {:tag "CreateSchema" :name name :kind kind
+                             :references (case kind
+                                           "element" [{:relation "allOf" :child basic}]
+                                           "item_type" (if-let [t (when flag (pick (ids "WHERE kind = 'item_type'") c))]
+                                                         [{:relation "allOf" :child t}] [])
+                                           "array" (if-let [e (pick (ids "WHERE kind = 'element'") c)]
+                                                     [{:relation "allOf" :child e}] [])
+                                           [])}]
+                 ;; an item type that composes nothing is created with its first primitive
+                 (if (and (= "item_type" kind) (empty? (:references create)))
+                   {:tag "Compound"
+                    :edits [create {:tag "UpsertItemTypeProperty" :id name
+                                    :property {:prop (pick props b) :json_type "string" :is_array false
+                                               :required (odd? c)}}]}
+                   create))
       "rename" (when-let [id (pick (ids "") a)] {:tag "RenameSchema" :id id :name (str "Renamed" b)})
       "delete" (when-let [id (pick (ids "") a)] {:tag "DeleteSchema" :id id})
       "describe" (when-let [id (pick (ids "") a)] {:tag "SetDescription" :id id :text text})

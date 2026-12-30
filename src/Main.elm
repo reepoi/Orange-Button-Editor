@@ -342,6 +342,9 @@ type alias NewSchema =
     , suggestions : List ( String, String )
     , next : Maybe SuggestCursor
     , itemsAre : Relation
+
+    -- an item type's first primitive, which it needs unless it composes another
+    , primitive : Maybe String
     , error : Maybe String
     }
 
@@ -1604,6 +1607,17 @@ newRelation d =
         childRelation d.kind
 
 
+{-| The primitive a new item type is created with. One that composes an item type has its
+primitives already, and declares more on its own page. -}
+firstPrimitive : NewSchema -> Maybe String
+firstPrimitive d =
+    if d.kind == "item_type" && List.isEmpty d.children then
+        d.primitive
+
+    else
+        Nothing
+
+
 {-| Brings the loaded data in line with the route, loading only what changed -}
 sync : Maybe Route -> Model -> ( Model, Cmd Msg )
 sync old model =
@@ -1917,6 +1931,7 @@ type Msg
     | OpenNew
     | DialogText String
     | NewKind String
+    | NewPrimitive String
     | NewQuery String
     | NewItemsAre Relation
     | NewAddChild String
@@ -2756,7 +2771,7 @@ update msg model =
             openDialog (\h -> DeleteDialog { name = h.name, users = Nothing, error = Nothing }) model
 
         OpenNew ->
-            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, error = Nothing }) }, Cmd.none )
+            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, primitive = Nothing, error = Nothing }) }, Cmd.none )
                 |> andThen (newSuggestions "")
 
         DialogText text ->
@@ -2773,7 +2788,7 @@ update msg model =
         NewKind kind ->
             case model.dialog of
                 Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, error = Nothing }) }, Cmd.none )
+                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, primitive = Nothing, error = Nothing }) }, Cmd.none )
                         |> andThen (newSuggestions "")
 
                 _ ->
@@ -2791,6 +2806,14 @@ update msg model =
                       }
                     , Cmd.none
                     )
+
+                _ ->
+                    ( model, Cmd.none )
+
+        NewPrimitive prop ->
+            case model.dialog of
+                Just (NewDialog d) ->
+                    ( { model | dialog = Just (NewDialog { d | primitive = Just prop, error = Nothing }) }, Cmd.none )
 
                 _ ->
                     ( model, Cmd.none )
@@ -2875,8 +2898,22 @@ update msg model =
 
                                 Nothing ->
                                     []
+
+                        name =
+                            String.trim d.name
+
+                        create =
+                            Edit.CreateSchema { name = name, kind = d.kind, references = references }
                     in
-                    applyEdit (AfterCreate (String.trim d.name)) (Edit.CreateSchema { name = String.trim d.name, kind = d.kind, references = references }) model
+                    applyEdit (AfterCreate name)
+                        (case firstPrimitive d of
+                            Just prop ->
+                                Edit.Compound [ create, Edit.UpsertItemTypeProperty name (toProperty (usualPrimitive prop)) ]
+
+                            Nothing ->
+                                create
+                        )
+                        model
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -5391,6 +5428,9 @@ ruleInOverview rule =
         "unused" ->
             ( "Used by nothing", Just "unused", [ "element", "item_type" ] )
 
+        "no_primitives" ->
+            ( "No primitives", Nothing, [ "item_type" ] )
+
         "name_case" ->
             ( "Not upper camel case", Nothing, List.map Tuple.first overviewKinds )
 
@@ -6633,30 +6673,37 @@ newPrimitive model prop =
             p
 
         Nothing ->
-            { source = ""
-            , prop = prop
-            , jsonType =
-                if prop == "Decimals" || prop == "Precision" then
-                    "integer"
+            usualPrimitive prop
 
-                else
-                    "string"
-            , isArray = False
-            , format =
-                if prop == "StartTime" || prop == "EndTime" then
-                    Just "date-time"
 
-                else
-                    Nothing
-            , pattern = Nothing
-            , required = prop == "Value"
-            , uniqueItems = False
-            }
+{-| The usual shape of a primitive nothing in the lineage declares -}
+usualPrimitive : String -> T.Primitive
+usualPrimitive prop =
+    { source = ""
+    , prop = prop
+    , jsonType =
+        if prop == "Decimals" || prop == "Precision" then
+            "integer"
+
+        else
+            "string"
+    , isArray = False
+    , format =
+        if prop == "StartTime" || prop == "EndTime" then
+            Just "date-time"
+
+        else
+            Nothing
+    , pattern = Nothing
+    , required = prop == "Value"
+    , uniqueItems = False
+    }
 
 
 {-| An item type's own primitives, editable in place, each with its enumeration constants under it when its
 format is enumeration; what it inherits shows in the table above and is edited on the item type it
-comes from. An inherited Value or Unit is listed too, so its enumeration constants can be narrowed here. -}
+comes from. An inherited Value or Unit is listed too, saying it is declared here before it is
+given an enumeration here or its enumeration is narrowed. -}
 primitiveEditor : Model -> String -> Element Msg
 primitiveEditor model name =
     let
@@ -6733,11 +6780,18 @@ primitiveEditor model name =
         inheritedRow p =
             column [ width fill, spacing 8, paddingXY 0 12, Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line ]
                 [ heading p (row [ Font.color grey, Font.size 12, spacing 4 ] [ text "from", schemaLink ("in:" ++ name) p.source ])
-                , if hasEnumeration model p.prop || Dict.get p.prop model.enumerationChosen == Just True then
-                    enumerationEditor model name p.prop p.jsonType
+                , el [ Font.color grey, Font.size 12 ]
+                    (text
+                        ("Declare "
+                            ++ p.prop
+                            ++ (if hasEnumeration model p.prop then
+                                    " here to narrow its enumeration."
 
-                  else
-                    actionLink linkBlue (ChooseFormat p.prop True Nothing) "+ Enumeration"
+                                else
+                                    " here to give it an enumeration."
+                               )
+                        )
+                    )
                 ]
     in
     column [ width fill, spacing 6 ]
@@ -7203,7 +7257,7 @@ dialogBody model dialog =
                             Just "Item types: one basic item type (StringItemType, NumberItemType, …), and any others"
 
                         "item_type" ->
-                            Just "Composes (optional)"
+                            Just "Composes"
 
                         "array" ->
                             Just "Array of"
@@ -7256,6 +7310,19 @@ dialogBody model dialog =
 
                 Nothing ->
                     none
+            , if d.kind == "item_type" && List.isEmpty d.children then
+                column [ spacing 8, width fill, htmlAttribute (Html.Attributes.id "new-primitive") ]
+                    [ el [ Font.color grey, Font.size 12 ] (text "Or its first primitive, when it composes nothing")
+                    , Input.radioRow [ spacing 12, Font.size 12 ]
+                        { onChange = NewPrimitive
+                        , selected = d.primitive
+                        , label = Input.labelHidden "First primitive"
+                        , options = List.map (\p -> Input.option p (text p)) primitiveProps
+                        }
+                    ]
+
+              else
+                none
             , dialogError d.error
             , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", primaryButton ConfirmDialog "Create" ]
             ]

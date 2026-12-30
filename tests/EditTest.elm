@@ -16,15 +16,19 @@ expected =
     [ ( "create an item type that composes another"
       , CreateSchema { name = "FixturePowerItemType", kind = "item_type", references = [ ( AllOf, "PowerItemType" ) ] }
       )
+    , ( "declare the primitive to narrow"
+      , UpsertItemTypeProperty "FixturePowerItemType"
+            { prop = "Unit", jsonType = "string", isArray = False, format = Nothing, pattern = Nothing, uniqueItems = False, required = True }
+      )
     , ( "narrow its units to one"
       , UpsertEnumConst "FixturePowerItemType" { field = "Unit", const = E.string "kW", title = "Kilowatt", description = "" }
       )
-    , ( "create an item type with no references"
-      , CreateSchema { name = "FixtureCodeItemType", kind = "item_type", references = [] }
-      )
-    , ( "declare a primitive"
-      , UpsertItemTypeProperty "FixtureCodeItemType"
-            { prop = "Value", jsonType = "string", isArray = False, format = Nothing, pattern = Nothing, uniqueItems = False, required = True }
+    , ( "create an item type with its first primitive"
+      , Compound
+            [ CreateSchema { name = "FixtureCodeItemType", kind = "item_type", references = [] }
+            , UpsertItemTypeProperty "FixtureCodeItemType"
+                { prop = "Value", jsonType = "string", isArray = False, format = Nothing, pattern = Nothing, uniqueItems = False, required = True }
+            ]
       )
     , ( "declare a second primitive"
       , UpsertItemTypeProperty "FixtureCodeItemType"
@@ -44,6 +48,10 @@ expected =
       )
     , ( "add a number enumeration constant"
       , CreateSchema { name = "FixtureLevelItemType", kind = "item_type", references = [ ( AllOf, "IntegerItemType" ) ] }
+      )
+    , ( "declare an inherited primitive too"
+      , UpsertItemTypeProperty "FixtureLevelItemType"
+            { prop = "Value", jsonType = "integer", isArray = False, format = Nothing, pattern = Nothing, uniqueItems = False, required = True }
       )
     , ( "enumeration constant with an integer const"
       , UpsertEnumConst "FixtureLevelItemType" { field = "Value", const = E.int 3, title = "Three", description = "" }

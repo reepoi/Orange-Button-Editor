@@ -24,18 +24,25 @@ test.afterAll(async () => {
   await page?.context().close();
 });
 
-test("create a bare item type", async () => {
+test("create an item type with its first primitive; one with nothing is refused", async () => {
   await page.getByRole("button", { name: "Edit" }).click();
   await page.getByText("+ New schema").click();
   await page.getByRole("dialog").getByRole("radio", { name: "item type" }).click();
   await page.getByLabel("Name").fill("TestCodeItemType");
   await page.getByRole("button", { name: "Create" }).click();
+  await page.getByText(/TestCodeItemType would declare no primitives and compose no item type/).waitFor();
+  await page.locator("#new-primitive").getByRole("radio", { name: "Value" }).click();
+  await shot("p-new");
+  await page.getByRole("button", { name: "Create" }).click();
   await page.waitForURL(/s=TestCodeItemType/);
-  await page.getByRole("heading", { name: "Own primitives 0", exact: true }).waitFor();
-});
-test("declare Value and Unit", async () => {
-  await page.getByRole("button", { name: "+ Value" }).click();
   await page.getByRole("heading", { name: "Own primitives 1", exact: true }).waitFor();
+});
+test("the last primitive of an item type that composes nothing stays", async () => {
+  await page.getByText("Remove Value", { exact: true }).click();
+  await page.getByText(/TestCodeItemType would declare no primitives/).waitFor();
+  await page.getByRole("button", { name: "Dismiss" }).click();
+});
+test("declare Unit too", async () => {
   await page.getByRole("button", { name: "+ Unit" }).click();
   await page.getByRole("heading", { name: "Own primitives 2", exact: true }).waitFor();
   await page.getByText("No constants of its own yet.").waitFor();
@@ -120,6 +127,14 @@ test("remove the constraint, undo brings it back", async () => {
   await page.getByText("Remove", { exact: true }).nth(1).click();
   await page.getByText("Value matches ^[0-9]+$").waitFor({ state: "detached" });
   await page.getByRole("button", { name: /^Undo/ }).click();
+  await page.getByText("Value matches ^[0-9]+$").waitFor();
+});
+test("removing a primitive removes its constants and their validation; one undo brings them back", async () => {
+  await page.getByText("Remove Unit", { exact: true }).click();
+  await page.getByRole("heading", { name: "Own primitives 1", exact: true }).waitFor();
+  await expect(page.getByText("Digits", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await page.getByRole("heading", { name: "Own primitives 2", exact: true }).waitFor();
   await page.getByText("Value matches ^[0-9]+$").waitFor();
 });
 test("the change log says it", async () => {

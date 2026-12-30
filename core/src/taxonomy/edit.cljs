@@ -11,17 +11,19 @@
     {tag: 'SetRelation', parent, from, to}     every reference from, made a to reference
     {tag: 'UpsertItemTypeProperty', id, property: {prop, json_type, is_array, format,
                                                    pattern, unique_items, required}}
-    {tag: 'RemoveItemTypeProperty', id, prop}
+    {tag: 'RemoveItemTypeProperty', id, prop}  with its enumeration constants, and the
+                                               constraints on it when nothing it composes has it
     {tag: 'UpsertEnumConst', id, constant: {field, const, title, description}}
     {tag: 'RemoveEnumConst', id, field, const}
     {tag: 'UpsertEnumConstProp', id, field, const, constraint: {prop, format, pattern}}
     {tag: 'RemoveEnumConstProp', id, field, const, prop}
 
   Ids are schema ids, or schema names, which are resolved when the edit runs (a diff names
-  schemas, since those it creates have no id yet). const is a JSON value. Two forms appear only in edit_log: a
+  schemas, since those it creates have no id yet). const is a JSON value. {tag: 'Compound',
+  edits: [...]} is several edits as one: a new item type with its first primitive, a diff, or
+  the inverse of an edit that removes more than one row. One form appears only in edit_log: a
   CreateSchema carrying the id it was given (and, in the inverse of a delete, the deleted
-  schema's text and unmodelled rows), and {tag: 'Compound', edits: [...]}, the inverse of an
-  edit that removes more than one row.
+  schema's text and unmodelled rows).
 
   Each edit runs as fixed parameterised SQL in one transaction. Before it commits, the hard
   checks run over the schemas it touched; a hit rolls it back."
@@ -183,10 +185,26 @@
        {:tag "RemoveItemTypeProperty" :id id :prop (:prop p)})
      e [id]]))
 
-(defn- remove-property! [conn e]
-  (let [old (or (property-of conn (:id e) (:prop e)) (fail! (str "there is no " (:prop e) " to remove")))]
-    (db/run! conn "DELETE FROM item_type_property WHERE item_type_id = ? AND prop = ?" [(:id e) (:prop e)])
-    [{:tag "UpsertItemTypeProperty" :id (:id e) :property old} e [(:id e)]]))
+(defn- remove-property!
+  "Removes a primitive with what is said of it: its enumeration constants with their
+  constraints, and the constraints other constants put on it. Those stay when an item type it
+  composes still declares the primitive, since they then constrain that one."
+  [conn e]
+  (let [id (:id e)
+        prop (:prop e)
+        old (or (property-of conn id prop) (fail! (str "there is no " prop " to remove")))
+        _ (db/run! conn "DELETE FROM item_type_property WHERE item_type_id = ? AND prop = ?" [id prop])
+        inherited? (some? (one conn "SELECT 1 AS x FROM lineage l
+                                     JOIN item_type_property p ON p.item_type_id = l.ancestor_id
+                                     WHERE l.id = ? AND p.prop = ?" [id prop]))
+        gone (str "schema_id = ? AND (field = ?" (when-not inherited? " OR prop = ?") ")")
+        bind (if inherited? [id prop] [id prop prop])
+        enum-consts (enum-consts-of conn "schema_id = ? AND field = ?" [id prop])
+        constraints (enum-const-props-of conn gone bind)]
+    (db/run! conn (str "DELETE FROM enum_const_prop WHERE " gone) bind)
+    (db/run! conn "DELETE FROM enum_const WHERE schema_id = ? AND field = ?" [id prop])
+    [(compound (concat [{:tag "UpsertItemTypeProperty" :id id :property old}] enum-consts constraints))
+     e [id]]))
 
 (defn- upsert-enum-const! [conn e]
   (let [id (:id e)

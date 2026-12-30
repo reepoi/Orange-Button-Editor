@@ -150,7 +150,7 @@ test("new element is created and selected", async () => {
   await page.getByText("Unit enumeration").first().waitFor({ timeout: 3000 }).catch(() => {});
   await shot("e-new-element");
 });
-test("new item type narrows inherited units by picking", async () => {
+test("new item type declares an inherited unit, then narrows it by picking", async () => {
   await page.getByText("+ New schema").click();
   await page.getByRole("dialog").getByRole("radio", { name: "item type" }).click();
   await page.getByLabel("Name").fill("TestSmallPowerItemType");
@@ -158,12 +158,23 @@ test("new item type narrows inherited units by picking", async () => {
   await page.getByRole("dialog").getByText("PowerItemType", { exact: true }).click();
   await page.getByRole("button", { name: "Create" }).click();
   await page.waitForURL(/s=TestSmallPowerItemType/);
+  // an inherited primitive is declared before its enumeration is narrowed
+  await page.getByText("Declare Unit here to narrow its enumeration.").waitFor();
+  await expect(page.getByText(/Add from PowerItemType/)).toHaveCount(0);
+  await page.getByRole("button", { name: "+ Unit", exact: true }).click();
   await page.getByText(/Add from PowerItemType/).waitFor();
   await page.getByRole("button", { name: "+ kW", exact: true }).click();
   await page.getByText("kW", { exact: true }).waitFor();
   await page.getByRole("button", { name: "+ W", exact: true }).click();
   await page.getByText("W", { exact: true }).waitFor();
   await shot("e-enumeration");
+});
+test("the narrowed item type exports", async () => {
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.getByText("Export YAML", { exact: true }).click()]);
+  const y = fs.readFileSync(await dl.path(), "utf8");
+  const from = y.indexOf("\n    TestSmallPowerItemType:");
+  const small = y.slice(from, from + 1 + y.slice(from + 1).search(/\n    [A-Za-z]/));
+  expect(small.match(/const: .*/g)).toEqual(["const: W", "const: kW"]);
 });
 test("retitle an enumeration constant in place", async () => {
   const title = page.locator("input").filter({ hasNot: page.locator("xx") }).nth(3);

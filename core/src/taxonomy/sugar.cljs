@@ -87,7 +87,7 @@
 (defn- sugar-enum [part required?]
   (let [enum-consts (aget part "oneOf")
         field (enum-field enum-consts)
-        decl (when field (aget (aget part "properties") field))]
+        decl (when field (some-> (aget part "properties") (aget field)))]
     (if (and field (obj? decl) (string? (aget decl "type")) (not= "array" (aget decl "type"))
              (not (has? decl "oneOf")) (required? field))
       (build (for [[k v] (entries part) :when (not= "oneOf" k)]

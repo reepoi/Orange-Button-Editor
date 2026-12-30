@@ -54,6 +54,26 @@
                                                             :oneOf (unit-enum-consts "MW" "GW")}]}}))
                           [["enum_compatible" "BigPowerItemType"]])))
 
+(test "an item type declares a primitive or composes an item type"
+      ^:async (fn []
+        (assert/deepEqual (js-await (problems-of {"BareItemType" {:description "" :type "object"}}))
+                          [["no_primitives" "BareItemType"]])))
+
+(test "an item type declares the primitive it enumerates; a file that does not is a problem, and exports"
+      ^:async (fn []
+        (let [schemas (merge base {"TinyPowerItemType" {:description ""
+                                                        :allOf [(ref "PowerItemType")
+                                                                {:oneOf (unit-enum-consts "W")}]}})
+              doc (clj->js {:openapi "3.2.1" :info {:version "0" :title "t"} :components {:schemas schemas}})
+              {:keys [db problems]} (js-await (import/import-yaml (yaml/dump doc export/yaml-options)))
+              text (export/export-yaml db)
+              {again :db} (js-await (import/import-yaml text))]
+          (assert/deepEqual (mapv (fn [p] [(:rule p) (:name p)]) (checks/hard problems))
+                            [["enum_const_field" "TinyPowerItemType"]])
+          (assert/equal (export/export-yaml again) text)
+          (.close again)
+          (.close db))))
+
 (test "unrelated enumerations in one element must nest"
       ^:async (fn []
         (let [found (js-await (problems-of {"OtherPowerItemType" (item-type {:Unit {:type "string"}}

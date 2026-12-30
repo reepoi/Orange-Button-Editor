@@ -157,7 +157,9 @@
                   b (get-in base-live [:schemas n])]
             :when (not= (:deprecated t) (if b (:deprecated b) 0))]
         {:tag "SetDeprecated" :id n :deprecated (= 1 (:deprecated t))})
-      (for [p props-] {:tag "RemoveItemTypeProperty" :id (:schema p) :prop (:prop p)})
+      ;; removing a primitive removes its constants and the constraints nothing else gives it to,
+      ;; so what the target inherits is there first, and the removals the target makes are said
+      (for [r refs+] {:tag "AddReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
       (map property-edit props+)
       (for [q enum-const-props-
             :when (not (contains? removed-enum-consts (str (:schema q) "\u0000" (:field q) "\u0000" (:const q))))]
@@ -165,9 +167,9 @@
          :const (js/JSON.parse (:const q)) :prop (:prop q)})
       (for [o enum-consts-]
         {:tag "RemoveEnumConst" :id (:schema o) :field (:field o) :const (js/JSON.parse (:const o))})
+      (for [p props-] {:tag "RemoveItemTypeProperty" :id (:schema p) :prop (:prop p)})
       (map enum-const-edit enum-consts+)
       (map enum-const-prop-edit enum-const-props+)
-      (for [r refs+] {:tag "AddReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
       ;; removed references, then deletes
       (for [r refs-] {:tag "RemoveReference" :parent (:parent r) :relation (:relation r) :child (:child r)})
       (for [n (sort deleted) :when (not (contains? rekinded n))] {:tag "DeleteSchema" :id n}))))))

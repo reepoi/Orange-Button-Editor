@@ -44,6 +44,15 @@
   [schema]
   (.-properties schema))
 
+(defn- create-item-type!
+  "A new item type that declares a string Value; its id"
+  [conn name]
+  (ok! conn {:tag "Compound"
+             :edits [{:tag "CreateSchema" :name name :kind "item_type" :references []}
+                     {:tag "UpsertItemTypeProperty" :id name
+                      :property {:prop "Value" :json_type "string" :is_array false :required true}}]})
+  (id-of conn name))
+
 (test "every Edit constructor applies, exports, round-trips and undoes on the real taxonomy"
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
@@ -54,10 +63,8 @@
                                :references [{:relation "allOf" :child num}
                                             {:relation "allOf" :child mass-unit}]})
               mass (:id (:edit created))
-              color (:id (:edit (ok! db {:tag "CreateSchema" :name "TestColorItemType"
-                                         :kind "item_type" :references []})))
-              doomed (:id (:edit (ok! db {:tag "CreateSchema" :name "TestDoomedItemType"
-                                          :kind "item_type" :references []})))
+              color (create-item-type! db "TestColorItemType")
+              doomed (create-item-type! db "TestDoomedItemType")
               product (id-of db "Product")
               device (id-of db "Device")]
           (ok! db {:tag "RenameSchema" :id mass :name "TestMassRenamed"})
@@ -129,6 +136,17 @@
                       "no such reference"]
                      [{:tag "CreateSchema" :name "Bare" :kind "element" :references []}
                       "Bare would compose 0 basic item types"]
+                     [{:tag "CreateSchema" :name "BareItemType" :kind "item_type" :references []}
+                      "BareItemType would declare no primitives and compose no item type"]
+                     [{:tag "RemoveItemTypeProperty" :id (id-of db "Receiver") :prop "Value"}
+                      "Receiver would declare no primitives and compose no item type"]
+                     ;; Unit is only inherited until the item type declares it too
+                     [{:tag "Compound"
+                       :edits [{:tag "CreateSchema" :name "SmallPowerItemType" :kind "item_type"
+                                :references [{:relation "allOf" :child (id-of db "PowerItemType")}]}
+                               {:tag "UpsertEnumConst" :id "SmallPowerItemType"
+                                :constant {:field "Unit" :const "kW" :title "Kilowatt" :description ""}}]}
+                      "SmallPowerItemType would have enumeration constants for Unit without declaring Unit itself"]
                      [{:tag "UpsertItemTypeProperty" :id string
                        :property {:prop "Value" :json_type "string" :is_array false :format nil
                                   :pattern "^[0-9" :unique_items false :required true}}
@@ -146,6 +164,40 @@
               (assert/ok (.includes (:error r) message) (str (:tag e) ": " (:error r)))))
           (assert/deepEqual (dump db) start)
           (assert/equal (.selectValue db "SELECT count(*) FROM edit_log") 0)
+          (.close db))))
+
+(test "removing a primitive removes its enumeration constants and validation, and one undo brings them back"
+      ^:async (fn []
+        (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
+              left (fn [table where]
+                     (.selectValue db (str "SELECT count(*) FROM " table " q JOIN schema s ON s.id = q.schema_id WHERE " where)))
+              unit {:prop "Unit" :json_type "string" :is_array false :required true}
+              digits (fn [id] {:tag "UpsertEnumConstProp" :id id :field "Unit" :const "Digits"
+                               :constraint {:prop "Value" :pattern "^[0-9]+$"}})
+              add-unit! (fn [id]
+                          (ok! db {:tag "UpsertItemTypeProperty" :id id :property unit})
+                          (ok! db {:tag "UpsertEnumConst" :id id
+                                   :constant {:field "Unit" :const "Digits" :title "Digits" :description ""}})
+                          (ok! db (digits id)))
+              code (create-item-type! db "TestCodeItemType")]
+          (add-unit! code)
+          (let [full (dump db)]
+            ;; Unit goes with its constants and what they constrain
+            (ok! db {:tag "RemoveItemTypeProperty" :id code :prop "Unit"})
+            (assert/equal (left "enum_const" "s.name = 'TestCodeItemType'") 0)
+            (assert/equal (left "enum_const_prop" "s.name = 'TestCodeItemType'") 0)
+            (edit/undo! db)
+            (assert/deepEqual (dump db) full)
+            ;; Value goes with the constraints on it, and the constants of Unit stay
+            (ok! db {:tag "RemoveItemTypeProperty" :id code :prop "Value"})
+            (assert/equal (left "enum_const" "s.name = 'TestCodeItemType'") 1)
+            (assert/equal (left "enum_const_prop" "s.name = 'TestCodeItemType'") 0)
+            (edit/undo! db)
+            (assert/deepEqual (dump db) full)
+            ;; but a Value it also inherits is still there to constrain
+            (ok! db {:tag "AddReference" :parent code :relation "allOf" :child (id-of db "StringItemType")})
+            (ok! db {:tag "RemoveItemTypeProperty" :id code :prop "Value"})
+            (assert/equal (left "enum_const_prop" "s.name = 'TestCodeItemType'") 1))
           (.close db))))
 
 (test "property: undoing every edit of a random sequence restores the start, and redoing restores the end"

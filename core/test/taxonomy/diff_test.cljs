@@ -42,7 +42,7 @@
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
               id (.selectValue db "SELECT id FROM schema WHERE name = 'Receiver'")]
-          ;; Receiver is a bare type: object (an item type); make it an object instead
+          ;; Receiver is an item type nothing uses; make it an object instead
           (assert/ok (:ok (edit/apply! db {:tag "DeleteSchema" :id id})))
           (assert/ok (:ok (edit/apply! db {:tag "CreateSchema" :name "Receiver" :kind "object" :references []})))
           (let [target (export/export-yaml db)
