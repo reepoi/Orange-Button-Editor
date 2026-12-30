@@ -10,7 +10,7 @@
 
 (def ^:private tables
   ["schema" "schema_reference" "item_type_property" "enum_const" "enum_const_prop"
-   "unmodelled" "document_meta" "lineage"])
+   "document_meta" "lineage"])
 
 (defn- dump
   "Every row of the model, in a fixed order, for comparing states"

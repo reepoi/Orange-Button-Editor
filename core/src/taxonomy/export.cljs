@@ -115,22 +115,6 @@
                 ["allOf" [(object ["type" "array"] ["items" (object [relation (vec (refs-named relation))])])]]
                 tips)))))
 
-(defn- path-segments
-  "The segments of a json_path written by the import sweep, e.g. $.allOf[1].\"x-ob-a\""
-  [path]
-  (vec (for [[_ name quoted index] (.matchAll path #"\.([A-Za-z_][A-Za-z0-9_]*)|\.(\"(?:[^\"\\]|\\.)*\")|\[(\d+)\]")]
-         (cond name name
-               quoted (js/JSON.parse quoted)
-               :else (js/Number index)))))
-
-(defn- merge-unmodelled!
-  "Puts a kept key back at its path, if the place it was in still exists."
-  [body path value]
-  (let [segments (path-segments path)
-        parent (reduce (fn [o k] (when (some? o) (aget o k))) body (butlast segments))]
-    (when (and (some? parent) (= "object" (js/typeof parent)))
-      (aset parent (last segments) value))))
-
 (defn- reference-query
   "References in export order (see the reference order rules), of every schema or of one"
   [where]
@@ -146,12 +130,10 @@
      c.name"))
 
 (defn- info-in-order
-  "info with its keys in a fixed order: version, title, description, then any others by name"
+  "info with its keys in a fixed order"
   [info]
   (when (some? info)
-    (let [first-keys ["version" "title" "description"]]
-      (apply object (for [k (concat first-keys (sort (remove (set first-keys) (js/Object.keys info))))]
-                      [k (aget info k)])))))
+    (apply object (for [k ["version" "title" "description"]] [k (aget info k)]))))
 
 (defn document
   "The taxonomy as JSON data in the core form, keys in canonical order."
@@ -164,16 +146,11 @@
         enum-const-props (group-by-id (db/rows conn "SELECT * FROM enum_const_prop
                                                  ORDER BY schema_id, field, const, prop")
                                   "schema_id")
-        unmodelled (group-by-id (db/rows conn "SELECT * FROM unmodelled ORDER BY schema_id, json_path")
-                                "schema_id")
         schemas (apply object
                        (for [s (db/rows conn "SELECT * FROM schema ORDER BY name")
-                             :let [id (:id s)
-                                   body (schema-body s (rows-of refs id) (rows-of props id)
-                                                     (rows-of enum-consts id) (rows-of enum-const-props id))]]
-                         (do (doseq [u (rows-of unmodelled id)]
-                               (merge-unmodelled! body (:json_path u) (js/JSON.parse (:value u))))
-                             [(:name s) body])))
+                             :let [id (:id s)]]
+                         [(:name s) (schema-body s (rows-of refs id) (rows-of props id)
+                                                 (rows-of enum-consts id) (rows-of enum-const-props id))]))
         meta (into {} (for [m (db/rows conn "SELECT key, value FROM document_meta ORDER BY key")]
                         [(:key m) (js/JSON.parse (:value m))]))]
     (apply object (concat [["openapi" (get meta "openapi")] ["info" (info-in-order (get meta "info"))]]
@@ -187,15 +164,12 @@
   [conn name]
   (when-let [s (first (db/rows conn "SELECT * FROM schema WHERE name = ?" [name]))]
     (let [id (:id s)
-          of (fn [sql] (db/rows conn sql [id]))
-          body (schema-body s
-                            (of (reference-query "WHERE r.parent_id = ?"))
-                            (of "SELECT * FROM item_type_property WHERE item_type_id = ? ORDER BY prop")
-                            (of "SELECT * FROM enum_const WHERE schema_id = ? ORDER BY field, const")
-                            (of "SELECT * FROM enum_const_prop WHERE schema_id = ? ORDER BY field, const, prop"))]
-      (doseq [u (of "SELECT * FROM unmodelled WHERE schema_id = ? ORDER BY json_path")]
-        (merge-unmodelled! body (:json_path u) (js/JSON.parse (:value u))))
-      body)))
+          of (fn [sql] (db/rows conn sql [id]))]
+      (schema-body s
+                   (of (reference-query "WHERE r.parent_id = ?"))
+                   (of "SELECT * FROM item_type_property WHERE item_type_id = ? ORDER BY prop")
+                   (of "SELECT * FROM enum_const WHERE schema_id = ? ORDER BY field, const")
+                   (of "SELECT * FROM enum_const_prop WHERE schema_id = ? ORDER BY field, const, prop")))))
 
 (defn export-yaml
   "The taxonomy as YAML text: the canonical, sugared form, or the core form when form is

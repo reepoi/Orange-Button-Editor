@@ -23,7 +23,7 @@
   edits: [...]} is several edits as one: a new item type with its first primitive, a diff, or
   the inverse of an edit that removes more than one row. One form appears only in edit_log: a
   CreateSchema carrying the id it was given (and, in the inverse of a delete, the deleted
-  schema's text and unmodelled rows).
+  schema's text).
 
   Each edit runs as fixed parameterised SQL in one transaction. Before it commits, the hard
   checks run over the schemas it touched; a hit rolls it back."
@@ -93,10 +93,7 @@
      (concat
       [{:tag "CreateSchema" :id id :name (:name s) :kind (:kind s)
         :description (:description s) :usage_tips (:usage_tips s) :deprecated (= 1 (:deprecated s))
-        :references (mapv (fn [r] {:relation (:relation r) :child (:child_id r)}) own)
-        :unmodelled (mapv (fn [u] {:json_path (:json_path u) :value (:value u)})
-                          (db/rows conn "SELECT json_path, value FROM unmodelled WHERE schema_id = ?
-                                         ORDER BY json_path" [id]))}]
+        :references (mapv (fn [r] {:relation (:relation r) :child (:child_id r)}) own)}]
       (for [r incoming]
         {:tag "AddReference" :parent (:parent_id r) :relation (:relation r) :child id})
       (for [p (db/rows conn "SELECT prop FROM item_type_property WHERE item_type_id = ? ORDER BY prop" [id])]
@@ -118,8 +115,6 @@
       (doseq [r (:references e)]
         (db/run! conn "INSERT INTO schema_reference (parent_id, child_id, relation) VALUES (?, ?, ?)"
                  [id (:child r) (:relation r)]))
-      (doseq [u (:unmodelled e)]
-        (db/run! conn "INSERT INTO unmodelled VALUES (?, ?, ?)" [id (:json_path u) (:value u)]))
       [{:tag "DeleteSchema" :id id} (assoc e :id id) [id]])))
 
 (defn- set-text! [conn e column]

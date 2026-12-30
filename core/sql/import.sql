@@ -3,11 +3,12 @@
 -- document as JSON. Problems are written to temp.import_problem; the bridge stops the import
 -- if any are found. Triggers are created after this script, so the load does not pay for them.
 
--- Document-level fields: every top-level key except components
+-- Document-level fields. Only the keys the editor models are read, here and in each schema;
+-- any other key is dropped.
 INSERT INTO document_meta (key, value)
 SELECT j.key, d.body -> j.fullkey
 FROM temp.raw_document d, json_each(d.body) j
-WHERE j.key <> 'components';
+WHERE j.key IN ('openapi', 'info', 'paths', 'servers');
 
 -- Stage: one row per schema
 INSERT INTO temp.raw_schema (name, body)
@@ -149,8 +150,10 @@ LEFT JOIN enum_const a ON a.rowid = (
   ORDER BY s.name LIMIT 1)
 WHERE o.title IS NULL AND o.description IS NULL;
 
--- What an enumeration constant requires of its item type's other properties
+-- What an enumeration constant requires of its item type's other properties, by format or
+-- pattern; any other requirement is not modelled
 INSERT INTO enum_const_prop (schema_id, field, const, prop, format, pattern)
 SELECT o.schema_id, o.field, o.const, q.key, q.value ->> '$.format', q.value ->> '$.pattern'
 FROM temp.raw_enum_const o, json_each(o.body, '$.properties') q
-WHERE o.body IS NOT NULL AND q.key <> o.field;
+WHERE o.body IS NOT NULL AND q.key <> o.field
+  AND coalesce(q.value ->> '$.format', q.value ->> '$.pattern') IS NOT NULL;

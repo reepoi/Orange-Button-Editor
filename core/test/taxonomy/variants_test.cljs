@@ -32,11 +32,9 @@
             (assert/deepEqual (js/Object.keys b) ["description" "type" "properties" "anyOf" "x-ob-usage-tips"])
             (assert/deepEqual (.-anyOf b) [{"$ref" "#/components/schemas/Location"}
                                                      {"$ref" "#/components/schemas/Site"}])
-            ;; read back: the same references, none of it unmodelled, the same text again
+            ;; read back: the same references, the same text again
             (let [{db2 :db problems :problems} (js-await (import/import-yaml text))]
               (assert/deepEqual (filterv #(= "hard" (:severity %)) problems) [])
-              (assert/equal (.selectValue db2 "SELECT count(*) FROM unmodelled u JOIN schema s ON s.id = u.schema_id
-                                               WHERE s.name = 'Project'") 0)
               (assert/deepEqual (vec (.selectValues db2 "SELECT c.name FROM schema_reference r
                                                          JOIN schema p ON p.id = r.parent_id JOIN schema c ON c.id = r.child_id
                                                          WHERE p.name = 'Project' AND r.relation = 'anyOf' ORDER BY c.name"))

@@ -8,12 +8,11 @@
             [taxonomy.export :as export]
             [taxonomy.checks :as checks]))
 
-(test "the master file imports with no hard problems and nothing unmodelled"
+(test "the master file imports with no hard problems"
       ^:async (fn []
         (let [{:keys [db problems]} (js-await (import/import-yaml h/master-text))]
           (assert/deepEqual (checks/hard problems) [])
           (assert/equal (.selectValue db "SELECT count(*) FROM schema") 1163)
-          (assert/equal (.selectValue db "SELECT count(*) FROM unmodelled") 0)
           (.close db))))
 
 (test "the master file is canonical: importing and exporting it gives the same bytes"
@@ -51,7 +50,6 @@
                 exported (.. (import/parse out) -components -schemas)]
             (assert/deepEqual (vec (.selectValues db "SELECT name FROM schema WHERE deprecated = 1 ORDER BY name"))
                               deprecated)
-            (assert/equal (.selectValue db "SELECT count(*) FROM unmodelled") 0)
             (doseq [n deprecated]
               (let [part (own-part (aget exported n))]
                 (assert/equal (aget part "deprecated") true n)
@@ -133,3 +131,53 @@
                  (assert/equal (export/export-yaml db2) x)
                  (.close db) (.close db2)))))
           (clj->js (h/fc-options 30))))))
+
+(defn- with-extra-keys
+  "A copy of a document with keys the editor does not model in every object that has a shape:
+  not in the maps whose keys are names, nor in paths and servers, which are kept whole"
+  [doc]
+  (letfn [(walk [v key]
+            (cond (array? v) (.map v (fn [x] (walk x nil)))
+                  (and (some? v) (= "object" (js/typeof v)))
+                  (let [o #js {}
+                        names? (contains? #{"schemas" "properties"} key)]
+                    (doseq [k (js/Object.keys v)]
+                      (aset o k (if (contains? #{"paths" "servers"} k) (aget v k)
+                                    ;; a schema or primitive is a shape, whatever its name
+                                    (walk (aget v k) (when-not names? k)))))
+                    (when-not names?
+                      (aset o "x-note" #js {:type "string" "$ref" "#/nowhere"})
+                      (aset o "minLength" 3))
+                    o)
+                  :else v))]
+    (walk doc nil)))
+
+(test "keys the editor does not model are dropped on import, wherever they are, and change nothing else"
+      ^:async (fn []
+        (let [doc (with-extra-keys (import/parse h/master-text))
+              {:keys [db problems]} (js-await (import/import-yaml (yaml/dump doc)))]
+          (assert/deepEqual (checks/hard problems) [])
+          (assert/equal (export/export-yaml db) h/master-text)
+          (.close db)
+          ;; the core form too, and another section of components
+          (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
+                core (with-extra-keys (export/document db))]
+            (aset (.-components core) "parameters" #js {:P #js {:name "p" :in "query"}})
+            (assert/equal (js-await (h/round-trip (yaml/dump core))) h/master-text)
+            (.close db)))))
+
+(test "a constant's requirement in keys the editor does not model is dropped, and the constant stays"
+      ^:async (fn []
+        (let [doc (fn [requirement]
+                    (yaml/dump (clj->js {:openapi "3.2.1" :info {:version "0" :title "t"}
+                                         :components
+                                         {:schemas
+                                          {:CodeItemType
+                                           {:description "" :type "object"
+                                            :properties {:Unit {:type "string"} :Value {:type "string"}}
+                                            :required ["Value"]
+                                            :oneOf [{:properties (merge {:Unit {:const "A" :title "A" :description ""}}
+                                                                        requirement)}]
+                                            "x-ob-usage-tips" ""}}}})
+                               export/yaml-options))]
+          (assert/equal (js-await (h/round-trip (doc {:Value {:minLength 3}}))) (doc {})))))

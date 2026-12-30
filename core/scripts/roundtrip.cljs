@@ -20,7 +20,6 @@
     (doseq [[rule ps] (group-by :rule problems)]
       (println (str "  " rule " (" (:severity (first ps)) "): " (count ps) " — "
                     (.join (mapv #(str (:name %) " " (:detail %)) (take 3 ps)) "; "))))
-    (println (str "unmodelled rows: " (:n (first (.selectObjects db "SELECT count(*) AS n FROM unmodelled")))))
     (println (if (= again text) "export is a fixed point: import + export reproduces it byte for byte"
                  "EXPORT IS NOT STABLE: exporting the export changes it"))
     (when (or (not= again text) (seq hard)) (set! (.-exitCode js/process) 1))))

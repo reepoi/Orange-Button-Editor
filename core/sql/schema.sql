@@ -104,15 +104,7 @@ CREATE TABLE enum_const_prop (
     ON DELETE CASCADE ON UPDATE CASCADE
 );
 
--- Escape hatch: any key the importer does not model, kept verbatim
-CREATE TABLE unmodelled (
-  schema_id INTEGER NOT NULL REFERENCES schema(id) ON DELETE CASCADE,
-  json_path TEXT NOT NULL,   -- a path into the schema's JSON as exported, e.g. '$.allOf[0].x-ob-foo'
-  value     TEXT NOT NULL CHECK (json_valid(value)),
-  PRIMARY KEY (schema_id, json_path)
-);
-
--- Document-level fields: every top-level key except components
+-- Document-level fields: openapi, info, paths and servers
 CREATE TABLE document_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL CHECK (json_valid(value)));
 
 -- Undo and change history

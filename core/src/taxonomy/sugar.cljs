@@ -130,8 +130,10 @@
       (first a)
       items)))
 
-(defn- desugar-items [items]
-  (if (bare-ref? items) (build [["allOf" [items]]]) items))
+(defn- desugar-items
+  "A $ref is the item schema whatever is beside it, since import reads only the $ref"
+  [items]
+  (if (ref? items) (build [["allOf" [items]]]) items))
 
 ;; The kind of a schema in the core form, as the importer classifies it
 
