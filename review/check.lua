@@ -3,7 +3,7 @@
 --
 --   nvim --headless -u NONE -l review/check.lua <path to slopscoop.nvim>
 --
--- Symbol anchors (path::name) need the Clojure treesitter parser on 'runtimepath'.
+-- Symbol anchors (path::name) need the Clojure, Elm, SQL and JavaScript treesitter parsers.
 
 local plugin = assert(arg[1], 'give the path to slopscoop.nvim')
 vim.opt.runtimepath:append(plugin)

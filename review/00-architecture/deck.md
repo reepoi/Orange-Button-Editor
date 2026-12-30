@@ -162,8 +162,7 @@ The browser tests' setup.
 
 ## URLs read back {#route-tests}
 
-<!-- at tests/RouteTest.elm suite -->
-@code tests/RouteTest.elm:24-80
+@code tests/RouteTest.elm::suite
 
 Since the URL is the state, `RouteTest` checks that each kind of workspace
 URL reads as its route and is written back the same: a branch whose ref has

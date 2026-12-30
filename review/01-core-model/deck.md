@@ -14,8 +14,7 @@ when it is 0, so no schema says `deprecated: false`.
 
 ## Every $ref is a reference row {#references}
 
-<!-- at core/sql/schema.sql from "-- Which schemas a schema contains" until "-- Item types the ordering" -->
-@code core/sql/schema.sql:17-48
+@code core/sql/schema.sql::schema_reference..insert.allowed_reference
 
 One table holds every reference, whatever its shape in YAML (`allOf`, object
 members, `items`, `items.oneOf`, an object's variants...), as `(parent,
@@ -29,8 +28,7 @@ its parents, they add no lineage.
 
 ## Item types: primitives, enumeration constants, constraints {#item-types}
 
-<!-- at core/sql/schema.sql from "-- Item types: the primitives" until "-- Document-level fields" -->
-@code core/sql/schema.sql:62-105
+@code core/sql/schema.sql::item_type_property..enum_const_prop
 
 An item type declares primitives (`Value`, `Unit`, `Decimals`, ...), each with
 a JSON type, an optional format or pattern, array and required flags
@@ -51,14 +49,12 @@ is a table instead of a recursive view, which was about 100 times slower.
 
 An index for the other direction: everything below an ancestor.
 
-<!-- at core/sql/triggers.sql from "CREATE TRIGGER lineage_self" until "\u0000" -->
-@code core/sql/triggers.sql:42-81
+@code core/sql/triggers.sql::lineage_self..lineage_remove
 
 Triggers keep it current. Removing an edge forgets the ancestors of
 everything below the parent and rebuilds them from the edges that remain.
 
-<!-- at core/test/taxonomy/lineage_test.cljs from "(test \"property: after any sequence" until "\u0000" -->
-@code core/test/taxonomy/lineage_test.cljs:24-48
+@code core/test/taxonomy/lineage_test.cljs::test.property-after-any-sequence-of-reference-changes-and-deletes-lineage-equals-its-recomputation
 
 A property test applies random reference changes and deletes and compares
 lineage with its recomputation from scratch.
@@ -84,15 +80,13 @@ The load itself, in one transaction.
 The whole document is staged as one JSON value, and `import.sql` turns it
 into rows with SQLite's JSON functions.
 
-<!-- at core/sql/import.sql from "-- Classify" until "-- The part of each schema" -->
-@code core/sql/import.sql:18-36
+@code core/sql/import.sql::update.raw_schema..insert.import_problem#1
 
 Classifying a schema's kind is the interesting part: in the core form, an
 item type's own `allOf` part has no `type`, which tells it apart from an
 object's or array's inline part.
 
-<!-- at core/sql/import.sql from "-- References, by name first" until "-- lineage in one pass" -->
-@code core/sql/import.sql:58-93
+@code core/sql/import.sql::raw_reference..insert.schema_reference
 
 References are loaded by name, then resolved to ids. Triggers are created
 after the bulk load, so the load does not pay for them row by row. An
@@ -100,8 +94,7 @@ object's variants are read from the top of its body, beside the `allOf`.
 
 ## Only modelled keys {#modelled}
 
-<!-- at core/sql/import.sql from "-- Document-level fields" until "-- Stage: one row per schema" -->
-@code core/sql/import.sql:6-11
+@code core/sql/import.sql::insert.document_meta
 
 Import reads the keys the editor models and drops every other key, so a
 workspace holds nothing the editor cannot show. At the top of the file those
@@ -181,8 +174,7 @@ pattern on Value keeps the top-level form.
 
 ## Rules that span rows are SQL checks {#checks}
 
-<!-- at core/sql/checks.sql from "-- Rules that span rows" until "-- check: array_items" -->
-@code core/sql/checks.sql:1-18
+@code core/sql/checks.sql::check.reference_allowed
 
 Each rule in `checks.sql` is one query after a `-- check: <name> <hard|soft>`
 line, returning the schema it names and what is wrong. Hard problems refuse
@@ -199,8 +191,7 @@ about lineage also cover everything below them through the `affected` view.
 
 ## Rules for variants {#variant-checks}
 
-<!-- at core/sql/checks.sql from "-- check: object_variants" until "-- check: element_basic_item_type" -->
-@code core/sql/checks.sql:27-60
+@code core/sql/checks.sql::check.object_variants..check.variant_cycle
 
 An object has `oneOf` or `anyOf` variants, not both. An object checks a value
 against its variants and each variant against what it inherits; if that
@@ -210,8 +201,7 @@ closes such a loop may touch only a schema the lineage passes through, so
 the loop is followed from every object, and reported when a schema on its
 way is in scope.
 
-<!-- at core/sql/checks.sql from "-- check: oneof_objects" until "-- check: unused" -->
-@code core/sql/checks.sql:299-310
+@code core/sql/checks.sql::check.oneof_objects
 
 No object requires a member, so `oneOf` over two objects fails for every
 value: one that matches one matches the other. That is a warning, since the
@@ -219,8 +209,7 @@ file is still valid OpenAPI.
 
 ## An item type's primitives {#primitive-checks}
 
-<!-- at core/sql/checks.sql from "-- check: no_primitives" until "-- check: one_enumerated_field" -->
-@code core/sql/checks.sql:155-196
+@code core/sql/checks.sql::check.no_primitives..check.enum_const_field
 
 An item type declares a primitive or composes an item type: one that does
 neither describes no value. And it enumerates only a primitive it declares
@@ -230,8 +219,7 @@ the enumeration always sits beside its primitive in the file.
 
 ## A rule, for example {#enum-compatible}
 
-<!-- at core/sql/checks.sql from "-- check: enum_compatible" until "-- check: enum_const_field" -->
-@code core/sql/checks.sql:111-162
+@code core/sql/checks.sql::check.enum_compatible
 
 Enumerations along a lineage must be compatible: a descendant offers only
 enumeration constants its ancestor has, and two unrelated item types in one lineage (two
@@ -240,8 +228,7 @@ narrower set is the one in effect.
 
 ## Rules about one row are triggers {#triggers}
 
-<!-- at core/sql/triggers.sql from "-- A reference must match" until "CREATE TRIGGER lineage_self" -->
-@code core/sql/triggers.sql:3-41
+@code core/sql/triggers.sql::reference_allowed..fixed_item_type_delete
 
 Rules about a single row (an allowed reference, a valid name, the fixed item
 types that cannot be renamed or deleted) are triggers, so they hold even
@@ -249,21 +236,18 @@ during import's later statements and every edit.
 
 ## Names follow the taxonomy's validator {#names}
 
-<!-- at core/sql/triggers.sql from "-- A name uses only" until "-- The fixed item types" -->
-@code core/sql/triggers.sql:17-25
+@code core/sql/triggers.sql::schema_name_valid..schema_rename_valid
 
 The taxonomy repository lints its file with a Spectral ruleset. Its
 no-special-characters rule is an error there, so it is a hard rule here: a
 name uses only `0-9`, `A-Z`, `a-z` and `_`, on create and on rename.
 
-<!-- at core/sql/checks.sql from "-- check: name_characters" until "-- check: oneof_objects" -->
-@code core/sql/checks.sql:291-297
+@code core/sql/checks.sql::check.name_characters
 
 The triggers exist only after import's bulk load, so a check finds such names
 in a file that is opened.
 
-<!-- at core/sql/checks.sql from "-- check: name_case" until "\u0000" -->
-@code core/sql/checks.sql:323-328
+@code core/sql/checks.sql::check.name_case
 
 Its upper-camel-case rule only warns, so here it is a soft check, with the
 validator's own pattern. Every name in the master file passes both. Its
@@ -273,8 +257,7 @@ spellcheck of name parts is not run.
 
 ## Each rule, broken on purpose {#checks-tests}
 
-<!-- at core/test/taxonomy/checks_test.cljs from "(defn ^:async problems-of" until "(test \"unrelated enumerations" -->
-@code core/test/taxonomy/checks_test.cljs:29-75
+@code core/test/taxonomy/checks_test.cljs::problems-of..test.an-item-type-declares-the-*
 
 `checks_test` starts from a small file that is clean (power item types, one
 narrowing the other's units, and an element). Each test adds the schemas
@@ -285,26 +268,22 @@ name with a `-`, one in lower camel case, one with an acronym and a digit.
 
 ## Round trips {#roundtrip}
 
-<!-- at core/test/taxonomy/roundtrip_test.cljs from "(test \"the master file is canonical" until "(test \"the export keeps" -->
-@code core/test/taxonomy/roundtrip_test.cljs:18-22
+@code core/test/taxonomy/roundtrip_test.cljs::test.the-master-file-is-canonical-*
 
 The master file imports with no hard problems and exports byte for byte.
 
-<!-- at core/test/taxonomy/roundtrip_test.cljs from "(test \"property: the export does not depend" until "(test \"property: any description" -->
-@code core/test/taxonomy/roundtrip_test.cljs:95-113
+@code core/test/taxonomy/roundtrip_test.cljs::test.property-the-export-*..awkward-text
 
 Properties sample canonical files from the taxonomy, shuffle the order of
 everything in a file, and put arbitrary text in descriptions, and the round
 trip must hold for each.
 
-<!-- at core/test/taxonomy/sugar_test.cljs from "(test \"property: sugar and desugar" until ";; The two forms accept" -->
-@code core/test/taxonomy/sugar_test.cljs:49-61
+@code core/test/taxonomy/sugar_test.cljs::test.property-sugar-and-desugar-*
 
 Sugar and desugar are inverses, key order included, on any taxonomy a random
 sequence of edits makes.
 
-<!-- at core/test/taxonomy/sugar_test.cljs from "(test \"the sugared and core forms accept" until ";; Each rule's condition" -->
-@code core/test/taxonomy/sugar_test.cljs:92-108
+@code core/test/taxonomy/sugar_test.cljs::test.the-sugared-and-core-*
 
 And the two forms mean the same: for every schema, its examples and every
 value one step from them (a key left out, a value replaced) pass or fail

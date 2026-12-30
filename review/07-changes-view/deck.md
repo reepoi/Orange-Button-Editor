@@ -29,8 +29,7 @@ Closing the workspace closes its base too.
 The app asks for the changes after every edit, undo and redo, so the counts
 and markers are always current.
 
-<!-- at src/Main.elm respond/PChanges#2 -->
-@code src/Main.elm:3651-3687
+@code src/Main.elm::respond.PChanges#2
 
 The answer updates the workspace's count and changed names, and refreshes
 the list if it is showing the `changed` filter.

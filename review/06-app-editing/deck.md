@@ -249,8 +249,7 @@ before then they would say nothing (`topBar`).
 
 Workspaces live only in the page.
 
-<!-- at bridge/main.cljs from "(js/window.addEventListener \"beforeunload\"" to "(bridge/unsaved?)" -->
-@code bridge/main.cljs:7-8
+@code bridge/main.cljs::window.addEventListener.beforeunload
 
 With any edit in effect, the browser asks before leaving. (The dot on a
 workspace's tab is the Changes view's: it shows while the workspace differs

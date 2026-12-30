@@ -2,8 +2,7 @@
 
 ## What the tab shows {#idea}
 
-<!-- at core/src/taxonomy/resolve.cljs from "(ns taxonomy.resolve" until "  (:require" -->
-@code core/src/taxonomy/resolve.cljs:1-10
+@code core/src/taxonomy/resolve.cljs::ns
 
 The OpenAPI tab shows a schema as the file writes it, in the compact form
 (deck 01, Syntax sugar). Every `$ref` to an element is
@@ -89,8 +88,7 @@ which the app shows without parsing YAML.
 
 ## In the app {#app}
 
-<!-- at bridge/bridge.cljs from ";; the OpenAPI tab's definition" to "{:tag \"Definition\" :id id" -->
-@code bridge/bridge.cljs:388-397
+@code bridge/bridge.cljs::handle.Definition
 
 The bridge answers from the cached model and the workspace's connection;
 Copy and Download get the same text.
@@ -146,21 +144,18 @@ The icon is two overlapping bordered boxes, so it needs no SVG package.
 
 ## The text is the data {#tests}
 
-<!-- at core/test/taxonomy/resolve_test.cljs from "(test \"every schema's definition reads back" until "(defn- definition-validator" -->
-@code core/test/taxonomy/resolve_test.cljs:21-28
+@code core/test/taxonomy/resolve_test.cljs::test.every-schema-s-definition-*
 
 Every schema's text reads back as its data, so the comments
 are only comments.
 
-<!-- at core/test/taxonomy/resolve_test.cljs from "(test \"definitions accept" until "(test \"only $refs to elements" -->
-@code core/test/taxonomy/resolve_test.cljs:46-60
+@code core/test/taxonomy/resolve_test.cljs::test.definitions-accept-every-*
 
 With every schema replaced by its definition, every full example still
 validates, and what the file rejects is still rejected: an enumeration constant the
 lineage does not offer, a unit's pattern, an enumeration constant of an inlined member.
 
-<!-- at core/test/taxonomy/resolve_test.cljs from "(test \"only $refs to elements" until "(test \"a member's key drills" -->
-@code core/test/taxonomy/resolve_test.cljs:62-112
+@code core/test/taxonomy/resolve_test.cljs::test.only-refs-to-elements-*..test.comments-name-where-*
 
 What is inlined and what stays a `$ref`, and the comments for
 an element, its enumeration constants and an item type.

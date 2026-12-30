@@ -20,17 +20,21 @@ and moving through it shows each slide's code beside it.
 | `11-resolved-definition` | the OpenAPI tab: a schema as the file writes it, its elements resolved, with comments on where parts come from |
 | `12-github` | GitHub: a pasted token, opening a branch, saving as a pull request |
 
-Most anchors name their code (`src/Main.elm::update.SearchKey`,
-`bridge/bridge.cljs::revert!`), so they follow it as it moves. This needs the treesitter
-parsers for Clojure, Elm, SQL and JavaScript (`:TSInstall clojure elm sql javascript`).
+Anchors name their code, so they follow it as it moves:
 
-Excerpts that are not one named thing, such as a run of SQL statements, part of a test file,
-or one of two `case` branches on the same constructor, are line ranges. Each sits under a
-comment that names the code (`<!-- at core/sql/checks.sql from "-- check: x" until "-- check: y" -->`;
-see `build.mjs` for the forms). After the code changes:
+| Anchor | Code |
+|---|---|
+| `src/Main.elm::update.SearchKey` | a definition, or a branch of a `case` in it |
+| `src/Main.elm::respond.POpen#2` | the second branch on that constructor |
+| `core/sql/checks.sql::check.name_case` | the query under `-- check: name_case` |
+| `core/sql/import.sql::insert.document_meta` | an `INSERT` (or `update.`), by its table |
+| `core/test/taxonomy/edit_test.cljs::test.a-rejected-edit-*` | a test, by the start of its title |
+| `core/sql/triggers.sql::lineage_self..lineage_remove` | from one symbol to another |
+
+This needs the treesitter parsers for Clojure, Elm, SQL and JavaScript
+(`:TSInstall clojure elm sql javascript`). After the code changes, check that every anchor
+still resolves:
 
 ```sh
-node review/build.mjs            # move the line ranges to where their code is now
-node review/build.mjs --check    # only report line ranges that are out of date
-nvim --headless -u NONE -l review/check.lua path/to/slopscoop.nvim   # resolve every anchor
+nvim --headless -u NONE -l review/check.lua path/to/slopscoop.nvim
 ```

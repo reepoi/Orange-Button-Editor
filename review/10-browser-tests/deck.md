@@ -11,8 +11,7 @@ in-memory workspaces, so they cannot interfere.
 
 ## One page per story {#serial}
 
-<!-- at e2e/changes.spec.mjs from "import" until "test(\"no changes at first\"" -->
-@code e2e/changes.spec.mjs:3-113
+@code e2e/changes.spec.mjs
 
 The steps of a file run in order on one shared page, as a person would use
 the app: each step starts where the last one left off. `beforeAll` opens the
@@ -20,8 +19,7 @@ page and records page errors; the last test asserts there were none.
 
 ## Finding things as a person would {#locators}
 
-<!-- at e2e/edit.spec.mjs from "test(\"new element is created" until "test(\"new item type narrows" -->
-@code e2e/edit.spec.mjs:144-230
+@code e2e/edit.spec.mjs::test.new-element-is-created-and-selected..test.no-page-errors
 
 Steps find controls by role and label: the dialog is `getByRole("dialog")`,
 the picker's input is labelled "Schema", the pills' close buttons are
@@ -35,18 +33,15 @@ no role, so `browse` finds it by elm-ui's class.
 Elm renders on the next animation frame, so a value read right after an
 action can be stale.
 
-<!-- at e2e/search.spec.mjs from "test(\"removing a pill" to "});" -->
-@code e2e/search.spec.mjs:110-113
+@code e2e/search.spec.mjs::test.removing-a-pill-with-its-button
 
 Most steps wait for what they expect (`waitFor`, `expect.poll`).
 
-<!-- at e2e/search.spec.mjs from "const value = " to "const focused = " -->
-@code e2e/search.spec.mjs:13-14
+@code e2e/search.spec.mjs::value..focused
 
 The search box's value is polled until it matches.
 
-<!-- at e2e/edit.spec.mjs from "test(\"picker offers only allowed kinds" until "test(\"remove the member" -->
-@code e2e/edit.spec.mjs:54-104
+@code e2e/edit.spec.mjs::test.picker-offers-only-allowed-kinds..test.the-picker-and-the-new-*
 
 Two steps in `edit` still sleep 300 ms before reading: here, for the picker's
 suggestions, and before checking a retitled enumeration constant. They could wait for the

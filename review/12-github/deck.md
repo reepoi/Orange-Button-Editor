@@ -175,8 +175,7 @@ opens one.
 The design doc has examples and fixes for each, under GitHub integration,
 Known bugs.
 
-<!-- at src/Main.elm respond/PSave#2 -->
-@code src/Main.elm:3767-3838
+@code src/Main.elm::respond.PSave#2
 
 The answer to a save goes to the workspace on screen. Cancel a running save
 and switch tabs, and the wrong tab becomes the new branch.
@@ -198,8 +197,7 @@ token, but it is kept until the tab closes or Sign out.
 
 ## A fake GitHub {#tests}
 
-<!-- at e2e/github.spec.mjs from "async function gitHub" until "const sent =" -->
-@code e2e/github.spec.mjs:50-154
+@code e2e/github.spec.mjs::gitHub
 
 The browser tests answer for api.github.com in the page and record what the
 editor sent, so they never call GitHub. Commits remember the file they hold, so

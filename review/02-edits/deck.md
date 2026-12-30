@@ -2,8 +2,7 @@
 
 ## Edits are data {#shapes}
 
-<!-- at core/src/taxonomy/edit.cljs from "(ns taxonomy.edit" until "(defn- fail!" -->
-@code core/src/taxonomy/edit.cljs:1-31
+@code core/src/taxonomy/edit.cljs::ns
 
 An edit is the JSON form of one Elm `Edit` value, tagged by constructor. The
 namespace docstring lists every shape. Nothing builds SQL from strings: each
@@ -130,8 +129,7 @@ another in one edit. The references are removed and added again, so the
 triggers check their kinds and keep the lineage. The new relation must have
 no references yet, so the inverse is the same move back.
 
-<!-- at core/test/taxonomy/variants_test.cljs from "(test \"an array's items change" to "          (.close db))))" -->
-@code core/test/taxonomy/variants_test.cljs:69-89
+@code core/test/taxonomy/variants_test.cljs::test.an-array-s-items-change-*
 
 Devices, from one Device to any of DeviceModule and DeviceBattery, and back
 by undo.
@@ -143,13 +141,11 @@ by undo.
 One test applies every kind of edit to the real taxonomy, checks that the
 export round-trips, and undoes them all back to the starting rows.
 
-<!-- at core/test/taxonomy/edit_test.cljs from "(test \"a rejected edit" until "(test \"property: undoing" -->
-@code core/test/taxonomy/edit_test.cljs:118-201
+@code core/test/taxonomy/edit_test.cljs::test.a-rejected-edit-changes-*..test.removing-a-primitive-*
 
 A rejected edit changes nothing and says what is wrong.
 
-<!-- at core/test/taxonomy/edit_test.cljs from "(test \"property: undoing" until "\u0000" -->
-@code core/test/taxonomy/edit_test.cljs:203-222
+@code core/test/taxonomy/edit_test.cljs::test.property-undoing-every-*
 
 A property applies random sequences of edits and checks that undoing all of
 them restores the start and redoing them restores the end.

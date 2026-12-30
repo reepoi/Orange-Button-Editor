@@ -2,8 +2,7 @@
 
 ## What a diff is {#idea}
 
-<!-- at core/src/taxonomy/diff.cljs from "(ns taxonomy.diff" until ";; Each database" -->
-@code core/src/taxonomy/diff.cljs:1-7
+@code core/src/taxonomy/diff.cljs::ns
 
 The diff turns one taxonomy (the base) into another (the target) as a list
 of ordinary edits, the same edits a person makes by hand. Both files are
@@ -110,20 +109,17 @@ The words for each relation.
 
 ## Diff properties {#tests}
 
-<!-- at core/test/taxonomy/diff_test.cljs from "(test \"property: applying diff" until "(test \"property: dropping" -->
-@code core/test/taxonomy/diff_test.cljs:56-77
+@code core/test/taxonomy/diff_test.cljs::test.property-applying-diff-*
 
 The central property: for random base and target files, applying
 diff(base, target) to the base gives the target's exact bytes, and one undo
 takes it back.
 
-<!-- at core/test/taxonomy/diff_test.cljs from "(test \"property: dropping" until "(test \"the change log" -->
-@code core/test/taxonomy/diff_test.cljs:79-114
+@code core/test/taxonomy/diff_test.cljs::test.property-dropping-any-*
 
 Dropping random edits with their dependents leaves a diff that applies, or is
 refused by a rule with a reason.
 
-<!-- at core/test/taxonomy/diff_test.cljs from "(test \"the change log" until "\u0000" -->
-@code core/test/taxonomy/diff_test.cljs:116-149
+@code core/test/taxonomy/diff_test.cljs::test.the-change-log-groups-*
 
 The change log's sentences, for a known diff.

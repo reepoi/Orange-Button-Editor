@@ -70,8 +70,7 @@ before, or home.
 
 ## Problems from the start {#problems}
 
-<!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:3511-3552
+@code src/Main.elm::respond.POpen#2
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.

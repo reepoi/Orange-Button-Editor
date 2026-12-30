@@ -2,8 +2,7 @@
 
 ## What it makes {#idea}
 
-<!-- at core/src/taxonomy/example.cljs from "(ns taxonomy.example" until ";; Seeded randomness" -->
-@code core/src/taxonomy/example.cljs:1-11
+@code core/src/taxonomy/example.cljs::ns
 
 The Example tab shows a random instance of a schema: every member of an
 object, every primitive of an element, values that follow types, formats,
@@ -110,14 +109,12 @@ that lists it.
 
 ## Valid, stable, and robust {#tests}
 
-<!-- at core/test/taxonomy/example_test.cljs from "(test \"a full example of every schema" until "(test \"identifiers follow" -->
-@code core/test/taxonomy/example_test.cljs:29-38
+@code core/test/taxonomy/example_test.cljs::test.a-full-example-of-every-*
 
 A full example of every schema validates against the exported file with a
 JSON Schema validator.
 
-<!-- at core/test/taxonomy/example_test.cljs from "(test \"property: opening fewer levels" until "(test \"property: examples are valid" -->
-@code core/test/taxonomy/example_test.cljs:99-125
+@code core/test/taxonomy/example_test.cljs::test.property-opening-fewer-*
 
 Properties check that opening fewer levels, or a single node, shows the same
 values, that opening one node leaves the others closed, and that a seed always
