@@ -113,6 +113,24 @@
           (when (.. js/process -env -DIFF_STATS) (println "outcomes" (js/JSON.stringify outcomes)))
           (assert/ok (pos? (.-applied outcomes)) "some reduced lists applied"))))
 
+(def chain
+  "A new item type with a constant that constrains another primitive, and an edit apart"
+  [{:tag "SetDescription" :id "ACInput" :text "Apart."}
+   {:tag "CreateSchema" :name "New" :kind "item_type" :references []}
+   {:tag "UpsertItemTypeProperty" :id "New" :property {:prop "Value" :json_type "string"}}
+   {:tag "UpsertItemTypeProperty" :id "New" :property {:prop "Unit" :json_type "string"}}
+   {:tag "UpsertEnumConst" :id "New" :constant {:field "Unit" :const "Digits"}}
+   {:tag "UpsertEnumConstProp" :id "New" :field "Unit" :const "Digits" :constraint {:prop "Value" :pattern "^[0-9]+$"}}])
+
+(test "an edit goes with all it needs and all that need it, directly or not"
+      (fn []
+        (let [{:keys [needs needed-by]} (diff/links chain)]
+          (assert/deepEqual needs [[0] [1] [1 2] [1 3] [1 3 4] [1 2 3 4 5]])
+          (assert/deepEqual needed-by [[0] [1 2 3 4 5] [2 5] [3 4 5] [4 5] [5]])
+          ;; what is dropped with an edit is what it is said to be needed by
+          (doseq [i (range (count chain))]
+            (assert/deepEqual (:dropped (diff/drop-edits chain [i])) (mapv #(nth chain %) (nth needed-by i)))))))
+
 (test "the change log groups the edits into sentences"
       ^:async (fn []
         (let [{:keys [db]} (js-await (import/import-yaml h/master-text))

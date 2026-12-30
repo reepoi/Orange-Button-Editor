@@ -196,8 +196,8 @@
 
 (defn- enum-const-key [e] (str (:id e) "\u0000" (:field e) "\u0000" (js/JSON.stringify (:const e))))
 
-(defn dependencies
-  "For each edit, the indexes of the edits in the list it depends on"
+(defn- dependencies
+  "For each edit, the indexes of the edits in the list it depends on directly"
   [edits]
   (let [indexed (map-indexed vector edits)
         where (fn [pred] (vec (keep (fn [[i e]] (when (pred e) i)) indexed)))
@@ -229,13 +229,28 @@
                                                                   (or (= (:prop e) (:field %)) (= (:prop e) (:prop %))))))
                    []))))))))
 
+(defn links
+  "What goes with each edit in the list, as indexes in order, the edit's own among them:
+  {:needs} the edits it depends on, directly or not, and {:needed-by} the edits that depend on
+  it. An edit stands only with all it needs, and is dropped with all it is needed by."
+  [edits]
+  (let [deps (dependencies edits)
+        needs (mapv (fn [i]
+                      (loop [found #{i} left [i]]
+                        (if (empty? left)
+                          (vec (sort found))
+                          (let [more (vec (distinct (for [j left d (nth deps j) :when (not (contains? found d))] d)))]
+                            (recur (into found more) more)))))
+                    (range (count edits)))
+        needed-by (mapv (fn [_] #js []) edits)]
+    (doseq [[i js] (map-indexed vector needs) j js] (.push (nth needed-by j) i))
+    {:needs needs :needed-by needed-by}))
+
 (defn drop-edits
   "{:kept :dropped} after removing the edits at the given indexes and every edit that
   depends on them, directly or not"
   [edits indexes]
-  (let [deps (dependencies edits)
-        dropped (loop [d (set indexes)]
-                  (let [more (set (concat d (keep-indexed (fn [i ds] (when (some #(contains? d %) ds) i)) deps)))]
-                    (if (= (count more) (count d)) d (recur more))))]
+  (let [{:keys [needed-by]} (links edits)
+        dropped (set (mapcat #(nth needed-by %) indexes))]
     {:kept (vec (keep-indexed (fn [i e] (when-not (contains? dropped i) e)) edits))
      :dropped (vec (keep-indexed (fn [i e] (when (contains? dropped i) e)) edits))}))

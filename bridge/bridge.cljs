@@ -161,6 +161,12 @@
   [conns]
   (fn [n] (some #(.selectValue % "SELECT kind FROM schema WHERE name = ?" #js [n]) conns)))
 
+(defn- listed
+  "A list of edits as the Changes view shows it: with what goes with each, and its change log"
+  [edits kind-of]
+  (let [{:keys [needs needed-by]} (diff/links edits)]
+    {:edits edits :needs needs :neededBy needed-by :log (changelog/change-log edits kind-of)}))
+
 (defn ^:async changes
   "The workspace's changes since it was opened: the edits that turn its source into it, what
   each depends on, the change log, and the names of the schemas changed"
@@ -169,11 +175,9 @@
         edits (diff/diff base (:conn w))
         unsaved (if (:baseText w) (count (diff/diff (js-await (saved-of w)) (:conn w))) (count edits))]
     (aset w "unsaved" unsaved)
-    {:edits edits
-     :dependencies (mapv #(vec (sort %)) (diff/dependencies edits))
-     :log (changelog/change-log edits (kind-in [(:conn w) base]))
-     :changed (changed-names edits)
-     :unsaved unsaved}))
+    (assoc (listed edits (kind-in [(:conn w) base]))
+           :changed (changed-names edits)
+           :unsaved unsaved)))
 
 (defn ^:async revert!
   "Takes back the changes at the given indexes, and every change that depends on them, as
@@ -213,11 +217,8 @@
   "The edits that would make the workspace match the other taxonomy, what each depends on,
   and their change log"
   [w other-db source]
-  (let [other (js-await (other-of w other-db source))
-        edits (diff/diff (:conn w) other)]
-    {:edits edits
-     :dependencies (mapv #(vec (sort %)) (diff/dependencies edits))
-     :log (changelog/change-log edits (kind-in [other (:conn w)]))}))
+  (let [other (js-await (other-of w other-db source))]
+    (listed (diff/diff (:conn w) other) (kind-in [other (:conn w)]))))
 
 (defn ^:async bring-in!
   "Applies the comparison's edits but the dropped ones, and those that depend on them, as one

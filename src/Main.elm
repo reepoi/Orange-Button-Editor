@@ -180,11 +180,13 @@ type alias PullSummary =
     { number : Int, title : String, author : String, head : String, draft : Bool }
 
 
-{-| A workspace's changes since it was opened (design doc, Diff): the edits, the indexes of
-the edits each depends on, and the change log -}
+{-| A workspace's changes since it was opened (design doc, Diff): the edits, for
+each the indexes of the edits it needs and of those that need it, directly or not and itself
+among them, and the change log -}
 type alias Changes =
     { edits : List D.Value
-    , dependencies : List (List Int)
+    , needs : List (List Int)
+    , neededBy : List (List Int)
     , log : List String
     }
 
@@ -1903,50 +1905,10 @@ visibleCompletions l =
         List.filter (\( chosen, _ ) -> String.contains word (String.toLower chosen)) l.completions
 
 
-{-| The edits the one at i needs: it, and every edit it depends on, directly or not -}
-withDependencies : List (List Int) -> Int -> List Int
-withDependencies deps i =
-    let
-        depsOf j =
-            List.drop j deps |> List.head |> Maybe.withDefault []
-
-        grow set frontier =
-            case frontier of
-                [] ->
-                    set
-
-                j :: rest ->
-                    let
-                        new =
-                            List.filter (\d -> not (Set.member d set)) (depsOf j)
-                    in
-                    grow (List.foldl Set.insert set new) (rest ++ new)
-    in
-    grow (Set.singleton i) [ i ] |> Set.toList
-
-
-{-| The edits that go with the one at i: it, and every edit that depends on those, directly
-or not -}
-withDependents : List (List Int) -> Int -> List Int
-withDependents deps i =
-    let
-        indexed =
-            List.indexedMap Tuple.pair deps
-
-        grow set =
-            let
-                more =
-                    indexed
-                        |> List.filter (\( j, ds ) -> not (Set.member j set) && List.any (\d -> Set.member d set) ds)
-                        |> List.map Tuple.first
-            in
-            if List.isEmpty more then
-                set
-
-            else
-                grow (List.foldl Set.insert set more)
-    in
-    grow (Set.singleton i) |> Set.toList
+{-| What a list of edits holds for the one at i: the edits it needs, or is needed by -}
+forEdit : Int -> List (List Int) -> List Int
+forEdit i lists =
+    List.drop i lists |> List.head |> Maybe.withDefault [ i ]
 
 
 {-| The relation new references of a kind use, when it has one choice -}
@@ -3258,11 +3220,11 @@ update msg model =
                                 | unticked =
                                     if List.member i c.unticked then
                                         -- ticking an edit ticks the edits it needs
-                                        List.filter (\j -> not (List.member j (withDependencies changes.dependencies i))) c.unticked
+                                        List.filter (\j -> not (List.member j (forEdit i changes.needs))) c.unticked
 
                                     else
                                         -- unticking it unticks the edits that need it
-                                        Set.toList (Set.fromList (c.unticked ++ withDependents changes.dependencies i))
+                                        Set.toList (Set.fromList (c.unticked ++ forEdit i changes.neededBy))
                             }
 
                         Nothing ->
@@ -3289,7 +3251,7 @@ update msg model =
             editChanges
                 (\c ->
                     { c
-                        | confirmRevert = Maybe.map (\own -> withDependents own.dependencies i) c.own
+                        | confirmRevert = Maybe.map (\own -> forEdit i own.neededBy) c.own
                         , error = Nothing
                     }
                 )
@@ -3721,9 +3683,10 @@ recheck value ws =
 
 changesDecoder : D.Decoder Changes
 changesDecoder =
-    D.map3 Changes
+    D.map4 Changes
         (D.field "edits" (D.list D.value))
-        (D.field "dependencies" (D.list (D.list D.int)))
+        (D.field "needs" (D.list (D.list D.int)))
+        (D.field "neededBy" (D.list (D.list D.int)))
         (D.field "log" (D.list D.string))
 
 
@@ -4202,7 +4165,7 @@ answeredInTab db purpose value model =
         PChanges ->
             let
                 own =
-                    D.decodeValue changesDecoder value |> Result.withDefault { edits = [], dependencies = [], log = [] }
+                    D.decodeValue changesDecoder value |> Result.withDefault { edits = [], needs = [], neededBy = [], log = [] }
 
                 filtersChanged =
                     Dict.get db model.tabs
@@ -4229,7 +4192,7 @@ answeredInTab db purpose value model =
         PCompare other ->
             let
                 changes =
-                    D.decodeValue changesDecoder value |> Result.withDefault { edits = [], dependencies = [], log = [] }
+                    D.decodeValue changesDecoder value |> Result.withDefault { edits = [], needs = [], neededBy = [], log = [] }
 
                 same c =
                     c.with == other && List.map (E.encode 0) c.changes.edits == List.map (E.encode 0) changes.edits
