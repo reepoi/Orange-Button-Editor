@@ -53,9 +53,9 @@ The URL keeps the text form.
 
 A URL from elsewhere (a link, drilling, Back) refills the box.
 
-@code src/Main.elm::sync
+@code src/Requests.elm::load
 
-`sync` refills it only when the URL's search differs from the box's, so the
+`load` refills it only when the URL's search differs from the box's, so the
 URL updates the box itself makes leave the typing alone.
 
 ## Typing makes pills {#typing}
@@ -69,13 +69,13 @@ free text and the word still being typed stay text.
 
 Backspace in an empty box takes the last pill back as text, to edit it.
 
-@code src/Main.elm::searchUpdated
+@code src/Suggest.elm::searchUpdated
 
 After either, the app updates the URL and asks for completions.
 
 ## Keeping the focus {#focus}
 
-@code src/Main.elm::searchBox
+@code src/View/List.elm::searchBox
 
 The pills and the input share one wrapping row, so the input follows the
 last pill and takes the rest of its line, or starts the next one. A click
@@ -101,7 +101,7 @@ names, which need a query.
 
 The keys and flags, with what each does.
 
-@code src/Main.elm::blankOffer
+@code src/Suggest.elm::blankOffer
 
 An empty box offers them all while it has the focus (`update.SearchFocused`),
 and again whenever a pill empties it.
@@ -133,7 +133,7 @@ Taking a key like `in:` waits for its value; anything else finishes the pill.
 
 ## Never a stale name {#stale}
 
-@code src/Main.elm::visibleCompletions
+@code src/Suggest.elm::visibleCompletions
 
 Names arrive from a query, and an answer for an earlier word can still be on
 screen while the newer one runs. The list shows only completions that still

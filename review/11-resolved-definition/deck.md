@@ -93,50 +93,50 @@ which the app shows without parsing YAML.
 The bridge answers from the cached model and the workspace's connection;
 Copy and Download get the same text.
 
-@code src/Main.elm::loadDefinition
+@code src/Requests.elm::loadDefinition
 
 The tab asks for the selected schema.
 
-@code src/Main.elm::definitionView
+@code src/View/Code.elm::definitionView
 
 Download, a line on what the text is, and the code. The lines are plain HTML, not elm-ui rows.
 
-@code src/Main.elm::yamlLines
+@code src/View/Code.elm::yamlLines
 
 The lines are highlighted with the JSON view's colours: schema names blue,
 primitives brown, OpenAPI keywords green, strings navy, numbers and booleans
 purple, comments grey. A block scalar's lines are all string.
 
-@code src/Main.elm::yamlTokens
+@code src/View/Code.elm::yamlTokens
 
 A line is an item's dash, a key and a value. The writer quotes any value with
 `: ` in it, so the first `: ` ends the key. A `$ref`'s value goes to its
 schema.
 
-@code src/Main.elm::yamlKey
+@code src/View/Code.elm::yamlKey
 
 A member's key drills into it, as in the Example tab; the tab stays open.
 
-@code src/Main.elm::yamlLine
+@code src/View/Code.elm::yamlLine
 
 A line's leading spaces become a hanging indent, so a long description wraps
 under itself.
 
 ## The code box {#code-box}
 
-@code src/Main.elm::codeBox
+@code src/View/Code.elm::codeBox
 
 Both the OpenAPI and Example tabs show their code in a box like GitHub's: it
 is as tall as its code, down to the bottom of the panel at most, then
 scrolls inside itself; its copy button stays in the corner.
 
-@code src/Main.elm::restOfHeight
+@code src/View/Parts.elm::restOfHeight
 
 The tab's view takes the height left below the header, whatever its content,
 and the box shrinks into it: flex-basis 0 and min-height 0 undo elm-ui's
 sizing to content.
 
-@code src/Main.elm::copyIcon
+@code src/View/Code.elm::copyIcon
 
 The icon is two overlapping bordered boxes, so it needs no SVG package.
 

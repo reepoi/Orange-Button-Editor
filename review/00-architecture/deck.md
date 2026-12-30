@@ -26,11 +26,19 @@ The two ports: one out to the bridge, one back in.
 
 Every request carries an `id` and a `tag`.
 
-@code src/Main.elm::Purpose
+@code src/Request.elm::Request
 
-Elm remembers what each `id` was for in `pending`, as a `Purpose`.
+The type lists every request the app can make, and `encode` in the same module
+is the only code that writes their tags and field names. The compiler checks
+each call.
 
-@code src/Main.elm::send
+@code src/Model.elm::Purpose
+
+Elm remembers what each `id` was for in `pending`, as a `Purpose`. A request
+about a tab names the tab (`InTab`), and its answer goes to that tab, whatever
+is on screen when it comes.
+
+@code src/Requests.elm::send
 
 `send` takes the next id and records its purpose.
 
@@ -66,14 +74,36 @@ source (`bundled`, `local-1` for the first file opened from disk, or a GitHub
 branch or pull request). The
 bridge keeps the text it was opened from too, for the Changes view (deck 07).
 
-@code src/Main.elm::Workspace
+@code src/Model.elm::Workspace
 
-Elm's side of a workspace: its name, counts and changes.
+Elm's side of a workspace: what it knows of the file as a whole, and one part
+for each panel.
 
-@code src/Main.elm::Opening
+@code src/Model.elm::Tab
 
-A tab whose file is still loading, or failed to, is not a workspace yet. The
-tabs are independent: each loads its own file (deck 05).
+A tab has a source, a title and the URL's params, and its file is loading,
+could not open, or is an open `Workspace` (`TabFile`). Everything a tab shows is
+in the tab, so tabs cannot mix (deck 05).
+
+## The app's modules {#modules}
+
+@code src/Main.elm
+
+`Main` starts the app (`init`) and says what each message does (`update`). The
+rest is in modules, none of which import each other in a circle:
+
+- `Model`: the types, the messages, and the functions that read and change one
+  tab's part.
+- `Answers`: what each answer from the bridge does.
+- `Requests`: asking for what a page shows, and opening, moving and closing
+  tabs.
+- `Dialogs`, `Fields`, `Suggest` and `GitHub`: the logic of each of those.
+- `View`: the page, with one module under `src/View/` for each part of it.
+
+@code src/Answers.elm::respond
+
+Signing in goes on to what asked for it, through the app's `update`. `Main`
+imports `Answers`, so it hands `update` over as `resume`.
 
 # State lives in the URL
 
@@ -93,29 +123,35 @@ Reading a URL into a route.
 
 And writing one back.
 
-## sync: the URL drives the loading {#sync}
+## The URL drives the loading {#sync}
 
-@code src/Main.elm::setParams
+@code src/Requests.elm::setParams
 
 Messages that change what is shown do not load anything themselves: they
 change the URL (`setParams`).
 
-@code src/Main.elm::sync
+@code src/Requests.elm::show
 
-`sync` compares the new route with the old one and loads what differs (the
+`show` puts what the URL names on screen: a tab that is open takes the URL's
+params, and a source without a tab gets one.
+
+@code src/Requests.elm::load
+
+`load` compares a tab's new params with its old ones and loads what differs (the
 list when `q` changed, the detail when `s` changed, the tab's data). One path
-for clicks, Back and pasted links.
+for clicks, Back and pasted links. A tab that comes back on screen has its
+params still, so it is where it was left.
 
 ## Refreshing in place {#refresh}
 
-@code src/Main.elm::refresh
+@code src/Requests.elm::refresh
 
 After an edit, `refresh` reloads what is on screen without moving: the list
 reloads as many rows as it had, and the selected schema's queries run again.
 
-@code src/Main.elm::dropPending
+@code src/Requests.elm::forget
 
-`dropPending` first forgets the requests it replaces.
+`forget` first drops the requests it replaces.
 
 # Tests
 
@@ -132,6 +168,8 @@ Each layer is tested where its guarantees live:
   the change log's sentences (deck 03).
 - **Between the core and Elm**, a fixture of one edit of each kind is the
   contract: the core applies it, Elm must encode it exactly (deck 02).
+- **Between Elm and the bridge**, a fixture of each request is the contract in
+  the same way (below).
 - **The Elm tests** cover the app's pure logic: URLs read back as the route
   they wrote, and the search language and box as properties (deck 09).
 - **The browser tests** drive the built app as a person would, one story
@@ -151,7 +189,7 @@ new cases and `FC_RUNS` runs more of them.
 @code package.json
 
 - `npm test`: the core's tests (example tests and fast-check properties,
-  under `core/test/`), then the Elm tests (`tests/`).
+  under `core/test/`), the bridge's, then the Elm tests (both in `tests/`).
 - `npm run test:e2e`: Playwright drives the built app (`e2e/`, deck 10).
 - `core/test/fixtures/edits.json` is shared: the core applies each edit, and
   the Elm tests check that `Edit.encode` produces it exactly.
@@ -159,6 +197,22 @@ new cases and `FC_RUNS` runs more of them.
 @code playwright.config.mjs
 
 The browser tests' setup.
+
+## Both sides of a request {#request-tests}
+
+@code tests/fixtures/requests.json
+
+One of each request the app makes, in an order the bridge can answer them in.
+
+@code tests/RequestTest.elm::suite
+
+Elm must write each one exactly.
+
+@code tests/bridge.test.mjs
+
+The real bridge runs them in Node, with a fake GitHub. Each must get the answer
+the fixture names, and the bridge must read every field sent and none that was
+not. So a name spelled differently on the two sides fails a test.
 
 ## URLs read back {#route-tests}
 

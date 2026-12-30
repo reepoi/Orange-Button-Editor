@@ -29,26 +29,26 @@ matching Elm value.
 
 ## Sending an edit {#apply}
 
-@code src/Main.elm::After
+@code src/Model.elm::After
 
 An `After` says what to do when the edit goes in (clear a draft, close a
 dialog, select a new schema) or where to show why it did not (under a field,
 in a dialog, in the picker). It keeps that decision next to the place that
 made the edit.
 
-@code src/Main.elm::applyEdit
+@code src/Requests.elm::applyEdit
 
 `applyEdit` sends `Apply` with its `After`.
 
 ## When it goes in, or does not {#applied}
 
-@code src/Main.elm::applied
+@code src/Answers.elm::applied
 
 `applied` takes the workspace's new problems and undo/redo counts from the
 answer, then does what the `After` says and refreshes the screen in place
 (deck 00).
 
-@code src/Main.elm::rejected
+@code src/Answers.elm::rejected
 
 `rejected` puts the reason where the `After` says.
 
@@ -66,7 +66,7 @@ Reading is the default; the Edit button turns on the editing controls on the
 same page, so nothing moves when you start editing. Editing happens in
 Details, so Edit opens that tab.
 
-@code src/Main.elm::headerView
+@code src/View/Schema.elm::headerView
 
 The header, in both modes. Editing, the description and usage tips are
 edited where they are read (`inPlaceField`), and Deprecated joins Rename and
@@ -74,17 +74,17 @@ Delete in the title row, so the tabs move down a line at most.
 
 ## Drafts {#drafts}
 
-@code src/Main.elm::Field
+@code src/Model.elm::Field
 
 A text field keeps what you type as a draft, keyed by `Field`.
 
-@code src/Main.elm::Draft
+@code src/Model.elm::Draft
 
 A draft holds the text and, after a rejected edit, the reason. Drafts are
-keyed by field, not by schema, so choosing another schema drops them
-(`loadDetail`): a rejected draft does not follow you to the next form.
+part of the schema's page (`SchemaPage`), so choosing another schema drops them:
+a rejected draft does not follow you to the next form.
 
-@code src/Main.elm::textField
+@code src/View/Fields.elm::textField
 
 The field applies the draft when it loses focus. A rejected edit keeps the
 text, outlined, with a Revert button and the reason beside it, clamped to
@@ -94,12 +94,12 @@ three lines; Escape reverts too.
 
 Committing builds the field's edit.
 
-@code src/Main.elm::settle
+@code src/Requests.elm::settle
 
 A draft whose edit went in stays on screen until the schema has reloaded, so
 the old value never flashes between; it goes then, unless typed over since.
 
-@code src/Main.elm::fieldEdit
+@code src/Fields.elm::fieldEdit
 
 `fieldEdit` gives a field's current value and the edit that would set it, so
 every field works the same way.
@@ -110,7 +110,7 @@ every field works the same way.
 
 "+ Add a member" (or an item type, or array items) opens a picker.
 
-@code src/Main.elm::suggest
+@code src/Suggest.elm::suggest
 
 Each change of the text asks for suggestions.
 
@@ -121,30 +121,30 @@ relation, names starting with what you type first, a page of 50 at a time. A
 page starts after the (later, name) the last one ended with, so the order
 holds across pages.
 
-@code src/Main.elm::suggestionBox
+@code src/View/Parts.elm::suggestionBox
 
 The picker's list, and the New schema dialog's, scroll inside a box of at
 most 280 pixels; near its end the next page loads. elm-ui gives a column's
 children `min-height: min-content`, which beats a maximum height, so the box
 sets its own height in CSS.
 
-@code src/Main.elm::moreSuggestions
+@code src/Suggest.elm::moreSuggestions
 
 The next page asks from the cursor the last one left. The cursor is cleared
 while it loads, so a scroll does not ask twice.
 
-@code src/Main.elm::suggestionsArrived
+@code src/Suggest.elm::suggestionsArrived
 
 A first page replaces the list; a later one extends it. A full page means
 there may be more.
 
-@code src/Main.elm::pickerView
+@code src/View/Parts.elm::pickerView
 
 The picker.
 
 ## Removing a reference {#remove}
 
-@code src/Main.elm::referenceAction
+@code src/View/Schema.elm::referenceAction
 
 Remove appears only on a schema's own references; an inherited one is
 removed on the schema it comes from, which its "from" link names. In a
@@ -153,14 +153,14 @@ there is hover.
 
 ## Items and variants {#relations}
 
-@code src/Main.elm::itemsAreChoice
+@code src/View/Schema.elm::itemsAreChoice
 
 An array's items are all, one or any of a list of schemas. Choosing applies a
 SetRelation edit, which moves every item at once (deck 02). One schema is
 all of a list of one, so the first choice reads "one schema" until there are
 two.
 
-@code src/Main.elm::variantsSection
+@code src/View/Schema.elm::variantsSection
 
 An object's variants: a value is also exactly one (`oneOf`) or at least one
 (`anyOf`) of these objects, its own and those it inherits. With none of its
@@ -168,7 +168,7 @@ own, either relation can start the list; then "Make it any of" or "Make it
 one of" switches. The picker offers only objects, and the rules refuse a
 variant that leads back to the object; the picker shows why.
 
-@code src/Main.elm::newRelation
+@code src/Dialogs.elm::newRelation
 
 In the New schema dialog an array gets the same choice.
 
@@ -176,16 +176,16 @@ In the New schema dialog an array gets the same choice.
 
 ## Rename, delete, new {#dialogs}
 
-@code src/Main.elm::Dialog
+@code src/Model.elm::Dialog
 
-Three dialogs.
+Each dialog has its own form. One about a tab names the tab.
 
-@code src/Main.elm::openDialog
+@code src/Main.elm::update.OpenRename
 
 Rename and Delete show who uses the schema first, since a rename changes
 every reference and a delete removes them.
 
-@code src/Main.elm::quietButton
+@code src/View/Parts.elm::quietButton
 
 Delete… sits beside Rename… as red text without a border, so the action that
 removes is the one that stands out least until it is wanted.
@@ -195,13 +195,13 @@ removes is the one that stands out least until it is wanted.
 Confirming builds the edit. If it is refused, the reason shows inside the
 dialog, which stays open.
 
-@code src/Main.elm::dialogBody
+@code src/View/Dialog.elm::dialogBody
 
 New schema asks for a kind and a name and lets you pick what it is made of:
 the item types an element or item type composes, an object's parents, an
 array's items. The dialog has `role="dialog"`.
 
-@code src/Main.elm::firstPrimitive
+@code src/Fields.elm::firstPrimitive
 
 An item type cannot have neither a primitive nor an item type it composes
 (deck 01), so one that composes none picks its first primitive here. The two
@@ -216,14 +216,14 @@ every × in the app is: the mark says remove without colour.
 
 ## Enumeration constants with their titles {#enumeration}
 
-@code src/Main.elm::enumerationEditor
+@code src/View/Primitive.elm::enumerationEditor
 
 An item type adds constants only to a primitive it declares itself; for an
 inherited one the page says to declare it first (deck 08). A new constant of a
 field that something in the lineage already enumerates comes from the narrowest inherited set, with its title and description: only
 those are compatible.
 
-@code src/Main.elm::parseConst
+@code src/Fields.elm::parseConst
 
 Otherwise any value of the field's type can be typed, and `parseConst` reads
 it as that type.
@@ -232,12 +232,12 @@ it as that type.
 
 ## Undo and redo {#history}
 
-@code src/Main.elm::history
+@code src/Main.elm::update.Undo
 
 Undo and Redo go through the same path as an edit, so the screen refreshes
 the same way.
 
-@code src/Main.elm::historyButton
+@code src/View.elm::historyButton
 
 The top bar's buttons show how many steps there are. They appear with the
 first edit, beside Save to GitHub…, since all three are about the edits made;

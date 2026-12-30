@@ -78,11 +78,16 @@ removing a property on removing the enumeration constants and constraints that u
 
 ## Dropping with dependents {#drop}
 
+@code core/src/taxonomy/diff.cljs::links
+
+`links` follows the dependencies all the way, both ways: for each edit, all the
+edits it needs and all that need it. The bridge sends both with the list, and
+the app looks them up (deck 07).
+
 @code core/src/taxonomy/diff.cljs::drop-edits
 
-`drop-edits` grows the set of dropped indexes until nothing more depends on
-it. The Elm side has the same closure (`withDependents`, deck 07) to
-highlight what will go before you confirm.
+`drop-edits` drops the edits named and all that need them, by the same `links`.
+So what the app highlights before you confirm is what goes.
 
 # The change log
 
@@ -119,6 +124,11 @@ takes it back.
 
 Dropping random edits with their dependents leaves a diff that applies, or is
 refused by a rule with a reason.
+
+@code core/test/taxonomy/diff_test.cljs::test.an-edit-goes-with-*
+
+A new item type with a constraint three steps from its create: each edit's two
+lists are as expected, and dropping an edit drops the list it was said to.
 
 @code core/test/taxonomy/diff_test.cljs::test.the-change-log-groups-*
 

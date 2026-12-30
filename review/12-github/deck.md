@@ -60,12 +60,12 @@ The YAML is read if the commit has it, else the JSON it was converted from.
 The workspace keeps the repository and commit it came from, and the branch it
 is on.
 
-@code src/Main.elm::sourceFormView
+@code src/View/GitHub.elm::sourceFormView
 
 The start screen opens from GitHub through three fields, owner, repository and
 ref, filled at first with the taxonomy repository and main.
 
-@code src/Main.elm::sourceSuggestions
+@code src/GitHub.elm::sourceSuggestions
 
 Each field has a dropdown: owners are the taxonomy repository's, the person
 signed in and the owners of its forks; repositories the taxonomy repository or
@@ -79,24 +79,30 @@ The forks are asked for once, a hundred to a call, and a repository's branches
 and tags once each, so typing costs no calls: without a token GitHub allows
 sixty an hour.
 
-@code src/Main.elm::gitHubLink
+@code src/GitHub.elm::gitHubLink
 
 A link to a branch pasted into any field fills all three; a link to a pull
 request opens it.
 
-@code src/Main.elm::gitHubTitle
+@code src/GitHub.elm::gitHubTitle
 
 The tab is titled with the branch, or owner:branch for a fork.
 
 ## Saving to a branch {#save}
 
-@code bridge/github.cljs::save!
+@code bridge/github.cljs::commit-onto!
 
 Saving commits and opens no pull request. A workspace on a branch commits onto
 it, or onto a new branch if the person chooses; any other workspace onto a new
-branch. Someone with write access makes the branch in the taxonomy repository;
-anyone else in their fork. Committing onto a branch moves it only forward, so a
-branch someone else pushed to since is refused, not overwritten.
+branch. Committing onto a branch moves it only forward, so a branch someone else
+pushed to since is refused, not overwritten.
+
+@code bridge/github.cljs::new-branch-start
+
+Someone with write access makes a new branch in the taxonomy repository; anyone
+else in their fork. It starts at the commit the workspace was opened from, when
+that is in one of the two. The bundled file, a file from disk and a branch of
+someone else's fork have no such commit, so theirs starts at main as it is now.
 
 @code bridge/github.cljs::commit-file
 
@@ -108,12 +114,12 @@ Git Data API: a blob, a tree on the parent's tree, and a commit.
 A fork is made if there is none. GitHub makes it in the background, so the
 editor waits until it answers.
 
-@code src/Main.elm::stamp
+@code src/Requests.elm::stamp
 
 The branch name defaults to the time, so it is unlikely to be taken; a taken one
 is refused.
 
-@code src/Main.elm::commitsOnto
+@code src/Dialogs.elm::commitsOnto
 
 On a pull request, only the person who opened it commits onto its branch; a
 reviewer's edits go to a branch of their own. The bridge refuses it too.
@@ -124,10 +130,40 @@ After a save the commit is the workspace's saved state: nothing is left to save,
 and the next save builds on it. A pull request saved to a new branch becomes
 that branch's workspace, its changes counted from the commit.
 
-@code src/Main.elm::moveWorkspace
+@code src/Requests.elm::moveWorkspace
 
 A workspace is known by its source, so a save to a new branch moves it there:
 its tab, its URL and its name in the bridge.
+
+## Saving on a newer main {#replay}
+
+A new branch from the current main must not undo what was merged since the
+workspace's file was made.
+
+@code bridge/bridge.cljs::start-text
+
+What the workspace changed is measured from where it started: the bundled file
+as built in, or the commit where a fork's branch left main. A branch with
+nothing in common with main is refused.
+
+@code core/src/taxonomy/replay.cljs::replay!
+
+Those changes are made again on main as it is now.
+
+@code core/src/taxonomy/replay.cljs::clash?
+
+Where both sides changed the same thing, or one deletes what the other uses,
+nothing is saved and the dialog names the changes that clash. So neither side's
+work is overwritten unseen.
+
+@code bridge/bridge.cljs::save-new!
+
+Once the commit is made, the workspace takes in what main brought, so it shows
+what was saved.
+
+@code bridge/bridge.cljs::on-main
+
+A file from disk has no known past, so it is saved whole, and the form says so.
 
 ## Pull requests {#pulls}
 
@@ -150,12 +186,17 @@ reads leaves them measured from the head.
 So a pull request's workspace has two counts: its changes since the base, and
 what is not yet saved, which Save and the warning on closing go by.
 
-@code src/Main.elm::pullBar
+@code src/View/GitHub.elm::pullBar
 
 The bar shows the pull request's state and whether it can be merged. Approve
 and Request changes send a review; they are not offered on one's own pull
 request. Merge shows only to someone who can push, when GitHub says it can be
 merged.
+
+@code bridge/github.cljs::review!
+
+A review names the commit the workspace shows, so it does not count for commits
+the reviewer has not seen.
 
 @code bridge/github.cljs::merge!
 
@@ -163,35 +204,10 @@ Merge names the head commit the workspace shows, so a branch that moved on is
 not merged unseen. GitHub enforces branch protection, required reviews and
 checks, and its reason is shown when it refuses.
 
-@code src/Main.elm::pullsView
+@code src/View/GitHub.elm::pullsView
 
 The start screen lists the taxonomy repository's open pull requests; a click
 opens one.
-
-# Known bugs
-
-## Known, and not fixed yet {#known-bugs}
-
-The design doc has examples and fixes for each, under GitHub integration,
-Known bugs.
-
-@code src/Main.elm::respond.PSave#2
-
-The answer to a save goes to the workspace on screen. Cancel a running save
-and switch tabs, and the wrong tab becomes the new branch.
-
-@code bridge/github.cljs::save!
-
-The bundled file has no commit of its own, so saving it commits the whole file
-on top of the current main, undoing what was merged since the copy was made.
-
-@code bridge/github.cljs::review!
-
-A review does not name the commit reviewed, so an approval can land on a
-commit the reviewer has not seen.
-
-The fourth is a wrong text: the sign-in dialog says a reload forgets the
-token, but it is kept until the tab closes or Sign out.
 
 # Tests
 
@@ -206,3 +222,12 @@ token, a taken branch, saving to a new branch and onto one, a branch that moved
 on, opening, merging and reviewing pull requests, a reviewer's edits going to a
 new branch, saving through a fork,
 signing out, and a branch still in the format from before the YAML conversion.
+
+@code e2e/replay.spec.mjs
+
+Saving when main has moved on: the bundled file, a fork's branch, a clash, and a
+file from disk.
+
+@code core/test/taxonomy/replay_test.cljs
+
+The core's tests of replaying changes on a newer base.

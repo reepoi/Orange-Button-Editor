@@ -25,7 +25,7 @@ Anchors name their code, so they follow it as it moves:
 | Anchor | Code |
 |---|---|
 | `src/Main.elm::update.SearchKey` | a definition, or a branch of a `case` in it |
-| `src/Main.elm::respond.POpen#2` | the second branch on that constructor |
+| `src/View.elm::view.Open#2` | the second branch on that constructor |
 | `core/sql/checks.sql::check.name_case` | the query under `-- check: name_case` |
 | `core/sql/import.sql::insert.document_meta` | an `INSERT` (or `update.`), by its table |
 | `core/test/taxonomy/edit_test.cljs::test.a-rejected-edit-*` | a test, by the start of its title |

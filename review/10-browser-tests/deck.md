@@ -65,6 +65,11 @@ either form, a local file and a full example (deck 05).
 loading, a failure stays in its tab with Try again, a tab closed while loading
 stays closed, and the start screen stays when a file finishes (deck 05).
 
+@code e2e/tab-state.spec.mjs
+
+`tab-state`: each tab keeps its place, and an answer goes to the tab that asked
+(deck 05).
+
 @code e2e/edit.spec.mjs
 
 `edit`: drafts, undo and redo, references, rename, delete, new schemas
@@ -95,6 +100,11 @@ schema dialog's choice (deck 06).
 format, saving to a branch and as a pull request through a fork, and
 reviewing and merging one, and a reload that keeps the sign-in until Sign
 out, against a fake GitHub that records what the editor sent (deck 12).
+
+@code e2e/replay.spec.mjs
+
+`replay`: a save on a newer main keeps what was merged since, and a change that
+clashes with it is not saved (deck 12).
 
 @code e2e/compare.spec.mjs
 

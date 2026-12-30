@@ -2,7 +2,7 @@
 
 ## Own and inherited {#own}
 
-@code src/Main.elm::valueCard
+@code src/View/Primitive.elm::valueCard
 
 An item type declares some primitives itself and inherits the rest from the
 item types it composes. The value card's summary shows them merged, in both
@@ -13,14 +13,14 @@ links to.
 
 ## One edit per change {#edits}
 
-@code src/Main.elm::primitiveEditor
+@code src/View/Primitive.elm::primitiveEditor
 
 Every control applies at once as one `UpsertItemTypeProperty` with the whole
 declaration, so Undo takes back exactly that change. Turning off Array also
 clears Unique items; choosing a type other than string clears the format and
 pattern, which only strings may have.
 
-@code src/Main.elm::toProperty
+@code src/Fields.elm::toProperty
 
 `toProperty` turns a row from the query into the edit's shape.
 
@@ -30,7 +30,7 @@ The message carries the whole new declaration.
 
 ## The validation {#format}
 
-@code src/Main.elm::formatEditor
+@code src/View/Primitive.elm::formatEditor
 
 Validation is how a primitive's values are limited: a pattern, date or
 date-time for a string, and an enumeration for Value and Unit. The word is
@@ -43,7 +43,7 @@ and a Value a pattern (`enumerationByDefault`).
 
 ## The pattern field {#pattern}
 
-@code src/Main.elm::fieldEdit.FPattern
+@code src/Fields.elm::fieldEdit.FPattern
 
 The pattern is a draft field like any other (deck 06): applied when it loses
 focus, emptied to remove it, refused with the reason under it.
@@ -54,7 +54,7 @@ The core refuses a pattern JavaScript cannot compile (deck 02).
 
 ## Declaring a primitive {#declare}
 
-@code src/Main.elm::primitiveProps
+@code src/View/Primitive.elm::primitiveProps
 
 The Declare buttons add the primitives the item type lacks, of these six.
 An inherited primitive has one too, because constants go only on a primitive
@@ -67,7 +67,7 @@ Remove takes the primitive with its enumeration constants and validation, in
 one edit that one Undo brings back (deck 02). Removing the only primitive of
 an item type that composes none is refused.
 
-@code src/Main.elm::newPrimitive
+@code src/View/Primitive.elm::newPrimitive
 
 A new declaration copies what the lineage already declares, so it agrees with
 it (a rule requires that); otherwise it takes the usual shape: Value a
@@ -95,7 +95,7 @@ Elm decodes them into records, so the view can offer Remove on each one.
 
 ## Which primitives may be constrained {#constrainable}
 
-@code src/Main.elm::constrainable
+@code src/View/Primitive.elm::constrainable
 
 Only string primitives with no format or pattern anywhere in the lineage. The
 form offers just those, so most refusals cannot happen.
@@ -107,17 +107,17 @@ pattern of its own, this rule refuses that edit and says why.
 
 ## The form {#form}
 
-@code src/Main.elm::enumConstConstraints
+@code src/View/Primitive.elm::enumConstConstraints
 
 Each enumeration constant lists its constraints, each with Remove. While some primitive is
 still free, "+ Validation" opens a small form for that enumeration constant.
 
-@code src/Main.elm::ConstraintForm
+@code src/Model.elm::ConstraintForm
 
 The form's state lives in the model: the enumeration constant (field and const), the
 primitive, a format or a pattern, and the reason if the edit was refused.
 
-@code src/Main.elm::constraintFormView
+@code src/View/Primitive.elm::constraintFormView
 
 The form.
 
