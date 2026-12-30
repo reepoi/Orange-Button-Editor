@@ -19,9 +19,9 @@ import File
 import File.Select
 import GitHub exposing (GitHubLink(..), defaultBranchOf, gitHubLink, shownSuggestions, sourceSuggestions)
 import Json.Decode as D
-import Json.Encode as E
 import Model exposing (..)
 import Ports
+import Query
 import Random
 import Request exposing (Request)
 import Requests exposing (andThen, applyEdit, ask, closeWorkspace, forEdit, forget, isPending, isSearchSuggest, loadExample, loadForks, loadMore, loadRefs, openTab, query, refreshPull, send, setParams, setSourceField, show, stamp)
@@ -30,7 +30,6 @@ import Search
 import Set
 import Suggest exposing (blankOffer, moreSuggestions, searchUpdated, suggest, visibleCompletions)
 import Task
-import Taxonomy as T
 import Time
 import Url exposing (Url)
 import View exposing (view)
@@ -570,7 +569,7 @@ update msg model =
                                     \opened -> ( opened, Cmd.none )
 
                                 else
-                                    query (PListMembers name) db T.membersSql [ E.string name ]
+                                    query (PListMembers name) db (Query.Members name)
                                )
                 )
                 model
@@ -592,7 +591,7 @@ update msg model =
                         ( open Set.insert, Cmd.none )
 
                     else
-                        open Set.insert |> query (PUsers name) db T.usersSql [ E.string name ]
+                        open Set.insert |> query (PUsers name) db (Query.Users name)
                 )
                 model
 
@@ -1124,7 +1123,7 @@ pick picker =
 {-| Opens a dialog that says which schemas use one -}
 askUsers : String -> String -> Dialog -> Model -> ( Model, Cmd Msg )
 askUsers db name dialog model =
-    query PDialogUsers db T.usersSql [ E.string name ] { model | dialog = Just dialog }
+    query PDialogUsers db (Query.Users name) { model | dialog = Just dialog }
 
 
 newSchema : String -> String -> String -> NewSchema

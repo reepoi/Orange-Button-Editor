@@ -7,6 +7,7 @@
             ["../core/out/taxonomy/edit.mjs" :as edit]
             ["../core/out/taxonomy/example.mjs" :as example]
             ["../core/out/taxonomy/model.mjs" :as model]
+            ["../core/out/taxonomy/queries.mjs" :as queries]
             ["../core/out/taxonomy/resolve.mjs" :as resolve]
             ["../core/out/taxonomy/checks.mjs" :as checks]
             ["../core/out/taxonomy/diff.mjs" :as diff]
@@ -46,19 +47,6 @@
 
 (defn- workspace [db]
   (or (.get workspaces db) (throw (js/Error. (str "No open workspace named " db)))))
-
-(defn- select
-  "The rows of one statement as objects. A statement that could change the database is
-  refused, so no query can change a workspace except through an edit."
-  [conn sql params]
-  (let [stmt (.prepare conn sql)]
-    (try
-      (when-not (.isReadOnly stmt) (throw (js/Error. "Only read-only statements can be queried")))
-      (when (pos? (count params)) (.bind stmt params))
-      (let [out #js []]
-        (while (.step stmt) (.push out (.get stmt #js {})))
-        out)
-      (finally (.finalize stmt)))))
 
 (defn- taxonomy-model [w]
   (or (:model w)
@@ -420,7 +408,7 @@
                     (.delete workspaces db)
                     {:tag "Closed" :id id})
         "Query" {:tag "Rows" :id id
-                 :rows (select (:conn (workspace db)) (.-sql req) (or (.-params req) #js []))}
+                 :rows (queries/run (:conn (workspace db)) (.-query req))}
         "Apply" (let [w (workspace db)] (edit-result id (:conn w) (changed! w (edit/apply! (:conn w) (.-edit req)))))
         "Undo" (let [w (workspace db)] (edit-result id (:conn w) (changed! w (edit/undo! (:conn w)))))
         "Redo" (let [w (workspace db)] (edit-result id (:conn w) (changed! w (edit/redo! (:conn w)))))

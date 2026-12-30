@@ -4,6 +4,7 @@ module Edit exposing
     , EnumConst
     , Property
     , Relation(..)
+    , SchemaName
     , encode
     , relationFromString
     , relationToString

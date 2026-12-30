@@ -12,7 +12,8 @@ sql/triggers.sql   per-row rules and lineage upkeep, created after import's bulk
 sql/checks.sql     rules that span rows, run before an edit commits and after import
 src/taxonomy/      db (connection, SQL functions), import, export, checks,
                    edit (apply with commit checks, inverse, undo and redo), diff and
-                   changelog, example (seeded random instances)
+                   changelog, example (seeded random instances), queries (what the
+                   editor's panels show)
 test/taxonomy/     example tests and fast-check properties
 ```
 

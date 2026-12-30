@@ -10,6 +10,7 @@ import Dict exposing (Dict)
 import Edit exposing (Edit, Relation(..))
 import File exposing (File)
 import Json.Decode as D
+import Query
 import Request
 import Route exposing (Params, Route(..), SchemaTab(..), Source(..))
 import Search
@@ -215,11 +216,6 @@ type alias Overview =
     }
 
 
-overviewSql : String
-overviewSql =
-    "SELECT name, kind, deprecated FROM schema"
-
-
 {-| What to do once an edit is applied, or where to show why it was not. The ones made in a
 schema's own fields and forms name the schema, which may have been left since. -}
 type After
@@ -409,7 +405,9 @@ type alias ListPage =
     , completions : List ( String, String )
     , completionIndex : Int
     , trail : List Crumb
-    , compiled : Search.Compiled
+
+    -- what the rows answer
+    , search : Query.Search
     , rows : List T.ListRow
     , count : Maybe Int
     , state : ListState
@@ -557,7 +555,7 @@ emptyList =
     , completions = []
     , completionIndex = 0
     , trail = []
-    , compiled = { where_ = "1", params = [] }
+    , search = { filters = [], problems = [], changed = [] }
     , rows = []
     , count = Nothing
     , state = Ready

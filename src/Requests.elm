@@ -37,9 +37,9 @@ import Dialogs exposing (dialogDb, setDialogDb)
 import Dict
 import Edit exposing (Edit)
 import GitHub exposing (sourceTitle)
-import Json.Encode as E
 import Model exposing (..)
 import Ports
+import Query exposing (Query)
 import Request exposing (Request)
 import Route exposing (Params, Route(..), SchemaTab(..), Source(..))
 import Search
@@ -61,9 +61,9 @@ ask db purpose request =
     send (InTab db purpose) (Request.About db request)
 
 
-query : TabPurpose -> String -> String -> List E.Value -> Model -> ( Model, Cmd Msg )
-query purpose db sql params =
-    ask db purpose (Request.Query { sql = sql, params = params })
+query : TabPurpose -> String -> Query -> Model -> ( Model, Cmd Msg )
+query purpose db q =
+    ask db purpose (Request.Query q)
 
 
 {-| Forgets a tab's requests for some purposes: their answers are no use any more -}
@@ -478,17 +478,17 @@ load db old model =
 loadList : String -> String -> Model -> ( Model, Cmd Msg )
 loadList db q model =
     let
-        compiled =
-            Search.compile (known db model) (Search.parse q)
+        search =
+            searchIn db q model
     in
     -- the rows and count on screen stay until the new ones arrive, so typing does not flash
     ( model
         |> forget db (\p -> List.member p [ PListPage, PListCount, PListRefresh ])
-        |> setList db (\l -> { l | compiled = compiled, state = Replacing })
+        |> setList db (\l -> { l | search = search, state = Replacing })
     , Cmd.none
     )
-        |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
-        |> andThen (query PListPage db (T.pageSql compiled.where_ T.pageSize) (compiled.params ++ [ E.string "" ]))
+        |> andThen (query PListCount db (Query.ListCount search))
+        |> andThen (query PListPage db (Query.ListPage { search = search, after = "", limit = T.pageSize }))
 
 
 loadMore : Model -> ( Model, Cmd Msg )
@@ -509,7 +509,7 @@ loadMore =
 
                     else
                         setList db (\x -> { x | state = Extending }) model
-                            |> query PListPage db (T.pageSql l.compiled.where_ T.pageSize) (l.compiled.params ++ [ E.string last.name ])
+                            |> query PListPage db (Query.ListPage { search = l.search, after = last.name, limit = T.pageSize })
 
                 [] ->
                     ( model, Cmd.none )
@@ -530,13 +530,13 @@ queryDetail : String -> Maybe String -> Model -> ( Model, Cmd Msg )
 queryDetail db selected model =
     case selected of
         Nothing ->
-            query POverview db overviewSql [] model
+            query POverview db Query.Overview model
 
         Just name ->
-            query PHeader db T.headerSql [ E.string name ] model
-                |> andThen (query PReferences db T.referencesSql [ E.string name ])
-                |> andThen (query PPrimitives db T.primitivesSql [ E.string name ])
-                |> andThen (query PEnumConsts db T.enumConstsSql [ E.string name ])
+            query PHeader db (Query.Header name) model
+                |> andThen (query PReferences db (Query.References name))
+                |> andThen (query PPrimitives db (Query.Primitives name))
+                |> andThen (query PEnumConsts db (Query.EnumConsts name))
 
 
 {-| What the schema's tab shows, unless it is there -}
@@ -563,7 +563,7 @@ loadTab db p model =
 
             else
                 setSchema db (\s -> { s | usedBy = { emptyUsedBy | root = Just page.name } }) model
-                    |> query (PUsers page.name) db T.usersSql [ E.string page.name ]
+                    |> query (PUsers page.name) db (Query.Users page.name)
 
         _ ->
             ( model, Cmd.none )
@@ -621,7 +621,7 @@ refresh db model =
                             , usedBy = emptyUsedBy
                         }
                     )
-                |> setList db (\l -> { l | compiled = Search.compile (known db model) (Search.parse p.q) })
+                |> setList db (\l -> { l | search = searchIn db p.q model })
                 |> refreshList db
                 |> andThen (queryDetail db p.selected)
                 |> andThen (loadTab db p)
@@ -638,12 +638,11 @@ refreshList db model =
             model
                 |> forget db (\x -> List.member x [ PListPage, PListCount, PListRefresh ])
                 |> setList db (\l -> { l | state = Refreshing })
-                |> query PListCount db (T.countSql list.compiled.where_) list.compiled.params
+                |> query PListCount db (Query.ListCount list.search)
                 |> andThen
                     (query PListRefresh
                         db
-                        (T.pageSql list.compiled.where_ (max T.pageSize (List.length list.rows)))
-                        (list.compiled.params ++ [ E.string "" ])
+                        (Query.ListPage { search = list.search, after = "", limit = max T.pageSize (List.length list.rows) })
                     )
                 |> andThen (reloadListMembers db)
 
@@ -661,7 +660,7 @@ reloadListMembers db model =
         |> List.filterMap (List.reverse >> List.head)
         |> Set.fromList
         |> Set.foldl
-            (\name -> andThen (query (PListMembers name) db T.membersSql [ E.string name ]))
+            (\name -> andThen (query (PListMembers name) db (Query.Members name)))
             ( forget db
                 (\x ->
                     case x of
@@ -676,14 +675,17 @@ reloadListMembers db model =
             )
 
 
-known : String -> Model -> Search.Known
-known db model =
-    case workspaceIn db model of
-        Just ws ->
-            { problems = Dict.keys ws.problems, changed = ws.changes.changed }
-
-        Nothing ->
-            { problems = [], changed = [] }
+{-| A query of the search box, with what it needs to know of the tab -}
+searchIn : String -> String -> Model -> Query.Search
+searchIn db q model =
+    let
+        ws =
+            workspaceIn db model
+    in
+    { filters = Search.parse q
+    , problems = ws |> Maybe.map (.problems >> Dict.keys) |> Maybe.withDefault []
+    , changed = ws |> Maybe.map (.changes >> .changed) |> Maybe.withDefault []
+    }
 
 
 requestChanges : String -> Model -> ( Model, Cmd Msg )

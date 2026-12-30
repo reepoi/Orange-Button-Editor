@@ -8,6 +8,7 @@ produces what the bridge reads.
 
 import Edit exposing (Edit)
 import Json.Encode as E
+import Query exposing (Query)
 import Route exposing (Source)
 
 
@@ -27,7 +28,7 @@ type TabRequest
     = Open File
     | Close
     | Rename String
-    | Query { sql : String, params : List E.Value }
+    | Query Query
     | Apply Edit
     | Undo
     | Redo
@@ -124,8 +125,8 @@ aboutTab request =
         Rename to ->
             ( "Rename", [ ( "to", E.string to ) ] )
 
-        Query { sql, params } ->
-            ( "Query", [ ( "sql", E.string sql ), ( "params", E.list identity params ) ] )
+        Query query ->
+            ( "Query", [ ( "query", Query.encode query ) ] )
 
         Apply edit ->
             ( "Apply", [ ( "edit", Edit.encode edit ) ] )

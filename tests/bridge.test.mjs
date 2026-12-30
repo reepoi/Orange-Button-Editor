@@ -34,7 +34,7 @@ function gitHub(url) {
   return null;
 }
 
-let server, bridge;
+let server, bridge, queries;
 const delivered = [];
 
 before(async () => {
@@ -53,20 +53,30 @@ before(async () => {
   // through Vite, as in the app: the bridge imports the bundled file's address
   server = await createServer({ root, configFile: false, logLevel: "error", appType: "custom", server: { middlewareMode: true, ws: false, watch: null } });
   bridge = await server.ssrLoadModule("/out/bridge.mjs");
+  ({ queries } = await server.ssrLoadModule("/core/out/taxonomy/queries.mjs"));
 });
 
 after(() => server?.close());
 
+// a query's own fields are watched too, and those of its filters
 function watched(fields) {
   const read = new Set();
   const missing = new Set();
-  const request = new Proxy(fields, {
+  const parts = fields.query ? [fields.query, ...fields.query.filters ?? []] : [];
+  const watch = (object, name) => new Proxy(object, {
     get(target, field) {
-      if (typeof field === "string") (field in target ? read : missing).add(field);
+      if (typeof field === "string") (field in target ? read : missing).add(name + field);
       return target[field];
     },
   });
-  return { request, unread: () => Object.keys(fields).filter(f => !read.has(f)), missing: () => [...missing] };
+  const names = Object.keys(fields);
+  parts.forEach((part, i) => names.push(...Object.keys(part).map(f => `query${i}.${f}`)));
+  const request = watch(fields.query
+    ? { ...fields, query: watch(fields.query.filters
+        ? { ...fields.query, filters: fields.query.filters.map((f, i) => watch(f, `query${i + 1}.`)) }
+        : fields.query, "query0.") }
+    : fields, "");
+  return { request, unread: () => names.filter(f => !read.has(f)), missing: () => [...missing] };
 }
 
 fixtures.forEach(({ name, request, answer }, id) => {
@@ -85,6 +95,10 @@ test("the fixtures hold every request the bridge answers", () => {
   const source = fs.readFileSync(`${root}bridge/bridge.cljs`, "utf8");
   const handled = source.slice(source.indexOf("(case (.-tag req)")).matchAll(/^(?: {8}|.*\(case \(\.-tag req\)\n {8})"(\w+)"/gm);
   assert.deepEqual([...new Set([...handled].map(m => m[1]))].sort(), [...new Set(fixtures.map(f => f.request.tag))].sort());
+});
+
+test("the fixtures hold every query the core answers", () => {
+  assert.deepEqual(Object.keys(queries).sort(), fixtures.flatMap(f => f.request.query?.tag ?? []).sort());
 });
 
 test("copies and downloads were delivered", () => {

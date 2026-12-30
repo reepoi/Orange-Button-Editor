@@ -8,9 +8,11 @@ import Expect
 import Fixtures
 import Json.Decode as D
 import Json.Encode as E
+import Query
 import Request exposing (Request(..), TabRequest(..))
 import Route
 import Same
+import Search exposing (Filter(..))
 import Test exposing (Test, describe, test)
 
 
@@ -24,7 +26,17 @@ expected =
     , ( "open a file from disk", About "local-1" (Open (Request.Text "$TAXONOMY")) )
     , ( "open a branch", About "gh:bob/Taxonomy@units" (Open (Request.From (branch "units"))) )
     , ( "open a pull request", About "gh:bob/Taxonomy#8" (Open (Request.From (Route.Pull { owner = "bob", repo = "Taxonomy", number = 8 }))) )
-    , ( "query", bundled (Query { sql = "SELECT name FROM schema WHERE name = ? LIMIT ?", params = [ E.string "ACInput", E.int 1 ] }) )
+    , ( "a page of the list", bundled (Query (Query.ListPage { search = search [ Text "power" ], after = "ACInput", limit = 100 })) )
+    , ( "count a search with every filter", bundled (Query (Query.ListCount (search everyFilter))) )
+    , ( "the members of an object", bundled (Query (Query.Members "Device")) )
+    , ( "schemas to refer to", bundled (Query (Query.Suggestions { parentKind = "object", relation = Edit.Properties, schema = "Device", text = "prod", after = ( -1, "" ), limit = 50 })) )
+    , ( "names for the search box", bundled (Query (Query.Names { text = "prod", limit = 8 })) )
+    , ( "the overview", bundled (Query Query.Overview) )
+    , ( "a schema's header", bundled (Query (Query.Header "ProdType")) )
+    , ( "a schema's references", bundled (Query (Query.References "ProdType")) )
+    , ( "a schema's primitives", bundled (Query (Query.Primitives "ProdType")) )
+    , ( "a schema's enumeration constants", bundled (Query (Query.EnumConsts "ProdType")) )
+    , ( "a schema's users", bundled (Query (Query.Users "ProdType")) )
     , ( "make an edit", bundled (Apply (Edit.SetDescription "ACInput" "Edited.")) )
     , ( "undo", bundled Undo )
     , ( "redo", bundled Redo )
@@ -57,6 +69,16 @@ expected =
 bundled : TabRequest -> Request
 bundled =
     About "bundled"
+
+
+search : List Filter -> Query.Search
+search filters =
+    { filters = filters, problems = [ "ACInput" ], changed = [ "Device" ] }
+
+
+everyFilter : List Filter
+everyFilter =
+    [ Text "a", Kind "itemtype", In "Device", InDeep "Device", Contains "ProdMfr", ContainsDeep "ProdMfr", Root, Unused, Undescribed, Deprecated, Problems, Changed ]
 
 
 branch : String -> Route.Source

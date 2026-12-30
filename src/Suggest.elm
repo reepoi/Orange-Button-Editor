@@ -13,10 +13,10 @@ module Suggest exposing
 
 import Answer
 import Dialogs exposing (newRelation, setNew)
-import Edit exposing (Relation(..))
+import Edit exposing (Relation)
 import Json.Decode as D
-import Json.Encode as E
 import Model exposing (..)
+import Query
 import Requests exposing (andThen, forget, isSearchSuggest, query, setParams)
 import Search
 import Taxonomy as T exposing (kindLabel)
@@ -32,19 +32,10 @@ suggest for db parentKind relation self text model =
 {-| A page of suggestions: the first (PSuggest: a new text, whose answer replaces the list), or
 the one after a cursor (PSuggestMore: appended as the list scrolls) -}
 suggestPage : TabPurpose -> String -> String -> Relation -> String -> String -> SuggestCursor -> Model -> ( Model, Cmd Msg )
-suggestPage purpose db parentKind relation self text ( later, name ) =
+suggestPage purpose db parentKind relation self text after =
     query purpose
         db
-        T.suggestSql
-        [ Search.likePrefix text
-        , E.string parentKind
-        , E.string (Edit.relationToString relation)
-        , Search.like text
-        , E.string self
-        , Search.likePrefix text
-        , E.int later
-        , E.string name
-        ]
+        (Query.Suggestions { parentKind = parentKind, relation = relation, schema = self, text = text, after = after, limit = T.suggestPageSize })
 
 
 type alias Suggestion =
@@ -164,7 +155,7 @@ searchUpdated change =
                 Search.Names prefix text ->
                     -- the ones for the word before stay while they fit, until the answer
                     complete ws.list.completions model
-                        |> query (PSuggest (ForSearch prefix)) db T.namesSql [ Search.like text, Search.likePrefix text ]
+                        |> query (PSuggest (ForSearch prefix)) db (Query.Names { text = text, limit = 8 })
 
                 _ ->
                     ( complete (blankOffer box) model, Cmd.none )
