@@ -32,8 +32,8 @@ RUN echo "OK" > /usr/share/nginx/html/health
 # Copy a custom Nginx configuration
 COPY nginx.conf /etc/nginx/nginx.conf
 
-# Expose the ports
-EXPOSE 3030
+# The port nginx listens on
+EXPOSE 80
 
 # Start Nginx server
 CMD ["nginx", "-g", "daemon off;"]

@@ -110,43 +110,6 @@ OR using Docker Compose (detached mode with -d)
 By following these steps, you can run the OB Editor locally using Docker. If you encounter any issues, please refer to the Docker documentation or seek further assistance.
 
 
-## Project Setup- Use these commands if you not using Docker.
-
-### Install Dependencies- Follow this 
-
-```bash
-npm install
-```
-
-### Compiles and Hot-reloads for Development
-
-```bash
-npm run serve
-```
-
-### Compiles and Minifies for Production
-
-```bash
-npm run build
-```
-
-### Run Your Tests
-
-```bash
-npm run test
-```
-
-### Lints and Fixes Files
-
-```bash
-npm run lint
-```
-
-### Customize Configuration
-
-See the [Configuration Reference](https://cli.vuejs.org/config/).
-
-
 ---
 
 This document is designed to help you quickly get started with the OB Editor, whether you're developing locally or deploying with Docker. For any additional questions or support, feel free to reach out to the project maintainers.
