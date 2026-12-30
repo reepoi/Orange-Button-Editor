@@ -3,17 +3,18 @@ module Answers exposing (changeLogMarkdown, respond, searchLabel, setUser)
 {-| What each answer from the bridge does.
 -}
 
+import Answer
 import Browser.Dom as Dom
 import Dialogs exposing (closeDialogOf, dialogDb, editDialog, setProgress)
 import Dict exposing (Dict)
 import Json.Decode as D
 import Json.Encode as E
 import Model exposing (..)
-import Requests exposing (andThen, load, moveWorkspace, refresh, refreshList, refreshPull, requestChanges, requestCompare, rowsOf, setParamsOf, settle)
+import Requests exposing (andThen, load, moveWorkspace, refresh, refreshList, refreshPull, requestChanges, requestCompare, setParamsOf, settle)
 import Route exposing (SchemaTab(..), Source(..))
 import Search
 import Set
-import Suggest exposing (suggestionsArrived)
+import Suggest exposing (suggestionsArrived, suggestionsDecoder)
 import Task
 import Taxonomy as T
 
@@ -109,7 +110,7 @@ applied : String -> After -> D.Value -> Model -> ( Model, Cmd Msg )
 applied db after value model =
     let
         updated =
-            setWorkspace db (recheck value) model
+            recheck db value model
 
         onPage name f =
             refresh db
@@ -171,24 +172,16 @@ applied db after value model =
         |> andThen (requestCompare db)
 
 
-{-| The workspace's problems and history, as an answer that changed it says they are now -}
-recheck : D.Value -> Workspace -> Workspace
-recheck value ws =
-    { ws
-        | problems = D.decodeValue (D.field "problems" (D.list T.problemDecoder)) value |> Result.withDefault [] |> problemsByName
-        , history =
-            D.decodeValue (D.field "history" (D.map2 (\u r -> { undo = u, redo = r }) (D.field "undo" D.int) (D.field "redo" D.int))) value
-                |> Result.withDefault { undo = 0, redo = 0 }
-    }
+{-| The workspace's problems and history, as an answer that changed it says they are now. The
+change was made even when they cannot be read. -}
+recheck : String -> D.Value -> Model -> Model
+recheck db value model =
+    case Answer.read Answer.state value of
+        Ok state ->
+            setWorkspace db (\ws -> { ws | problems = problemsByName state.problems, history = state.history }) model
 
-
-changesDecoder : D.Decoder Changes
-changesDecoder =
-    D.map4 Changes
-        (D.field "edits" (D.list D.value))
-        (D.field "needs" (D.list (D.list D.int)))
-        (D.field "neededBy" (D.list (D.list D.int)))
-        (D.field "log" (D.list D.string))
+        Err why ->
+            { model | error = Just ("The change was made, but the problems and undo shown may be out of date. " ++ why) }
 
 
 {-| Acts on the bridge's answer to a request. Signing in goes on to what asked for it, so this
@@ -251,17 +244,12 @@ failedInTab : String -> TabPurpose -> String -> Model -> Model
 failedInTab db purpose err model =
     let
         -- in the dialog that sent it, if it is still open
-        inDialog isIt why =
-            case model.dialog of
-                Just dialog ->
-                    if dialogDb dialog == Just db && isIt dialog then
-                        { model | dialog = Just (setProgress (Refused err) dialog) }
+        inDialog why =
+            if sentByDialog db purpose model then
+                { model | dialog = Maybe.map (setProgress (Refused err)) model.dialog }
 
-                    else
-                        { model | error = Just why }
-
-                Nothing ->
-                    { model | error = Just why }
+            else
+                { model | error = Just why }
     in
     case purpose of
         POpen ->
@@ -318,46 +306,73 @@ failedInTab db purpose err model =
             setChanges db (\c -> { c | compareError = Just err }) model
 
         PSave _ ->
-            inDialog
-                (\d ->
-                    case d of
-                        SaveDialog _ ->
-                            True
-
-                        _ ->
-                            False
-                )
-                ("Could not save to GitHub: " ++ err)
+            inDialog ("Could not save to GitHub: " ++ err)
 
         POpenPull ->
-            inDialog
-                (\d ->
-                    case d of
-                        PullDialog _ ->
-                            True
-
-                        _ ->
-                            False
-                )
-                ("Could not open the pull request: " ++ err)
+            inDialog ("Could not open the pull request: " ++ err)
 
         PPullAction ->
-            inDialog
-                (\d ->
-                    case d of
-                        ReviewDialog _ ->
-                            True
-
-                        MergeDialog _ ->
-                            True
-
-                        _ ->
-                            False
-                )
-                err
+            inDialog err
 
         _ ->
             { model | status = Nothing, error = Just err }
+
+
+{-| Whether the dialog on screen is the one that sent a request to GitHub for this tab -}
+sentByDialog : String -> TabPurpose -> Model -> Bool
+sentByDialog db purpose model =
+    Maybe.andThen dialogDb model.dialog
+        == Just db
+        && (case ( purpose, model.dialog ) of
+                ( PSave _, Just (SaveDialog _) ) ->
+                    True
+
+                ( POpenPull, Just (PullDialog _) ) ->
+                    True
+
+                ( PPullAction, Just (ReviewDialog _) ) ->
+                    True
+
+                ( PPullAction, Just (MergeDialog _) ) ->
+                    True
+
+                _ ->
+                    False
+           )
+
+
+{-| A request about a tab was answered, but not in a form the app reads. What GitHub was asked
+to do is done, so its dialog closes rather than offer to send it again. -}
+unreadableInTab : String -> TabPurpose -> String -> Model -> Model
+unreadableInTab db purpose why model =
+    let
+        done =
+            { model
+                | error = Just ("GitHub did what was asked, but the editor cannot show the result. Look on GitHub before trying again. " ++ why)
+                , dialog =
+                    if sentByDialog db purpose model then
+                        Nothing
+
+                    else
+                        model.dialog
+            }
+    in
+    case purpose of
+        PSave _ ->
+            done
+
+        POpenPull ->
+            done
+
+        PPullAction ->
+            done
+
+        PListCount ->
+            -- unlike a failed count, this says nothing of the page's query
+            { model | error = Just why }
+
+        _ ->
+            failedInTab db purpose why model
 
 
 answered : (Msg -> Model -> ( Model, Cmd Msg )) -> Purpose -> D.Value -> Model -> ( Model, Cmd Msg )
@@ -365,99 +380,28 @@ answered resume purpose value model =
     let
         gitHub =
             model.gitHub
+
+        reading : D.Decoder a -> (a -> ( Model, Cmd Msg )) -> ( Model, Cmd Msg )
+        reading decoder f =
+            case Answer.read decoder value of
+                Ok answer ->
+                    f answer
+
+                Err why ->
+                    ( failed purpose why model, Cmd.none )
     in
     case purpose of
         PForks ->
-            ( { model
-                | gitHub =
-                    { gitHub
-                        | forks =
-                            D.decodeValue
-                                (D.field "forks"
-                                    (D.list
-                                        (D.map3 Fork (D.field "owner" D.string) (D.field "repo" D.string) (D.field "defaultBranch" D.string))
-                                    )
-                                )
-                                value
-                                |> Result.withDefault []
-                                |> Just
-                    }
-              }
-            , Cmd.none
-            )
+            reading Answer.forks (\forks -> ( { model | gitHub = { gitHub | forks = Just forks } }, Cmd.none ))
 
         PRefs key ->
-            ( { model
-                | gitHub =
-                    { gitHub
-                        | refs =
-                            Dict.insert key
-                                (D.decodeValue
-                                    (D.map2 (\b t -> { branches = b, tags = t })
-                                        (D.field "branches" (D.list D.string))
-                                        (D.field "tags" (D.list D.string))
-                                    )
-                                    value
-                                    |> Result.withDefault { branches = [], tags = [] }
-                                )
-                                gitHub.refs
-                    }
-              }
-            , Cmd.none
-            )
+            reading Answer.refs (\refs -> ( { model | gitHub = { gitHub | refs = Dict.insert key refs gitHub.refs } }, Cmd.none ))
 
         PPulls ->
-            ( { model
-                | gitHub =
-                    { gitHub
-                        | pulls =
-                            Just
-                                (D.decodeValue
-                                    (D.field "pulls"
-                                        (D.list
-                                            (D.map5 PullSummary
-                                                (D.field "number" D.int)
-                                                (D.field "title" D.string)
-                                                (D.field "author" D.string)
-                                                (D.field "head" D.string)
-                                                (D.field "draft" D.bool)
-                                            )
-                                        )
-                                    )
-                                    value
-                                    |> Result.mapError D.errorToString
-                                )
-                    }
-              }
-            , Cmd.none
-            )
+            reading Answer.pulls (\pulls -> ( { model | gitHub = { gitHub | pulls = Just (Ok pulls) } }, Cmd.none ))
 
         PSignIn ->
-            let
-                user =
-                    D.decodeValue (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string)) value
-                        |> Result.toMaybe
-
-                ( dialog, next ) =
-                    case model.dialog of
-                        Just (SignInDialog d) ->
-                            ( Nothing, d.andThen )
-
-                        other ->
-                            ( other, Nothing )
-            in
-            -- the pull requests' bars learn whether one can merge
-            Dict.keys model.tabs
-                |> List.foldl (\db -> andThen (refreshPull db)) ( setUser user { model | dialog = dialog }, Cmd.none )
-                |> andThen
-                    (\m ->
-                        case next of
-                            Just msg ->
-                                resume msg m
-
-                            Nothing ->
-                                ( m, Cmd.none )
-                    )
+            reading Answer.user (\user -> signedInAs resume user model)
 
         PDeliver done ->
             ( { model | status = Just done }, Cmd.none )
@@ -473,6 +417,32 @@ answered resume purpose value model =
             ( model, Cmd.none )
 
 
+{-| Signed in: what asked for it goes on -}
+signedInAs : (Msg -> Model -> ( Model, Cmd Msg )) -> { login : String, name : String } -> Model -> ( Model, Cmd Msg )
+signedInAs resume user model =
+    let
+        ( dialog, next ) =
+            case model.dialog of
+                Just (SignInDialog d) ->
+                    ( Nothing, d.andThen )
+
+                other ->
+                    ( other, Nothing )
+    in
+    -- the pull requests' bars learn whether one can merge
+    Dict.keys model.tabs
+        |> List.foldl (\db -> andThen (refreshPull db)) ( setUser (Just user) { model | dialog = dialog }, Cmd.none )
+        |> andThen
+            (\m ->
+                case next of
+                    Just msg ->
+                        resume msg m
+
+                    Nothing ->
+                        ( m, Cmd.none )
+            )
+
+
 setUser : Maybe { login : String, name : String } -> Model -> Model
 setUser user model =
     let
@@ -482,20 +452,16 @@ setUser user model =
     { model | gitHub = { gitHub | user = user } }
 
 
-openedWorkspace : String -> D.Value -> Workspace
-openedWorkspace taxonomyRepo value =
-    let
-        field name decoder =
-            D.decodeValue (D.field name decoder) value |> Result.toMaybe
-    in
+openedWorkspace : String -> Answer.Opened -> Workspace
+openedWorkspace taxonomyRepo opened =
     { saved =
-        { origin = Maybe.map2 (\c p -> { commit = c, path = p }) (field "commit" D.string) (field "path" D.string)
-        , branch = field "branch" (D.map2 (\r b -> { repo = r, branch = b }) (D.field "repo" D.string) (D.field "branch" D.string))
-        , pull = field "pull" pullInfoDecoder
-        , baseUnreadable = field "baseUnreadable" D.bool |> Maybe.withDefault False
+        { origin = Maybe.map2 (\c p -> { commit = c, path = p }) opened.commit opened.path
+        , branch = opened.branch
+        , pull = opened.pull
+        , baseUnreadable = opened.baseUnreadable
         }
     , history = { undo = 0, redo = 0 }
-    , problems = field "problems" (D.list T.problemDecoder) |> Maybe.withDefault [] |> problemsByName
+    , problems = problemsByName opened.problems
     , overview = Nothing
     , list = emptyList
     , schema = Nothing
@@ -509,157 +475,144 @@ answeredInTab db purpose value model =
     let
         only m =
             ( m, Cmd.none )
+
+        reading : D.Decoder a -> (a -> ( Model, Cmd Msg )) -> ( Model, Cmd Msg )
+        reading decoder f =
+            case Answer.read decoder value of
+                Ok answer ->
+                    f answer
+
+                Err why ->
+                    only (unreadableInTab db purpose why model)
+
+        -- the rows of a query's answer
+        rows : D.Decoder a -> (List a -> Model) -> ( Model, Cmd Msg )
+        rows decoder f =
+            reading (Answer.rows decoder) (f >> only)
     in
     case purpose of
         POpen ->
-            setTab db (\tab -> { tab | file = Open (openedWorkspace model.gitHub.taxonomyRepo value) }) model
-                |> load db Nothing
+            reading Answer.opened
+                (\opened ->
+                    setTab db (\tab -> { tab | file = Open (openedWorkspace model.gitHub.taxonomyRepo opened) }) model
+                        |> load db Nothing
+                )
 
         PListCount ->
-            only (setList db (\l -> { l | count = rowsOf (D.field "n" D.int) value |> List.head }) model)
+            rows (D.field "n" D.int) (\counts -> setList db (\l -> { l | count = List.head counts }) model)
 
         PListPage ->
             let
-                page =
-                    rowsOf T.listRowDecoder value
-
                 replacing =
                     (workspaceIn db model |> Maybe.map (.list >> .state)) == Just Replacing
             in
-            ( setList db
-                (\l ->
-                    { l
-                        | rows =
-                            if replacing then
-                                page
+            reading (Answer.rows T.listRowDecoder)
+                (\page ->
+                    ( setList db
+                        (\l ->
+                            { l
+                                | rows =
+                                    if replacing then
+                                        page
 
-                            else
-                                l.rows ++ page
-                        , state = Ready
-                    }
+                                    else
+                                        l.rows ++ page
+                                , state = Ready
+                            }
+                        )
+                        model
+                    , if replacing && model.page == OnTab db then
+                        Task.attempt (\_ -> Ignored) (Dom.setViewportOf "schema-list" 0 0)
+
+                      else
+                        Cmd.none
+                    )
                 )
-                model
-            , if replacing && model.page == OnTab db then
-                Task.attempt (\_ -> Ignored) (Dom.setViewportOf "schema-list" 0 0)
-
-              else
-                Cmd.none
-            )
 
         PListRefresh ->
-            only (setList db (\l -> { l | rows = rowsOf T.listRowDecoder value, state = Ready }) model)
+            rows T.listRowDecoder (\found -> setList db (\l -> { l | rows = found, state = Ready }) model)
 
         PListMembers name ->
-            only (setList db (\l -> { l | members = Dict.insert name (rowsOf T.listRowDecoder value) l.members }) model)
+            rows T.listRowDecoder (\found -> setList db (\l -> { l | members = Dict.insert name found l.members }) model)
 
         POverview ->
-            let
-                rows =
-                    rowsOf
-                        (D.map3 (\n k d -> ( n, k, d ))
-                            (D.field "name" D.string)
-                            (D.field "kind" D.string)
-                            (D.field "deprecated" (D.oneOf [ D.int, D.map (\b -> if b then 1 else 0) D.bool ]))
+            rows
+                (D.map3 (\n k d -> ( n, k, d ))
+                    (D.field "name" D.string)
+                    (D.field "kind" D.string)
+                    (D.field "deprecated" D.int)
+                )
+                (\schemas ->
+                    setWorkspace db
+                        (\ws ->
+                            { ws
+                                | overview =
+                                    Just
+                                        { kinds = Dict.fromList (List.map (\( n, k, _ ) -> ( n, k )) schemas)
+                                        , deprecated = List.length (List.filter (\( _, _, d ) -> d /= 0) schemas)
+                                        }
+                            }
                         )
-                        value
-            in
-            only
-                (setWorkspace db
-                    (\ws ->
-                        { ws
-                            | overview =
-                                Just
-                                    { kinds = Dict.fromList (List.map (\( n, k, _ ) -> ( n, k )) rows)
-                                    , deprecated = List.length (List.filter (\( _, _, d ) -> d /= 0) rows)
-                                    }
-                        }
-                    )
-                    model
+                        model
                 )
 
         PHeader ->
-            only
-                (setSchema db
-                    (\s -> { s | header = rowsOf T.headerDecoder value |> List.head |> Maybe.map Found |> Maybe.withDefault NoSuchSchema })
-                    model
-                )
+            rows T.headerDecoder
+                (\headers -> setSchema db (\s -> { s | header = List.head headers |> Maybe.map Found |> Maybe.withDefault NoSuchSchema }) model)
 
         PReferences ->
-            only (setSchema db (\s -> { s | references = rowsOf T.referenceDecoder value }) model)
+            rows T.referenceDecoder (\found -> setSchema db (\s -> { s | references = found }) model)
 
         PPrimitives ->
-            only (setSchema db (\s -> { s | primitives = rowsOf T.primitiveDecoder value }) model)
+            rows T.primitiveDecoder (\found -> setSchema db (\s -> { s | primitives = found }) model)
 
         PEnumConsts ->
-            only (setSchema db (\s -> { s | enumConsts = rowsOf T.enumConstDecoder value }) model)
+            rows T.enumConstDecoder (\found -> setSchema db (\s -> { s | enumConsts = found }) model)
 
         PUsers name ->
-            only
-                (setSchema db
-                    (\s ->
-                        let
-                            usedBy =
-                                s.usedBy
-                        in
-                        { s | usedBy = { usedBy | users = Dict.insert name (rowsOf T.userDecoder value) usedBy.users } }
-                    )
-                    model
+            rows T.userDecoder
+                (\users ->
+                    setSchema db
+                        (\s ->
+                            let
+                                usedBy =
+                                    s.usedBy
+                            in
+                            { s | usedBy = { usedBy | users = Dict.insert name users usedBy.users } }
+                        )
+                        model
                 )
 
         PExample ->
-            let
-                path =
-                    D.list (D.oneOf [ D.string, D.map String.fromInt D.int ])
-
-                collapsed =
-                    D.decodeValue (D.field "collapsed" (D.list (D.map2 Tuple.pair (D.field "path" path) (D.field "schema" D.string)))) value
-                        |> Result.withDefault []
-            in
-            only
-                (setSchema db
-                    (\s ->
-                        let
-                            example =
-                                s.example
-                        in
-                        { s
-                            | example =
-                                { example
-                                    | value = D.decodeValue (D.field "value" T.jsonDecoder) value |> Result.toMaybe
-                                    , collapsed = Dict.fromList collapsed
-                                }
-                        }
-                    )
-                    model
+            reading Answer.example
+                (\answer ->
+                    only
+                        (setSchema db
+                            (\s ->
+                                let
+                                    example =
+                                        s.example
+                                in
+                                { s | example = { example | value = Just answer.value, collapsed = answer.collapsed } }
+                            )
+                            model
+                        )
                 )
 
         PDefinition ->
-            let
-                lineLink =
-                    D.oneOf
-                        [ D.map DrillIn (D.field "in" D.string)
-                        , D.map GoTo (D.field "ref" D.string)
-                        ]
-
-                codeAndComment =
-                    D.map3 DefinitionLine (D.index 0 D.string) (D.index 1 D.string) (D.index 2 (D.nullable lineLink))
-            in
-            only
-                (setSchema db
-                    (\s ->
-                        let
-                            definition =
-                                s.definition
-                        in
-                        { s
-                            | definition =
-                                { definition
-                                    | lines = D.decodeValue (D.field "lines" (D.list codeAndComment)) value |> Result.withDefault []
-                                    , unfolded = Set.empty
-                                }
-                        }
-                    )
-                    model
+            reading Answer.definition
+                (\lines ->
+                    only
+                        (setSchema db
+                            (\s ->
+                                let
+                                    definition =
+                                        s.definition
+                                in
+                                { s | definition = { definition | lines = lines, unfolded = Set.empty } }
+                            )
+                            model
+                        )
                 )
 
         PApply after ->
@@ -667,150 +620,84 @@ answeredInTab db purpose value model =
 
         PChanges ->
             let
-                own =
-                    D.decodeValue changesDecoder value |> Result.withDefault { edits = [], needs = [], neededBy = [], log = [] }
-
                 filtersChanged =
                     Dict.get db model.tabs
                         |> Maybe.map (.params >> .q >> Search.parse >> List.member Search.Changed)
                         |> Maybe.withDefault False
             in
-            setChanges db
-                (\c ->
-                    { c
-                        | own = Just own
-                        , changed = D.decodeValue (D.field "changed" (D.list D.string)) value |> Result.withDefault []
-                        , unsaved = D.decodeValue (D.field "unsaved" D.int) value |> Result.withDefault (List.length own.edits)
-                        , error = Nothing
-                    }
-                )
-                model
-                |> (if filtersChanged then
-                        refreshList db
+            reading Answer.ownChanges
+                (\{ own, changed, unsaved } ->
+                    setChanges db (\c -> { c | own = Just own, changed = changed, unsaved = unsaved, error = Nothing }) model
+                        |> (if filtersChanged then
+                                refreshList db
 
-                    else
-                        only
-                   )
+                            else
+                                only
+                           )
+                )
 
         PCompare other ->
-            let
-                changes =
-                    D.decodeValue changesDecoder value |> Result.withDefault { edits = [], needs = [], neededBy = [], log = [] }
+            reading Answer.changes
+                (\changes ->
+                    let
+                        same c =
+                            c.with == other && List.map (E.encode 0) c.changes.edits == List.map (E.encode 0) changes.edits
+                    in
+                    only
+                        (setChanges db
+                            (\c ->
+                                { c
+                                    | compared = Just { with = other, changes = changes }
+                                    , compareError = Nothing
 
-                same c =
-                    c.with == other && List.map (E.encode 0) c.changes.edits == List.map (E.encode 0) changes.edits
-            in
-            only
-                (setChanges db
-                    (\c ->
-                        { c
-                            | compared = Just { with = other, changes = changes }
-                            , compareError = Nothing
+                                    -- what is unticked keeps only while the list stays the same
+                                    , unticked =
+                                        if Maybe.map same c.compared == Just True then
+                                            c.unticked
 
-                            -- what is unticked keeps only while the list stays the same
-                            , unticked =
-                                if Maybe.map same c.compared == Just True then
-                                    c.unticked
-
-                                else
-                                    []
-                        }
-                    )
-                    model
+                                        else
+                                            []
+                                }
+                            )
+                            model
+                        )
                 )
 
         PSuggest for ->
-            only (suggestionsArrived db for False value model)
+            reading (suggestionsDecoder for) (\found -> only (suggestionsArrived db for False found model))
 
         PSuggestMore for ->
-            only (suggestionsArrived db for True value model)
+            reading (suggestionsDecoder for) (\found -> only (suggestionsArrived db for True found model))
 
         PDialogUsers ->
-            let
-                users =
-                    Just (rowsOf T.userDecoder value)
-            in
-            editDialog
-                (\dialog ->
-                    case dialog of
-                        RenameDialog d ->
-                            RenameDialog { d | users = users }
+            reading (Answer.rows T.userDecoder)
+                (\users ->
+                    editDialog
+                        (\dialog ->
+                            case dialog of
+                                RenameDialog d ->
+                                    RenameDialog { d | users = Just users }
 
-                        DeleteDialog d ->
-                            DeleteDialog { d | users = users }
+                                DeleteDialog d ->
+                                    DeleteDialog { d | users = Just users }
 
-                        _ ->
-                            dialog
+                                _ ->
+                                    dialog
+                        )
+                        model
                 )
-                model
 
         PSave { onto } ->
-            case
-                ( D.decodeValue
-                    (D.map5 (\r b sha u theirs -> { repo = r, branch = b, sha = sha, url = u, theirs = theirs })
-                        (D.field "repo" D.string)
-                        (D.field "branch" D.string)
-                        (D.field "sha" D.string)
-                        (D.field "url" D.string)
-                        (D.field "theirs" D.int)
-                    )
-                    value
-                , Dict.get db model.tabs
-                )
-            of
-                ( Ok saved, Just tab ) ->
-                    let
-                        -- the workspace is now the branch it was saved on; a pull request's
-                        -- stays its pull request when the commit went onto its branch
-                        source =
-                            case ( tab.source, onto, String.split "/" saved.repo ) of
-                                ( Pull _, True, _ ) ->
-                                    tab.source
+            case Dict.get db model.tabs |> Maybe.map .source of
+                Just from ->
+                    reading Answer.saved (\saved -> savedTo db from onto saved value model)
 
-                                ( _, _, [ owner, repo ] ) ->
-                                    GitHub { owner = owner, repo = repo, ref = saved.branch }
-
-                                _ ->
-                                    tab.source
-
-                        said =
-                            case model.dialog of
-                                Just (SaveDialog d) ->
-                                    if d.db == db then
-                                        { model | dialog = Just (SavedDialog { db = db, repo = saved.repo, branch = saved.branch, url = saved.url, message = d.message, theirs = saved.theirs }) }
-
-                                    else
-                                        model
-
-                                _ ->
-                                    -- its dialog was closed while it ran
-                                    { model | status = Just ("Saved to " ++ saved.branch ++ " in " ++ saved.repo ++ ".") }
-                    in
-                    said
-                        |> setWorkspace db (recheck value)
-                        |> setChanges db (\c -> { c | unsaved = 0 })
-                        |> setSaved db
-                            (\s ->
-                                { s
-                                    | origin = Just { commit = saved.sha, path = "Master-OB-OpenAPI.yaml" }
-                                    , branch = Just { repo = saved.repo, branch = saved.branch }
-                                    , pull =
-                                        if onto then
-                                            s.pull
-
-                                        else
-                                            Nothing
-                                    , baseUnreadable = s.baseUnreadable && onto
-                                }
-                            )
-                        |> moveWorkspace db source
-
-                _ ->
+                Nothing ->
                     only model
 
         POpenPull ->
-            case D.decodeValue pullInfoDecoder value of
-                Ok pr ->
+            reading pullInfoDecoder
+                (\pr ->
                     let
                         moved =
                             closeDialogOf db model |> setSaved db (\s -> { s | pull = Just pr })
@@ -821,30 +708,67 @@ answeredInTab db purpose value model =
 
                         _ ->
                             only moved
-
-                Err _ ->
-                    only model
+                )
 
         PPull ->
-            case D.decodeValue pullInfoDecoder value of
-                Ok pr ->
-                    only (setSaved db (\s -> { s | pull = Just pr }) model)
-
-                Err _ ->
-                    only model
+            reading pullInfoDecoder (\pr -> only (setSaved db (\s -> { s | pull = Just pr }) model))
 
         PPullAction ->
-            case D.decodeValue pullInfoDecoder value of
-                Ok pr ->
-                    only (closeDialogOf db model |> setSaved db (\s -> { s | pull = Just pr }))
-
-                Err _ ->
-                    only model
+            reading pullInfoDecoder (\pr -> only (closeDialogOf db model |> setSaved db (\s -> { s | pull = Just pr })))
 
         PRename ->
             -- only now does the bridge know the new name; a save may have brought in what the
             -- default branch had, so everything on screen is asked for again
             refresh db model |> andThen (requestChanges db)
+
+
+{-| A tab was saved. It is now the branch it was saved on; a pull request's stays its pull
+request when the commit went onto its branch. -}
+savedTo : String -> Source -> Bool -> Answer.Saved -> D.Value -> Model -> ( Model, Cmd Msg )
+savedTo db from onto saved value model =
+    let
+        source =
+            case ( from, onto, String.split "/" saved.repo ) of
+                ( Pull _, True, _ ) ->
+                    from
+
+                ( _, _, [ owner, repo ] ) ->
+                    GitHub { owner = owner, repo = repo, ref = saved.branch }
+
+                _ ->
+                    from
+
+        said =
+            case model.dialog of
+                Just (SaveDialog d) ->
+                    if d.db == db then
+                        { model | dialog = Just (SavedDialog { db = db, repo = saved.repo, branch = saved.branch, url = saved.url, message = d.message, theirs = saved.theirs }) }
+
+                    else
+                        model
+
+                _ ->
+                    -- its dialog was closed while it ran
+                    { model | status = Just ("Saved to " ++ saved.branch ++ " in " ++ saved.repo ++ ".") }
+    in
+    said
+        |> recheck db value
+        |> setChanges db (\c -> { c | unsaved = 0 })
+        |> setSaved db
+            (\s ->
+                { s
+                    | origin = Just { commit = saved.sha, path = "Master-OB-OpenAPI.yaml" }
+                    , branch = Just { repo = saved.repo, branch = saved.branch }
+                    , pull =
+                        if onto then
+                            s.pull
+
+                        else
+                            Nothing
+                    , baseUnreadable = s.baseUnreadable && onto
+                }
+            )
+        |> moveWorkspace db source
 
 
 problemsByName : List T.Problem -> Dict String (List T.Problem)

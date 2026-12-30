@@ -378,9 +378,10 @@
                                             :branch branch :baseText readable :base base
                                             :pull (when pull {:repo (:repo pull) :number (:number pull) :author (:author pull)})})
                        {:tag "Opened" :id id :problems (:problems result)
-                        :commit (:sha github) :path (:path github)
+                        ;; null, not left out, for what the source does not have
+                        :commit (or (:sha github) nil) :path (or (:path github) nil)
                         :branch (when (and branch (not default)) branch)
-                        :pull pull
+                        :pull (or pull nil)
                         :baseUnreadable (and (some? baseText) (nil? readable))}))))
         "SignIn" (let [user (js-await (github/sign-in! (.-token req)))]
                    (assoc user :tag "SignedIn" :id id))

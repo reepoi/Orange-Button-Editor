@@ -4,18 +4,20 @@ module Suggest exposing
     , searchUpdated
     , suggest
     , suggestionsArrived
+    , suggestionsDecoder
     , visibleCompletions
     )
 
 {-| Suggestions for a reference being picked and for the search box.
 -}
 
+import Answer
 import Dialogs exposing (newRelation, setNew)
 import Edit exposing (Relation(..))
 import Json.Decode as D
 import Json.Encode as E
 import Model exposing (..)
-import Requests exposing (andThen, forget, isSearchSuggest, query, rowsOf, setParams)
+import Requests exposing (andThen, forget, isSearchSuggest, query, setParams)
 import Search
 import Taxonomy as T exposing (kindLabel)
 
@@ -45,23 +47,41 @@ suggestPage purpose db parentKind relation self text ( later, name ) =
         ]
 
 
+type alias Suggestion =
+    { name : String, kind : String, later : Int }
+
+
+{-| The search box's come as one page, so its rows say nothing of where a next one starts -}
+suggestionsDecoder : SuggestFor -> D.Decoder (List Suggestion)
+suggestionsDecoder for =
+    Answer.rows
+        (D.map3 Suggestion
+            (D.field "name" D.string)
+            (D.field "kind" D.string)
+            (case for of
+                ForSearch _ ->
+                    D.succeed 0
+
+                _ ->
+                    D.field "later" D.int
+            )
+        )
+
+
 {-| A page of suggestions arrived: it replaces the list, or extends it as it scrolls. A full
 page means there may be more, starting after its last row. -}
-suggestionsArrived : String -> SuggestFor -> Bool -> D.Value -> Model -> Model
-suggestionsArrived db for append value model =
+suggestionsArrived : String -> SuggestFor -> Bool -> List Suggestion -> Model -> Model
+suggestionsArrived db for append rows model =
     let
-        rows =
-            rowsOf (D.map3 (\n k l -> ( n, k, l )) (D.field "name" D.string) (D.field "kind" D.string) (D.field "later" D.int)) value
-
         found =
-            List.map (\( n, k, _ ) -> ( n, k )) rows
+            List.map (\r -> ( r.name, r.kind )) rows
 
         next =
             if List.length rows < T.suggestPageSize then
                 Nothing
 
             else
-                List.reverse rows |> List.head |> Maybe.map (\( n, _, l ) -> ( l, n ))
+                List.reverse rows |> List.head |> Maybe.map (\r -> ( r.later, r.name ))
 
         extend old new =
             if append then
@@ -72,12 +92,7 @@ suggestionsArrived db for append value model =
     in
     case for of
         ForSearch prefix ->
-            -- one page, so its rows say nothing of where a next one starts
-            let
-                names =
-                    rowsOf (D.map2 (\n k -> ( prefix ++ n, kindLabel k )) (D.field "name" D.string) (D.field "kind" D.string)) value
-            in
-            setList db (\l -> { l | completions = names, completionIndex = 0 }) model
+            setList db (\l -> { l | completions = List.map (\r -> ( prefix ++ r.name, kindLabel r.kind )) rows, completionIndex = 0 }) model
 
         ForPicker ->
             setSchema db (\s -> { s | picker = Maybe.map (\p -> { p | suggestions = extend p.suggestions found, next = next }) s.picker }) model

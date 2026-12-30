@@ -6,6 +6,7 @@ View. Here is how it starts and what each message does; Answers has what each an
 bridge does.
 -}
 
+import Answer
 import Answers exposing (changeLogMarkdown, respond, searchLabel, setUser)
 import Browser
 import Browser.Dom as Dom
@@ -66,7 +67,7 @@ init flags url key =
 
             -- kept by the bridge across a reload
             , user =
-                D.decodeValue (D.field "gitHub" (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string))) flags
+                D.decodeValue (D.field "gitHub" Answer.user) flags
                     |> Result.toMaybe
             , forks = Nothing
             , refs = Dict.empty
@@ -93,7 +94,7 @@ update msg model =
             show (Route.fromUrl url) model
 
         FromBridge value ->
-            case D.decodeValue (D.map2 Tuple.pair (D.field "id" D.int) (D.field "tag" D.string)) value of
+            case Answer.read (D.map2 Tuple.pair (D.field "id" D.int) (D.field "tag" D.string)) value of
                 Ok ( id, tag ) ->
                     case Dict.get id model.pending of
                         Just purpose ->
@@ -102,8 +103,8 @@ update msg model =
                         Nothing ->
                             ( model, Cmd.none )
 
-                Err _ ->
-                    ( model, Cmd.none )
+                Err why ->
+                    ( { model | error = Just why }, Cmd.none )
 
         SourceInput place field value ->
             let

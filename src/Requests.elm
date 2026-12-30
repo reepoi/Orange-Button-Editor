@@ -20,7 +20,6 @@ module Requests exposing
     , refreshPull
     , requestChanges
     , requestCompare
-    , rowsOf
     , send
     , setParams
     , setParamsOf
@@ -38,7 +37,6 @@ import Dialogs exposing (dialogDb, setDialogDb)
 import Dict
 import Edit exposing (Edit)
 import GitHub exposing (sourceTitle)
-import Json.Decode as D
 import Json.Encode as E
 import Model exposing (..)
 import Ports
@@ -838,8 +836,3 @@ takeWhile keep xs =
 
         [] ->
             []
-
-
-rowsOf : D.Decoder a -> D.Value -> List a
-rowsOf decoder value =
-    D.decodeValue (D.field "rows" (D.list decoder)) value |> Result.withDefault []
