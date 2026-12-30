@@ -168,6 +168,32 @@ checks, and its reason is shown when it refuses.
 The start screen lists the taxonomy repository's open pull requests; a click
 opens one.
 
+# Known bugs
+
+## Known, and not fixed yet {#known-bugs}
+
+The design doc has examples and fixes for each, under GitHub integration,
+Known bugs.
+
+<!-- at src/Main.elm respond/PSave#2 -->
+@code src/Main.elm:3767-3838
+
+The answer to a save goes to the workspace on screen. Cancel a running save
+and switch tabs, and the wrong tab becomes the new branch.
+
+@code bridge/github.cljs::save!
+
+The bundled file has no commit of its own, so saving it commits the whole file
+on top of the current main, undoing what was merged since the copy was made.
+
+@code bridge/github.cljs::review!
+
+A review does not name the commit reviewed, so an approval can land on a
+commit the reviewer has not seen.
+
+The fourth is a wrong text: the sign-in dialog says a reload forgets the
+token, but it is kept until the tab closes or Sign out.
+
 # Tests
 
 ## A fake GitHub {#tests}

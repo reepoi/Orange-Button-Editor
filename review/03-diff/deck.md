@@ -9,7 +9,8 @@ The diff turns one taxonomy (the base) into another (the target) as a list
 of ordinary edits, the same edits a person makes by hand. Both files are
 imported into their own databases and compared row by row, matched by schema
 name, since ids differ between imports. The Changes view (deck 07) diffs a
-workspace against the file it was opened from.
+workspace against the file it was opened from. Only schemas are compared:
+`info`, `paths` and `servers` are not, since the editor does not edit them.
 
 ## Snapshots keyed by name {#snapshot}
 
@@ -45,10 +46,12 @@ is one edit and the references to it follow.
 
 @code core/src/taxonomy/diff.cljs::diff
 
-Creates and renames come first, so the names exist; then row changes and
-added references; then removed references; then deletes. A schema whose kind
-changed is deleted first and created again. Removing an enumeration constant also removes
-its constraints, so those are not listed twice.
+Creates and renames come first, so the names exist; then text and added
+references; then primitives added or changed; then constraints, constants and
+primitives removed; then constants and constraints added or changed; then
+removed references; then deletes. A schema whose kind changed is deleted first
+and created again. Removing a primitive also removes its constants, and
+removing a constant its constraints, so those are not listed twice.
 
 ## Applying a diff {#apply}
 

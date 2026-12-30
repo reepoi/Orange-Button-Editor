@@ -1,32 +1,66 @@
 # Opening a file
 
-## Two sources {#open}
+## Each tab loads its own file {#open}
 
 @code src/Main.elm::update.OpenBundled
 
-The bundled master file opens from the home page.
+Opening the bundled file only goes to its URL, as a click on a branch or a
+pull request does (deck 12). The route then opens the tab.
+
+@code src/Main.elm::sync
+
+When the route names a source that has no tab yet, `sync` adds the tab and
+starts loading its file. So a click, a pasted link and Back all open a file
+the same way.
+
+@code src/Main.elm::openSource
+
+`openSource` adds the tab and sends `Open` with where the text comes from; the
+bridge imports it (deck 01). It does not touch what is on screen: a slow
+branch can load in its tab while you work in another.
+
+@code src/Main.elm::Opening
+
+A tab whose file is not open yet is an `Opening`, loading or failed. Once the
+file is open, a `Workspace` takes its place.
 
 @code src/Main.elm::update.FileRead
 
 Any YAML file opens from disk through elm/file, into its own workspace
 (`local-1`, `local-2`...). A file read from disk lives only in this page:
-after a reload the app says to open it again.
-
-@code src/Main.elm::openSource
-
-Either way `openSource` sends `Open` with where the text comes from, and the
-bridge imports it (deck 01).
+after a reload its tab says to open it again.
 
 @code bridge/bridge.cljs::source-text
 
-The bridge fetches the bundled file, or takes the text Elm read from disk.
+The bridge fetches the bundled file, asks GitHub for a branch or a pull
+request, or takes the text Elm read from disk.
+
+## Loading and failing {#opening}
+
+@code src/Main.elm::openingView
+
+A tab that is still loading says so. One that failed gives the reason and Try
+again, which loads into the same tab; a file from disk cannot be read again,
+so its tab offers Open a file… instead.
+
+@code bridge/bridge.cljs::opening
+
+A tab can be closed while its file loads, and the same file opened again
+before the first answer comes. The bridge remembers which request is loading
+each file, and discards what any other request loaded.
+
+## The tabs {#tabs}
 
 @code src/Main.elm::workspaceTabs
 
-Each open workspace is a tab in a bar along the bottom of the window, like a
-spreadsheet's sheets: the open one is marked, one with changes has a dot,
-and a + after them goes to the start screen, where any taxonomy opens. The bar is the page's last row, so the
+The tabs are a bar along the bottom of the window, like a spreadsheet's
+sheets, and a + after them goes to the start screen, where any taxonomy opens. The bar is the page's last row, so the
 panels above shrink and nothing hides under it.
+
+@code src/Main.elm::workspaceTab
+
+The tab on screen is marked. After its title, `●` says it has changes, `…`
+that it is loading and `!` that it could not open.
 
 @code src/Main.elm::closeWorkspace
 
@@ -37,7 +71,7 @@ before, or home.
 ## Problems from the start {#problems}
 
 <!-- at src/Main.elm respond/POpen#2 -->
-@code src/Main.elm:3461-3500
+@code src/Main.elm:3511-3552
 
 `Opened` carries a full check's problems. After every edit the answer
 carries the full list again, so the markers stay current.

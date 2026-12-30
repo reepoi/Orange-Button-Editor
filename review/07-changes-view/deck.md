@@ -7,7 +7,8 @@
 The Changes view does not keep its own record of what you did: it diffs the
 workspace against the file it was opened from (deck 03). So it shows the net
 change (an edit undone by hand does not appear), in the same edits a pull
-request would carry, and it can never drift from the database.
+request would carry, and it can never drift from the database. It compares
+schemas only, which are all the editor edits.
 
 ## The base, imported once {#base}
 
@@ -29,7 +30,7 @@ The app asks for the changes after every edit, undo and redo, so the counts
 and markers are always current.
 
 <!-- at src/Main.elm respond/PChanges#2 -->
-@code src/Main.elm:3599-3635
+@code src/Main.elm:3651-3687
 
 The answer updates the workspace's count and changed names, and refreshes
 the list if it is showing the `changed` filter.

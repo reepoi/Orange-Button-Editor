@@ -3,7 +3,7 @@
 ## Edits are data {#shapes}
 
 <!-- at core/src/taxonomy/edit.cljs from "(ns taxonomy.edit" until "(defn- fail!" -->
-@code core/src/taxonomy/edit.cljs:1-29
+@code core/src/taxonomy/edit.cljs:1-31
 
 An edit is the JSON form of one Elm `Edit` value, tagged by constructor. The
 namespace docstring lists every shape. Nothing builds SQL from strings: each
@@ -32,14 +32,25 @@ snapshot. Here, the enumeration constant as it was, or a delete if it is new.
 @code core/src/taxonomy/edit.cljs::delete-inverse
 
 A delete's inverse must restore the schema, its own references, the
-references other schemas had to it, its primitives, enumeration constants and their
-constraints, and any unmodelled keys. `delete-inverse` gathers them into one
+references other schemas had to it, its primitives, and its enumeration
+constants with their constraints. `delete-inverse` gathers them into one
 Compound edit.
 
 @code core/src/taxonomy/edit.cljs::create!
 
 A `CreateSchema` in an inverse carries the old id, so the restored rows are
 the same rows.
+
+## Removing a primitive {#remove-primitive}
+
+@code core/src/taxonomy/edit.cljs::remove-property!
+
+Removing a primitive also removes its enumeration constants, their
+constraints, and the constraints other constants put on it: none of them
+means anything without it. Take Value off an item type whose Unit `LEI`
+requires a pattern of Value, and that pattern goes too. It stays if a composed
+item type still declares Value, since it then constrains that one. The
+inverse is one Compound that restores them all.
 
 ## Validating before writing {#validate}
 
@@ -97,8 +108,10 @@ state that passed).
 @code core/src/taxonomy/edit.cljs::compound!
 
 A Compound edit applies a list as one: one transaction, one check at the end,
-one entry in the log. The diff uses it, so the checks see only the finished
-result, not the incomplete states in between.
+one entry in the log. The checks see only the finished result, not the
+incomplete states in between. The diff uses it, and so does the New schema
+dialog: an item type with no primitive breaks a rule, so it is created
+together with its first one (deck 06).
 
 A Compound's inverse is a Compound of the inverses in reverse order.
 
@@ -118,7 +131,7 @@ triggers check their kinds and keep the lineage. The new relation must have
 no references yet, so the inverse is the same move back.
 
 <!-- at core/test/taxonomy/variants_test.cljs from "(test \"an array's items change" to "          (.close db))))" -->
-@code core/test/taxonomy/variants_test.cljs:71-91
+@code core/test/taxonomy/variants_test.cljs:69-89
 
 Devices, from one Device to any of DeviceModule and DeviceBattery, and back
 by undo.
@@ -131,12 +144,12 @@ One test applies every kind of edit to the real taxonomy, checks that the
 export round-trips, and undoes them all back to the starting rows.
 
 <!-- at core/test/taxonomy/edit_test.cljs from "(test \"a rejected edit" until "(test \"property: undoing" -->
-@code core/test/taxonomy/edit_test.cljs:111-149
+@code core/test/taxonomy/edit_test.cljs:118-201
 
 A rejected edit changes nothing and says what is wrong.
 
 <!-- at core/test/taxonomy/edit_test.cljs from "(test \"property: undoing" until "\u0000" -->
-@code core/test/taxonomy/edit_test.cljs:151-170
+@code core/test/taxonomy/edit_test.cljs:203-222
 
 A property applies random sequences of edits and checks that undoing all of
 them restores the start and redoing them restores the end.

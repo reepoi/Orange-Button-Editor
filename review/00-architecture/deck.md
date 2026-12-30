@@ -62,12 +62,18 @@ the workspace's problems and undo/redo counts (`edit-result`).
 @code bridge/bridge.cljs::workspaces
 
 Each open file is a workspace: an in-memory SQLite database named by its
-source (`bundled`, or `local-1` for the first file opened from disk). The
+source (`bundled`, `local-1` for the first file opened from disk, or a GitHub
+branch or pull request). The
 bridge keeps the text it was opened from too, for the Changes view (deck 07).
 
 @code src/Main.elm::Workspace
 
 Elm's side of a workspace: its name, counts and changes.
+
+@code src/Main.elm::Opening
+
+A tab whose file is still loading, or failed to, is not a workspace yet. The
+tabs are independent: each loads its own file (deck 05).
 
 # State lives in the URL
 

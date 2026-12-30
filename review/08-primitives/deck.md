@@ -57,6 +57,15 @@ The core refuses a pattern JavaScript cannot compile (deck 02).
 @code src/Main.elm::primitiveProps
 
 The Declare buttons add the primitives the item type lacks, of these six.
+An inherited primitive has one too, because constants go only on a primitive
+declared here: under an inherited Unit the page says "Declare Unit here to
+narrow its enumeration."
+
+@code core/src/taxonomy/edit.cljs::remove-property!
+
+Remove takes the primitive with its enumeration constants and validation, in
+one edit that one Undo brings back (deck 02). Removing the only primitive of
+an item type that composes none is refused.
 
 @code src/Main.elm::newPrimitive
 
@@ -92,7 +101,7 @@ Only string primitives with no format or pattern anywhere in the lineage. The
 form offers just those, so most refusals cannot happen.
 
 <!-- at core/sql/checks.sql from "-- check: enum_const_props_agree" until "-- check: const_value" -->
-@code core/sql/checks.sql:204-249
+@code core/sql/checks.sql:213-258
 
 The rules let only those take a per-constant one. If the primitive later gets a
 pattern of its own, this rule refuses that edit and says why.
@@ -124,7 +133,8 @@ reason when it does not.
 
 @code e2e/prims.spec.mjs
 
-`prims.spec.mjs` creates a bare item type, declares Value and Unit, changes
+`prims.spec.mjs` creates an item type with its first primitive, declares
+another, changes
 the type and the array flags, is refused an invalid pattern, adds a Unit
 enumeration constant with a constraint on Value, is refused a pattern that conflicts with
 it, and checks that the example follows the constraint.

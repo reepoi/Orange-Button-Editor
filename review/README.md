@@ -11,7 +11,7 @@ and moving through it shows each slide's code beside it.
 | `02-edits` | edits with inverses, commit checks, undo and redo |
 | `03-diff` | the diff between two files, dependencies, the change log |
 | `04-examples` | random examples that follow the rules |
-| `05-app-reading` | the Elm app: opening, the list, a schema, the tabs |
+| `05-app-reading` | the Elm app: opening files in tabs, the list, a schema, its views |
 | `06-app-editing` | editing in the app: drafts, the picker, dialogs, undo |
 | `07-changes-view` | changes since opening, taking edits back |
 | `08-primitives` | editing primitives and per-constant constraints |

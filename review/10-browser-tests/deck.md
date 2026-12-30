@@ -21,7 +21,7 @@ page and records page errors; the last test asserts there were none.
 ## Finding things as a person would {#locators}
 
 <!-- at e2e/edit.spec.mjs from "test(\"new element is created" until "test(\"new item type narrows" -->
-@code e2e/edit.spec.mjs:144-152
+@code e2e/edit.spec.mjs:144-230
 
 Steps find controls by role and label: the dialog is `getByRole("dialog")`,
 the picker's input is labelled "Schema", the pills' close buttons are
@@ -63,6 +63,12 @@ a top bar without Undo or Redo before any edit, searching, tabs (the
 OpenAPI tab's comments, colours and links, and the code box, too), drilling,
 from a member's name or an array member's item names, paging, export in
 either form, a local file and a full example (deck 05).
+
+@code e2e/tabs.spec.mjs
+
+`tabs`: tabs that load on their own. A file opens while another is still
+loading, a failure stays in its tab with Try again, a tab closed while loading
+stays closed, and the start screen stays when a file finishes (deck 05).
 
 @code e2e/edit.spec.mjs
 

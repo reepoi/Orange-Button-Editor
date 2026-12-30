@@ -201,6 +201,12 @@ New schema asks for a kind and a name and lets you pick what it is made of:
 the item types an element or item type composes, an object's parents, an
 array's items. The dialog has `role="dialog"`.
 
+@code src/Main.elm::firstPrimitive
+
+An item type cannot have neither a primitive nor an item type it composes
+(deck 01), so one that composes none picks its first primitive here. The two
+are created as one Compound edit (deck 02), so one Undo takes both back.
+
 @code src/Main.elm::update.NewAddChild
 
 A pick leaves the search text as it is, so several of a kind can be picked
@@ -212,8 +218,9 @@ every × in the app is: the mark says remove without colour.
 
 @code src/Main.elm::enumerationEditor
 
-A new enumeration constant of a field that something in the lineage already enumerates
-comes from the narrowest inherited set, with its title and description: only
+An item type adds constants only to a primitive it declares itself; for an
+inherited one the page says to declare it first (deck 08). A new constant of a
+field that something in the lineage already enumerates comes from the narrowest inherited set, with its title and description: only
 those are compatible.
 
 @code src/Main.elm::parseConst

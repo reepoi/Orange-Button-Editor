@@ -29,7 +29,7 @@ its parents, they add no lineage.
 
 ## Item types: primitives, enumeration constants, constraints {#item-types}
 
-<!-- at core/sql/schema.sql from "-- Item types: the primitives" until "-- Escape hatch" -->
+<!-- at core/sql/schema.sql from "-- Item types: the primitives" until "-- Document-level fields" -->
 @code core/sql/schema.sql:62-105
 
 An item type declares primitives (`Value`, `Unit`, `Decimals`, ...), each with
@@ -85,35 +85,32 @@ The whole document is staged as one JSON value, and `import.sql` turns it
 into rows with SQLite's JSON functions.
 
 <!-- at core/sql/import.sql from "-- Classify" until "-- The part of each schema" -->
-@code core/sql/import.sql:17-35
+@code core/sql/import.sql:18-36
 
 Classifying a schema's kind is the interesting part: in the core form, an
 item type's own `allOf` part has no `type`, which tells it apart from an
 object's or array's inline part.
 
 <!-- at core/sql/import.sql from "-- References, by name first" until "-- lineage in one pass" -->
-@code core/sql/import.sql:57-92
+@code core/sql/import.sql:58-93
 
 References are loaded by name, then resolved to ids. Triggers are created
 after the bulk load, so the load does not pay for them row by row. An
-object's variants are read from the top of its body, beside the `allOf`, so
-the paths that hold them are known too, and none of it is swept up as
-unmodelled.
+object's variants are read from the top of its body, beside the `allOf`.
 
-## Nothing is lost {#sweep}
+## Only modelled keys {#modelled}
 
-Any key the importer does not model is kept verbatim in `unmodelled`, at its
-JSON path, and export puts it back if its place still exists.
+<!-- at core/sql/import.sql from "-- Document-level fields" until "-- Stage: one row per schema" -->
+@code core/sql/import.sql:6-11
 
-@code core/src/taxonomy/import.cljs::known-paths
+Import reads the keys the editor models and drops every other key, so a
+workspace holds nothing the editor cannot show. At the top of the file those
+are `openapi`, `info`, `paths` and `servers`, the last two kept as read.
 
-The paths each kind knows, with property names written as `*` and list
-positions as `[]`.
+@code core/src/taxonomy/export.cljs::document
 
-@code core/src/taxonomy/import.cljs::sweep
-
-`sweep` walks a schema body against them. Today's file has no such keys; the
-escape hatch is for files that do.
+Export writes from the rows alone, so a dropped key cannot come back. Of
+`info` it writes the version, title and description.
 
 # Export
 
@@ -214,16 +211,27 @@ the loop is followed from every object, and reported when a schema on its
 way is in scope.
 
 <!-- at core/sql/checks.sql from "-- check: oneof_objects" until "-- check: unused" -->
-@code core/sql/checks.sql:290-301
+@code core/sql/checks.sql:299-310
 
 No object requires a member, so `oneOf` over two objects fails for every
 value: one that matches one matches the other. That is a warning, since the
 file is still valid OpenAPI.
 
+## An item type's primitives {#primitive-checks}
+
+<!-- at core/sql/checks.sql from "-- check: no_primitives" until "-- check: one_enumerated_field" -->
+@code core/sql/checks.sql:155-196
+
+An item type declares a primitive or composes an item type: one that does
+neither describes no value. And it enumerates only a primitive it declares
+itself. PowerItemType can list units for Unit because it declares Unit; an
+item type that composes it declares Unit too before narrowing that list, so
+the enumeration always sits beside its primitive in the file.
+
 ## A rule, for example {#enum-compatible}
 
 <!-- at core/sql/checks.sql from "-- check: enum_compatible" until "-- check: enum_const_field" -->
-@code core/sql/checks.sql:111-153
+@code core/sql/checks.sql:111-162
 
 Enumerations along a lineage must be compatible: a descendant offers only
 enumeration constants its ancestor has, and two unrelated item types in one lineage (two
@@ -249,13 +257,13 @@ no-special-characters rule is an error there, so it is a hard rule here: a
 name uses only `0-9`, `A-Z`, `a-z` and `_`, on create and on rename.
 
 <!-- at core/sql/checks.sql from "-- check: name_characters" until "-- check: oneof_objects" -->
-@code core/sql/checks.sql:282-288
+@code core/sql/checks.sql:291-297
 
 The triggers exist only after import's bulk load, so a check finds such names
 in a file that is opened.
 
 <!-- at core/sql/checks.sql from "-- check: name_case" until "\u0000" -->
-@code core/sql/checks.sql:314-319
+@code core/sql/checks.sql:323-328
 
 Its upper-camel-case rule only warns, so here it is a soft check, with the
 validator's own pattern. Every name in the master file passes both. Its
@@ -266,7 +274,7 @@ spellcheck of name parts is not run.
 ## Each rule, broken on purpose {#checks-tests}
 
 <!-- at core/test/taxonomy/checks_test.cljs from "(defn ^:async problems-of" until "(test \"unrelated enumerations" -->
-@code core/test/taxonomy/checks_test.cljs:29-55
+@code core/test/taxonomy/checks_test.cljs:29-75
 
 `checks_test` starts from a small file that is clean (power item types, one
 narrowing the other's units, and an element). Each test adds the schemas
@@ -278,12 +286,12 @@ name with a `-`, one in lower camel case, one with an acronym and a digit.
 ## Round trips {#roundtrip}
 
 <!-- at core/test/taxonomy/roundtrip_test.cljs from "(test \"the master file is canonical" until "(test \"the export keeps" -->
-@code core/test/taxonomy/roundtrip_test.cljs:19-23
+@code core/test/taxonomy/roundtrip_test.cljs:18-22
 
 The master file imports with no hard problems and exports byte for byte.
 
 <!-- at core/test/taxonomy/roundtrip_test.cljs from "(test \"property: the export does not depend" until "(test \"property: any description" -->
-@code core/test/taxonomy/roundtrip_test.cljs:97-115
+@code core/test/taxonomy/roundtrip_test.cljs:95-113
 
 Properties sample canonical files from the taxonomy, shuffle the order of
 everything in a file, and put arbitrary text in descriptions, and the round
