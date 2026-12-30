@@ -12,6 +12,7 @@ module Taxonomy exposing
     , effectiveEnumerations
     , headerDecoder
     , headerSql
+    , kindLabel
     , jsonDecoder
     , listRowDecoder
     , membersSql
@@ -518,3 +519,12 @@ jsonDecoder =
         , D.map JArray (D.list (D.lazy (\_ -> jsonDecoder)))
         , D.map JObject (D.keyValuePairs (D.lazy (\_ -> jsonDecoder)))
         ]
+
+
+kindLabel : String -> String
+kindLabel kind =
+    if kind == "item_type" then
+        "item type"
+
+    else
+        kind
