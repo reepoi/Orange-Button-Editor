@@ -31,6 +31,11 @@
     once, and kept until it is compared with something else"
   (js/Map.))
 
+(def ^:private opening
+  "db name -> the id of the Open request loading it. A request that is no longer the one here
+  when its file has loaded was closed, or asked for again, and what it loaded is discarded."
+  (js/Map.))
+
 (defn- close-all! [w]
   (.close (:conn w))
   (some-> (:saved w) .close)
@@ -280,7 +285,8 @@
         db (.-db req)]
     (try
       (case (.-tag req)
-        "Open" (let [src (js-await (source-text (.-source req)))
+        "Open" (let [_ (.set opening db id)
+                     src (js-await (source-text (.-source req)))
                      {:keys [text github]} src
                      result (try (js-await (import/import-yaml text))
                                  (catch :default e
@@ -290,7 +296,6 @@
                                                             "). Open the bundled file and save it to GitHub to add "
                                                             github/taxonomy-file " beside it."))
                                             e))))]
-                 (when-let [old (.get workspaces db)] (close-all! old))
                  (let [{:keys [branch default baseText pull]} src
                        ;; a base the editor cannot read (the JSON from before the YAML
                        ;; conversion) leaves the changes measured from the head
@@ -298,14 +303,21 @@
                               (try (:db (js-await (import/import-yaml baseText)))
                                    (catch :default _ nil)))
                        readable (when base baseText)]
-                   (.set workspaces db {:conn (:db result) :text text :model nil :github github
-                                        :branch branch :baseText readable :base base
-                                        :pull (when pull {:repo (:repo pull) :number (:number pull) :author (:author pull)})})
-                   {:tag "Opened" :id id :problems (:problems result)
-                    :commit (:sha github) :path (:path github)
-                    :branch (when (and branch (not default)) branch)
-                    :pull pull
-                    :baseUnreadable (and (some? baseText) (nil? readable))}))
+                   (if (not= id (.get opening db))
+                     (do (.close (:db result))
+                         (some-> base .close)
+                         {:tag "Nothing" :id id})
+                     (do
+                       (.delete opening db)
+                       (when-let [old (.get workspaces db)] (close-all! old))
+                       (.set workspaces db {:conn (:db result) :text text :model nil :github github
+                                            :branch branch :baseText readable :base base
+                                            :pull (when pull {:repo (:repo pull) :number (:number pull) :author (:author pull)})})
+                       {:tag "Opened" :id id :problems (:problems result)
+                        :commit (:sha github) :path (:path github)
+                        :branch (when (and branch (not default)) branch)
+                        :pull pull
+                        :baseUnreadable (and (some? baseText) (nil? readable))}))))
         "SignIn" (let [user (js-await (github/sign-in! (.-token req)))]
                    (assoc user :tag "SignedIn" :id id))
         "SignOut" (do (github/sign-out!) {:tag "SignedOut" :id id})
@@ -337,7 +349,8 @@
                         :tag "Pull" :id id)
         "Merge" (let [w (workspace db)]
                   (assoc (js-await (github/merge! (.-repo req) (.-number req) (:sha (:github w)))) :tag "Pull" :id id))
-        "Close" (do (when-let [w (.get workspaces db)] (close-all! w))
+        "Close" (do (.delete opening db)
+                    (when-let [w (.get workspaces db)] (close-all! w))
                     (.delete workspaces db)
                     {:tag "Closed" :id id})
         "Query" {:tag "Rows" :id id

@@ -68,6 +68,15 @@ type alias Workspace =
     }
 
 
+{-| A tab whose file is not open yet: still loading, or with why it could not be opened.
+Each tab loads its own file, so one never waits for another. -}
+type alias Opening =
+    { source : Source
+    , title : String
+    , error : Maybe String
+    }
+
+
 {-| A pull request, as its bar shows it (design doc, GitHub integration, Pull requests).
 mergeable is Nothing while GitHub is still working it out. canMerge is whether the person
 signed in can push to the repository, which merging needs. -}
@@ -142,7 +151,7 @@ type CompareChoice
 moved on) is dropped, so a late answer never overwrites the current view.
 -}
 type Purpose
-    = POpen Source String
+    = POpen String
     | PListCount
     | PListPage
     | PListRefresh
@@ -429,6 +438,9 @@ type alias Model =
     { key : Nav.Key
     , route : Route
     , workspaces : Dict String Workspace
+
+    -- the tabs still loading or that failed to, by database: never one that is in workspaces
+    , opening : Dict String Opening
     , nextId : Int
     , pending : Dict Int Purpose
 
@@ -515,6 +527,7 @@ init flags url key =
         { key = key
         , route = Route.fromUrl url
         , workspaces = Dict.empty
+        , opening = Dict.empty
         , nextId = 1
         , pending = Dict.empty
         , settling = []
@@ -660,6 +673,12 @@ currentParams model =
 currentWorkspace : Model -> Maybe Workspace
 currentWorkspace model =
     currentDb model |> Maybe.andThen (\db -> Dict.get db model.workspaces)
+
+
+{-| The tab on screen while its file is not open -}
+currentOpening : Model -> Maybe Opening
+currentOpening model =
+    currentDb model |> Maybe.andThen (\db -> Dict.get db model.opening)
 
 
 setSourceField : SourceField -> String -> SourceForm -> SourceForm
@@ -934,11 +953,6 @@ stamp t =
         ++ two (Time.toMinute Time.utc t)
 
 
-isOpeningSource : Source -> Model -> Bool
-isOpeningSource source model =
-    Dict.values model.pending |> List.any ((==) (POpen source (sourceTitle model source)))
-
-
 {-| A workspace's title in its tab: main, or owner:branch for a fork (design doc, Workspaces) -}
 gitHubTitle : Model -> { owner : String, repo : String, ref : String } -> String
 gitHubTitle model g =
@@ -975,27 +989,29 @@ sourceTitle model source =
             ""
 
 
-isOpening : Model -> Bool
-isOpening model =
-    Dict.values model.pending
-        |> List.any
-            (\p ->
-                case p of
-                    POpen _ _ ->
-                        True
-
-                    _ ->
-                        False
-            )
+{-| Every tab's source, by database and in the tabs' order: open, loading or failed -}
+tabSources : Model -> Dict String Source
+tabSources model =
+    Dict.union (Dict.map (\_ ws -> ws.source) model.workspaces) (Dict.map (\_ o -> o.source) model.opening)
 
 
-{-| Drops a workspace, here and in the bridge. Closing the open one goes to the tab after it,
+{-| Forgets a tab, here and in the bridge, which discards its file even when still loading -}
+dropTab : String -> Model -> ( Model, Cmd Msg )
+dropTab db model =
+    send PClose
+        [ ( "tag", E.string "Close" ), ( "db", E.string db ) ]
+        (dropPending ((==) (POpen db))
+            { model | workspaces = Dict.remove db model.workspaces, opening = Dict.remove db model.opening }
+        )
+
+
+{-| Closes a tab. Closing the open one goes to the tab after it,
 or the one before when it was last, or home when it was the only one. -}
 closeWorkspace : String -> Model -> ( Model, Cmd Msg )
 closeWorkspace db model =
     let
         dbs =
-            Dict.keys model.workspaces
+            Dict.keys (tabSources model)
 
         others =
             List.filter ((/=) db) dbs
@@ -1012,7 +1028,7 @@ closeWorkspace db model =
                     List.reverse others |> List.head
 
         ( closed, cmd ) =
-            send PClose [ ( "tag", E.string "Close" ), ( "db", E.string db ) ] { model | workspaces = Dict.remove db model.workspaces }
+            dropTab db model
     in
     if currentDb model == Just db then
         ( closed
@@ -1020,8 +1036,8 @@ closeWorkspace db model =
             [ cmd
             , Nav.pushUrl model.key
                 (next
-                    |> Maybe.andThen (\d -> Dict.get d model.workspaces)
-                    |> Maybe.map (\ws -> Route.toString (InWorkspace ws.source defaultParams))
+                    |> Maybe.andThen (\d -> Dict.get d (tabSources model))
+                    |> Maybe.map (\source -> Route.toString (InWorkspace source defaultParams))
                     |> Maybe.withDefault "/"
                 )
             ]
@@ -1045,11 +1061,20 @@ dropWhileNot x xs =
                 dropWhileNot x rest
 
 
+{-| Adds a tab for the source, or starts a failed one again, and loads its file into it. What
+is on screen stays: showing the tab is the route's part. -}
 openSource : Source -> String -> E.Value -> Model -> ( Model, Cmd Msg )
 openSource source title sourceValue model =
-    send (POpen source title)
-        [ ( "tag", E.string "Open" ), ( "db", E.string (Route.dbName source) ), ( "source", sourceValue ) ]
-        { model | status = Just ("Importing " ++ title ++ "…"), error = Nothing }
+    let
+        db =
+            Route.dbName source
+    in
+    send (POpen db)
+        [ ( "tag", E.string "Open" ), ( "db", E.string db ), ( "source", sourceValue ) ]
+        { model
+            | opening = Dict.insert db { source = source, title = title, error = Nothing } model.opening
+            , error = Nothing
+        }
 
 
 loadList : String -> String -> Model -> ( Model, Cmd Msg )
@@ -1639,39 +1664,19 @@ sync old model =
                         _ ->
                             Nothing
             in
-            if not (Dict.member db model.workspaces) then
+            if Dict.member db model.opening then
+                -- its tab shows that it is loading, or why it could not
+                ( model, Cmd.none )
+
+            else if not (Dict.member db model.workspaces) then
                 case source of
-                    Bundled ->
-                        if isOpening model then
-                            ( model, Cmd.none )
-
-                        else
-                            openSource Bundled "Master-OB-OpenAPI.yaml" (E.object [ ( "kind", E.string "bundled" ) ]) model
-
                     Local _ ->
                         ( { model | error = Just "That file was opened before the page reloaded, or in another browser tab. Open it again." }
                         , Nav.replaceUrl model.key "/"
                         )
 
-                    GitHub g ->
-                        if isOpeningSource source model then
-                            ( model, Cmd.none )
-
-                        else
-                            openSource source
-                                (gitHubTitle model g)
-                                (E.object [ ( "kind", E.string "github" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "ref", E.string g.ref ) ])
-                                model
-
-                    Pull g ->
-                        if isOpeningSource source model then
-                            ( model, Cmd.none )
-
-                        else
-                            openSource source
-                                (sourceTitle model source)
-                                (E.object [ ( "kind", E.string "pull" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "number", E.int g.number ) ])
-                                model
+                    _ ->
+                        openSource source (sourceTitle model source) (bridgeSource source) model
 
             else
                 ( if oldP == Nothing then
@@ -1754,7 +1759,7 @@ loadPulls model =
 
 {-| Gives a workspace a new source, which a save to a new branch or a new pull request does:
 it is known by its source, here and in the bridge, and the URL follows when it is the open
-one. A workspace already open from that source is closed first. Its changes are counted
+one. A tab that already has that source is closed first. Its changes are counted
 again after, once the bridge knows it by its new name. -}
 moveWorkspace : String -> Source -> Model -> ( Model, Cmd Msg )
 moveWorkspace db source model =
@@ -1771,8 +1776,8 @@ moveWorkspace db source model =
                 requestChanges model
 
             else
-                (if Dict.member to model.workspaces then
-                    send PClose [ ( "tag", E.string "Close" ), ( "db", E.string to ) ] { model | workspaces = Dict.remove to model.workspaces }
+                (if Dict.member to (tabSources model) then
+                    dropTab to model
 
                  else
                     ( model, Cmd.none )
@@ -1854,6 +1859,7 @@ type Msg
     | OpenBundled
     | PickFile
     | CloseWorkspace String
+    | OpenAgain Source
     | SourceInput SourceField String
     | SourceFocus SourceField
     | SourceBlur
@@ -2335,14 +2341,14 @@ update msg model =
                         closeWorkspace db model
 
                 Nothing ->
-                    ( model, Cmd.none )
+                    -- still loading, or failed to: nothing to lose
+                    closeWorkspace db model
+
+        OpenAgain source ->
+            openSource source (sourceTitle model source) (bridgeSource source) model
 
         OpenBundled ->
-            if Dict.member "bundled" model.workspaces then
-                ( model, Nav.pushUrl model.key (Route.toString (InWorkspace Bundled defaultParams)) )
-
-            else
-                openSource Bundled "Master-OB-OpenAPI.yaml" (E.object [ ( "kind", E.string "bundled" ) ]) model
+            ( model, Nav.pushUrl model.key (Route.toString (InWorkspace Bundled defaultParams)) )
 
         PickFile ->
             ( model, File.Select.file [ ".yaml", ".yml", "application/yaml", "text/yaml" ] FilePicked )
@@ -2351,10 +2357,15 @@ update msg model =
             ( model, Task.perform (FileRead (File.name file)) (File.toString file) )
 
         FileRead name text ->
-            openSource (Local model.nextLocal)
+            let
+                source =
+                    Local model.nextLocal
+            in
+            openSource source
                 (name ++ " (local)")
                 (E.object [ ( "kind", E.string "text" ), ( "text", E.string text ) ])
                 { model | nextLocal = model.nextLocal + 1 }
+                |> andThen (\m -> ( m, Nav.pushUrl m.key (Route.toString (InWorkspace source defaultParams)) ))
 
         SearchChanged input ->
             searchUpdated (Search.typed model.searchBox.pills input) model
@@ -3394,8 +3405,8 @@ respond purpose tag value model =
                 D.decodeValue (D.field "error" D.string) value |> Result.withDefault "The request failed"
         in
         case purpose of
-            POpen _ title ->
-                ( { model | status = Nothing, error = Just ("Could not open " ++ title ++ ": " ++ err) }, Cmd.none )
+            POpen db ->
+                ( { model | opening = Dict.update db (Maybe.map (\o -> { o | error = Just err })) model.opening }, Cmd.none )
 
             PListPage ->
                 let
@@ -3497,18 +3508,18 @@ respond purpose tag value model =
 
     else
         case purpose of
-            POpen source title ->
+            POpen db ->
                 let
                     problems =
                         D.decodeValue (D.field "problems" (D.list T.problemDecoder)) value |> Result.withDefault []
 
-                    opened =
+                    open o =
                         { model
-                            | status = Nothing
+                            | opening = Dict.remove db model.opening
                             , workspaces =
-                                Dict.insert (Route.dbName source)
-                                    { source = source
-                                    , title = title
+                                Dict.insert db
+                                    { source = o.source
+                                    , title = o.title
                                     , problems = problemsByName problems
                                     , undo = 0
                                     , redo = 0
@@ -3527,16 +3538,18 @@ respond purpose tag value model =
                                     model.workspaces
                         }
                 in
-                case model.route of
-                    InWorkspace s _ ->
-                        if s == source then
-                            sync Nothing opened
+                case Dict.get db model.opening of
+                    Just o ->
+                        if currentDb model == Just db then
+                            sync Nothing (open o)
 
                         else
-                            ( opened, Nav.pushUrl model.key (Route.toString (InWorkspace source defaultParams)) )
+                            -- another tab is on screen, and stays there; this one loads its
+                            -- views when it is shown
+                            ( open o, Cmd.none )
 
-                    _ ->
-                        ( opened, Nav.pushUrl model.key (Route.toString (InWorkspace source defaultParams)) )
+                    Nothing ->
+                        ( model, Cmd.none )
 
             PListCount ->
                 let
@@ -4246,7 +4259,7 @@ view model =
                 (currentParams model |> Maybe.andThen .selected |> Maybe.map (\s -> s ++ " · ") |> Maybe.withDefault "") ++ ws.title
 
             Nothing ->
-                "Orange Button Taxonomy Editor"
+                currentOpening model |> Maybe.map .title |> Maybe.withDefault "Orange Button Taxonomy Editor"
     , body =
         [ -- no focus style of elm-ui's, which shows on a click too: index.html rings keyboard focus only
           layoutWith { options = [ focusStyle { borderColor = Nothing, backgroundColor = Nothing, shadow = Nothing } ] } [ height fill, Font.size 14, Font.family [ Font.typeface "system-ui", Font.sansSerif ], inFront (dialogView model) ]
@@ -4258,7 +4271,7 @@ view model =
                         workspaceView model ws p
 
                     ( InWorkspace _ _, Nothing ) ->
-                        el [ height fill, padding 24, Font.color grey ] (text (Maybe.withDefault "" model.status))
+                        openingView (currentOpening model)
 
                     _ ->
                         el [ width fill, height fill, minHeightZero, scrollbarY ] (home model)
@@ -4421,7 +4434,33 @@ with a + after them to open a file. The bar is the last row of the page's column
 views above shrink to make room and nothing is drawn under it. -}
 workspaceTabs : Model -> Element Msg
 workspaceTabs model =
-    if Dict.isEmpty model.workspaces then
+    let
+        open ws =
+            { source = ws.source
+            , title = ws.title
+            , mark =
+                if ws.unsaved > 0 then
+                    text " ●"
+
+                else
+                    none
+            }
+
+        notOpen o =
+            { source = o.source
+            , title = o.title
+            , mark =
+                if o.error == Nothing then
+                    text " …"
+
+                else
+                    el [ Font.color red, htmlAttribute (Html.Attributes.title "Could not be opened") ] (text " !")
+            }
+
+        tabs =
+            Dict.union (Dict.map (\_ -> open) model.workspaces) (Dict.map (\_ -> notOpen) model.opening)
+    in
+    if Dict.isEmpty tabs then
         none
 
     else
@@ -4436,68 +4475,84 @@ workspaceTabs model =
             , htmlAttribute (Html.Attributes.attribute "role" "navigation")
             , htmlAttribute (Html.Attributes.attribute "aria-label" "Workspaces")
             ]
-            ((Dict.values model.workspaces
-                |> List.map
-                    (\ws ->
-                        let
-                            active =
-                                currentDb model == Just (Route.dbName ws.source)
-                        in
-                        row
-                            ([ moveUp 1
-                             , Border.roundEach { topLeft = 0, topRight = 0, bottomLeft = 4, bottomRight = 4 }
-                             , mouseOver [ Background.color white ]
-                             , htmlAttribute (Html.Attributes.class "workspace-tab")
-                             ]
-                                ++ (if active then
-                                        [ Background.color white
-                                        , Font.color orange
-                                        , Font.semiBold
-                                        , Border.widthEach { top = 0, bottom = 1, left = 1, right = 1 }
-                                        , Border.color line
-                                        ]
-
-                                    else
-                                        [ Font.color inkSoft, Border.width 1, Border.color clear ]
-                                   )
-                            )
-                            [ link
-                                ([ paddingEach { top = 8, bottom = 8, left = 16, right = 4 } ]
-                                    ++ (if active then
-                                            [ htmlAttribute (Html.Attributes.attribute "aria-current" "page") ]
-
-                                        else
-                                            []
-                                       )
-                                )
-                                { url = Route.toString (InWorkspace ws.source defaultParams)
-                                , label =
-                                    text
-                                        (ws.title
-                                            ++ (if ws.unsaved > 0 then
-                                                    " ●"
-
-                                                else
-                                                    ""
-                                               )
-                                        )
-                                }
-                            , Input.button
-                                [ paddingXY 6 2
-                                , Border.rounded 4
-                                , Font.color grey
-                                , Font.regular
-                                , mouseOver [ Background.color line ]
-                                , htmlAttribute (Html.Attributes.attribute "aria-label" ("Close " ++ ws.title))
-                                , htmlAttribute (Html.Attributes.title ("Close " ++ ws.title))
-                                ]
-                                { onPress = Just (CloseWorkspace (Route.dbName ws.source)), label = text "×" }
-                            , el [ width (px 6) ] none
-                            ]
-                    )
-             )
+            (List.map (\( db, tab ) -> workspaceTab (currentDb model == Just db) db tab) (Dict.toList tabs)
                 ++ [ openFileTab ]
             )
+
+
+{-| One tab: its title, a mark for unsaved changes, loading or a failure, and its × -}
+workspaceTab : Bool -> String -> { source : Source, title : String, mark : Element Msg } -> Element Msg
+workspaceTab active db tab =
+    row
+        ([ moveUp 1
+         , Border.roundEach { topLeft = 0, topRight = 0, bottomLeft = 4, bottomRight = 4 }
+         , mouseOver [ Background.color white ]
+         , htmlAttribute (Html.Attributes.class "workspace-tab")
+         ]
+            ++ (if active then
+                    [ Background.color white
+                    , Font.color orange
+                    , Font.semiBold
+                    , Border.widthEach { top = 0, bottom = 1, left = 1, right = 1 }
+                    , Border.color line
+                    ]
+
+                else
+                    [ Font.color inkSoft, Border.width 1, Border.color clear ]
+               )
+        )
+        [ link
+            ([ paddingEach { top = 8, bottom = 8, left = 16, right = 4 } ]
+                ++ (if active then
+                        [ htmlAttribute (Html.Attributes.attribute "aria-current" "page") ]
+
+                    else
+                        []
+                   )
+            )
+            { url = Route.toString (InWorkspace tab.source defaultParams)
+            , label = row [] [ text tab.title, tab.mark ]
+            }
+        , Input.button
+            [ paddingXY 6 2
+            , Border.rounded 4
+            , Font.color grey
+            , Font.regular
+            , mouseOver [ Background.color line ]
+            , htmlAttribute (Html.Attributes.attribute "aria-label" ("Close " ++ tab.title))
+            , htmlAttribute (Html.Attributes.title ("Close " ++ tab.title))
+            ]
+            { onPress = Just (CloseWorkspace db), label = text "×" }
+        , el [ width (px 6) ] none
+        ]
+
+
+{-| What a tab shows until its file is open. A file from disk is not tried again: its text
+would only fail the same way. -}
+openingView : Maybe Opening -> Element Msg
+openingView opening =
+    column [ width fill, height fill, padding 24, spacing 16 ]
+        (case opening of
+            Just o ->
+                case ( o.error, o.source ) of
+                    ( Nothing, _ ) ->
+                        [ el [ Font.color grey ] (text ("Importing " ++ o.title ++ "…")) ]
+
+                    ( Just err, Local _ ) ->
+                        [ couldNotOpen o.title err, button [] PickFile "Open a file…" ]
+
+                    ( Just err, _ ) ->
+                        [ couldNotOpen o.title err, button [] (OpenAgain o.source) "Try again" ]
+
+            Nothing ->
+                []
+        )
+
+
+couldNotOpen : String -> String -> Element Msg
+couldNotOpen title err =
+    paragraph [ width (fill |> maximum 720), htmlAttribute (Html.Attributes.attribute "role" "alert") ]
+        [ text ("Could not open " ++ title ++ ": " ++ err) ]
 
 
 {-| The start screen, where a new workspace is opened, as a + after the last tab, like a
@@ -4557,7 +4612,6 @@ home model =
             ]
         , sourceFormView model
         , pullsView model
-        , el [ Font.color grey ] (text (Maybe.withDefault "" model.status))
         ]
 
 
