@@ -140,6 +140,12 @@
                       (catch :default e (not-found e)))]
         (if text {:text text :path path} (recur (rest paths)))))))
 
+(defn ^:async yaml-at
+  "The taxonomy file's text at a commit; nil when there is none, as before the YAML conversion"
+  [repo sha]
+  (let [found (js-await (read-at repo sha))]
+    (when (= taxonomy-file (:path found)) (:text found))))
+
 (defn ^:async open-text
   "The taxonomy at a branch, tag or commit: {:text :sha :path :branch}. The ref is resolved to
   its commit first, so the text and the commit a save builds on agree. :branch is the ref when
@@ -282,44 +288,52 @@
 
 (defn- tree-url [repo branch] (str "https://github.com/" repo "/tree/" branch))
 
-(defn ^:async save!
-  "Commits text as the taxonomy file (design doc, GitHub integration, Saving). Saving opens no
-  pull request: that is a step of its own.
-  onto {:repo :branch}: a commit on that branch, whose parent is from's commit, the one the
+(defn- signed-in! []
+  (when-not (.-login session) (throw (js/Error. "Sign in to GitHub to save."))))
+
+(defn ^:async commit-onto!
+  "Commits text as the taxonomy file on a branch, on top of the commit parent, the one the
   workspace was opened from or last saved as. If the branch has moved on since, GitHub
-  refuses, so no one's commits are lost.
-  Otherwise a new branch: someone with write access to the taxonomy repository makes it
-  there, anyone else in their fork. It starts at from's commit when that is in the same
-  repository, so the commit changes only what the workspace changed; else at the taxonomy
-  repository's default branch as it is now.
+  refuses, so no one's commits are lost. {:repo :branch :sha :url}"
+  [{:keys [repo branch]} parent text message]
+  (signed-in!)
+  (let [sha (js-await (commit-file repo parent text message))]
+    (try (js-await (request "PATCH" (str "/repos/" repo "/git/refs/heads/" (enc branch)) #js {:sha sha :force false}))
+         (catch :default e
+           (throw (if (= 422 (.-status e))
+                    (js/Error. (str branch " in " repo " has commits this workspace does not have. Save to a new branch instead, or open "
+                                    branch " again to work on top of them."))
+                    e))))
+    {:repo repo :branch branch :sha sha :url (tree-url repo branch)}))
+
+(defn ^:async new-branch-start
+  "Where a new branch for a workspace goes and starts, {:repo :sha}. Someone with write access
+  to the taxonomy repository makes it there, anyone else in their fork. It starts at the
+  workspace's own commit when that is in one of the two, so the commit changes only what the
+  workspace changed. Otherwise it starts at the taxonomy repository's default branch as it is
+  now, named in :main."
+  [from]
+  (signed-in!)
+  (let [taxo (js-await (request "GET" (str "/repos/" taxonomy-repo)))
+        target (if (some-> taxo .-permissions .-push) taxonomy-repo (js-await (fork-of (.-login session))))
+        main (.-default_branch taxo)]
+    (if (and from (contains? #{taxonomy-repo target} (:repo from)))
+      {:repo target :sha (:sha from)}
+      {:repo target :main main
+       :sha (.trim (js-await (request "GET" (str "/repos/" taxonomy-repo "/commits/" (enc main)) nil
+                                      "application/vnd.github.sha")))})))
+
+(defn ^:async commit-new!
+  "Commits text as the taxonomy file on a new branch from start (see new-branch-start).
   {:repo :branch :sha :url}"
-  [{:keys [text branch message from onto]}]
-  (when-not (.-login session) (throw (js/Error. "Sign in to GitHub to save.")))
-  (if onto
-    (let [{:keys [repo]} onto
-          name (:branch onto)
-          sha (js-await (commit-file repo (:sha from) text message))]
-      (try (js-await (request "PATCH" (str "/repos/" repo "/git/refs/heads/" (enc name)) #js {:sha sha :force false}))
-           (catch :default e
-             (throw (if (= 422 (.-status e))
-                          (js/Error. (str name " in " repo " has commits this workspace does not have. Save to a new branch instead, or open "
-                                          name " again to work on top of them."))
-                          e))))
-      {:repo repo :branch name :sha sha :url (tree-url repo name)})
-    (let [login (.-login session)
-          taxo (js-await (request "GET" (str "/repos/" taxonomy-repo)))
-          target (if (some-> taxo .-permissions .-push) taxonomy-repo (js-await (fork-of login)))
-          parent (if (and from (contains? #{taxonomy-repo target} (:repo from)))
-                   (:sha from)
-                   (.trim (js-await (request "GET" (str "/repos/" taxonomy-repo "/commits/" (enc (.-default_branch taxo))) nil
-                                             "application/vnd.github.sha"))))
-          sha (js-await (commit-file target parent text message))]
-      (try (js-await (request "POST" (str "/repos/" target "/git/refs") #js {:ref (str "refs/heads/" branch) :sha sha}))
-           (catch :default e
-             (throw (if (= 422 (.-status e))
-                      (js/Error. (str "A branch named " branch " already exists in " target ". Choose another name."))
-                      e))))
-      {:repo target :branch branch :sha sha :url (tree-url target branch)})))
+  [{:keys [repo sha]} branch text message]
+  (let [sha (js-await (commit-file repo sha text message))]
+    (try (js-await (request "POST" (str "/repos/" repo "/git/refs") #js {:ref (str "refs/heads/" branch) :sha sha}))
+         (catch :default e
+           (throw (if (= 422 (.-status e))
+                    (js/Error. (str "A branch named " branch " already exists in " repo ". Choose another name."))
+                    e))))
+    {:repo repo :branch branch :sha sha :url (tree-url repo branch)}))
 
 (defn ^:async pull-base
   "Where a pull request from branch of repo would go, and what its changes would be measured

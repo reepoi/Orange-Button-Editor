@@ -353,7 +353,7 @@ type Dialog
     | CloseWorkspaceDialog { db : String, title : String, changes : Int }
     | SignInDialog { token : String, progress : Progress, andThen : Maybe Msg }
     | SaveDialog SaveForm
-    | SavedDialog { db : String, repo : String, branch : String, url : String, message : String }
+    | SavedDialog { db : String, repo : String, branch : String, url : String, message : String, theirs : Int }
     | PullDialog { db : String, title : String, progress : Progress }
     | ReviewDialog { db : String, event : String, body : String, progress : Progress }
     | MergeDialog { db : String, progress : Progress }
@@ -3684,15 +3684,8 @@ rejected db after err model =
 applied : String -> After -> D.Value -> Model -> ( Model, Cmd Msg )
 applied db after value model =
     let
-        problems =
-            D.decodeValue (D.field "problems" (D.list T.problemDecoder)) value |> Result.withDefault []
-
-        history =
-            D.decodeValue (D.field "history" (D.map2 (\u r -> { undo = u, redo = r }) (D.field "undo" D.int) (D.field "redo" D.int))) value
-                |> Result.withDefault { undo = 0, redo = 0 }
-
         updated =
-            setWorkspace db (\ws -> { ws | problems = problemsByName problems, history = history }) model
+            setWorkspace db (recheck value) model
 
         onPage name f =
             refresh db
@@ -3752,6 +3745,17 @@ applied db after value model =
         -- the markers and the changed filter follow the changes, and a comparison follows both
         |> andThen (requestChanges db)
         |> andThen (requestCompare db)
+
+
+{-| The workspace's problems and history, as an answer that changed it says they are now -}
+recheck : D.Value -> Workspace -> Workspace
+recheck value ws =
+    { ws
+        | problems = D.decodeValue (D.field "problems" (D.list T.problemDecoder)) value |> Result.withDefault [] |> problemsByName
+        , history =
+            D.decodeValue (D.field "history" (D.map2 (\u r -> { undo = u, redo = r }) (D.field "undo" D.int) (D.field "redo" D.int))) value
+                |> Result.withDefault { undo = 0, redo = 0 }
+    }
 
 
 changesDecoder : D.Decoder Changes
@@ -4340,11 +4344,12 @@ answeredInTab db purpose value model =
         PSave { onto } ->
             case
                 ( D.decodeValue
-                    (D.map4 (\r b sha u -> { repo = r, branch = b, sha = sha, url = u })
+                    (D.map5 (\r b sha u theirs -> { repo = r, branch = b, sha = sha, url = u, theirs = theirs })
                         (D.field "repo" D.string)
                         (D.field "branch" D.string)
                         (D.field "sha" D.string)
                         (D.field "url" D.string)
+                        (D.field "theirs" D.int)
                     )
                     value
                 , Dict.get db model.tabs
@@ -4369,7 +4374,7 @@ answeredInTab db purpose value model =
                             case model.dialog of
                                 Just (SaveDialog d) ->
                                     if d.db == db then
-                                        { model | dialog = Just (SavedDialog { db = db, repo = saved.repo, branch = saved.branch, url = saved.url, message = d.message }) }
+                                        { model | dialog = Just (SavedDialog { db = db, repo = saved.repo, branch = saved.branch, url = saved.url, message = d.message, theirs = saved.theirs }) }
 
                                     else
                                         model
@@ -4379,6 +4384,7 @@ answeredInTab db purpose value model =
                                     { model | status = Just ("Saved to " ++ saved.branch ++ " in " ++ saved.repo ++ ".") }
                     in
                     said
+                        |> setWorkspace db (recheck value)
                         |> setChanges db (\c -> { c | unsaved = 0 })
                         |> setSaved db
                             (\s ->
@@ -4433,7 +4439,9 @@ answeredInTab db purpose value model =
                     only model
 
         PRename ->
-            requestChanges db model
+            -- only now does the bridge know the new name; a save may have brought in what the
+            -- default branch had, so everything on screen is asked for again
+            refresh db model |> andThen (requestChanges db)
 
 
 problemsByName : List T.Problem -> Dict String (List T.Problem)
@@ -7417,9 +7425,9 @@ dialogView model =
 
         Just dialog ->
             let
-                -- the workspace it is about
-                ws =
-                    dialogDb dialog |> Maybe.andThen (\db -> workspaceIn db model)
+                -- the tab it is about
+                tab =
+                    dialogDb dialog |> Maybe.andThen (\db -> Dict.get db model.tabs)
             in
             el [ width fill, height fill, Background.color scrim ]
                 (column
@@ -7434,7 +7442,7 @@ dialogView model =
                     , htmlAttribute (Html.Attributes.attribute "role" "dialog")
                     , htmlAttribute (Html.Attributes.attribute "aria-modal" "true")
                     ]
-                    (dialogBody model.gitHub ws dialog)
+                    (dialogBody model.gitHub tab dialog)
                 )
 
 
@@ -7506,8 +7514,12 @@ refusal progress =
             Nothing
 
 
-dialogBody : GitHubInfo -> Maybe Workspace -> Dialog -> List (Element Msg)
-dialogBody gitHub ws dialog =
+dialogBody : GitHubInfo -> Maybe Tab -> Dialog -> List (Element Msg)
+dialogBody gitHub tab dialog =
+    let
+        ws =
+            Maybe.andThen workspaceOf tab
+    in
     case dialog of
         RenameDialog d ->
             [ el [ Font.size 16, Font.semiBold ] (text ("Rename " ++ d.name))
@@ -7566,6 +7578,22 @@ dialogBody gitHub ws dialog =
                     Nothing ->
                         text " No pull request is open for it yet."
                 ]
+            , if saved.theirs > 0 then
+                paragraph [ htmlAttribute (Html.Attributes.id "saved-theirs") ]
+                    [ text
+                        ("Your changes were made on the taxonomy's default branch as it is now, which had "
+                            ++ (if saved.theirs == 1 then
+                                    "one newer change. It is"
+
+                                else
+                                    thousands saved.theirs ++ " newer changes. They are"
+                               )
+                            ++ " in this workspace now too."
+                        )
+                    ]
+
+              else
+                none
             , row [ spacing 8, alignRight ]
                 (case Maybe.andThen (.saved >> .pull) ws of
                     Just _ ->
@@ -7603,6 +7631,13 @@ dialogBody gitHub ws dialog =
                            )
                     )
                 ]
+            , case Maybe.map .source tab of
+                Just (Local _) ->
+                    paragraph [ Font.color amber, htmlAttribute (Html.Attributes.id "save-whole") ]
+                        [ text "This file came from your computer, so the editor cannot tell what is new in it. The branch will hold exactly this file: anything on the default branch that it lacks is removed. Compare it with the default branch first to see the difference." ]
+
+                _ ->
+                    none
             , case onto of
                 Just b ->
                     Input.radio [ spacing 8, htmlAttribute (Html.Attributes.id "save-onto") ]

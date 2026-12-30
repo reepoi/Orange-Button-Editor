@@ -373,6 +373,20 @@
                   (db/run! conn "INSERT INTO edit_log (edit, inverse) VALUES (?, ?)"
                            [(js/JSON.stringify applied) (js/JSON.stringify inverse)]))))
 
+(defn apply-unlogged!
+  "Applies an edit that is not the user's own, such as changes others made. Undo does not take
+  it back, and a rule it breaks does not refuse it: like a file's, its problems are shown.
+  {:ok true}, or {:ok false :error} with nothing changed when it cannot be made at all."
+  [conn e]
+  (.exec conn "BEGIN")
+  (try
+    (apply-edit! conn e)
+    (.exec conn "COMMIT")
+    {:ok true}
+    (catch :default err
+      (.exec conn "ROLLBACK")
+      {:ok false :error (.-message err)})))
+
 (defn undo!
   "Undoes the last edit not yet undone; nil when there is none"
   [conn]

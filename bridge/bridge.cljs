@@ -11,6 +11,7 @@
             ["../core/out/taxonomy/checks.mjs" :as checks]
             ["../core/out/taxonomy/diff.mjs" :as diff]
             ["../core/out/taxonomy/changelog.mjs" :as changelog]
+            ["../core/out/taxonomy/replay.mjs" :as replay]
             [github :as github]
             ["../Master-OB-OpenAPI.yaml?url$default" :as bundled-url]))
 
@@ -23,6 +24,7 @@
     imported, which the Changes view measures from; without one it measures from :saved
   :model the taxonomy read into maps for examples and resolved definitions, kept until the
     next edit
+  :kind the kind of source it was opened from, as source-text reads it
   :github for a GitHub source the repository, commit and file it came from or was saved as
   :branch {:repo :branch} the branch a save can commit to, :pull {:repo :number :author} its
     pull request
@@ -259,6 +261,67 @@
     (aset w "baseText" nil)
     (aset w "pull" nil)))
 
+(defn ^:async start-text
+  "What the workspace's changes are replayed from when they are saved on the taxonomy
+  repository's main branch: the bundled file as it was built in, or for a branch of another
+  repository the taxonomy at the commit it left main at. nil for a file from disk, whose
+  past nobody knows."
+  [w main]
+  (cond
+    (:github w)
+    (let [{:keys [repo sha]} (:github w)]
+      (or (:text (try (js-await (github/merge-base github/taxonomy-repo main sha))
+                      (catch :default e (when-not (= 404 (.-status e)) (throw e)))))
+          (throw (js/Error. (str repo " has no taxonomy in common with " main " of " github/taxonomy-repo
+                                 ", so its changes cannot be told from what it lacks. Open " main
+                                 " instead, compare it with this workspace, and bring in the changes to save.")))))
+    (= "bundled" (:kind w)) (:text w)
+    :else nil))
+
+(defn ^:async on-main
+  "The workspace's changes replayed on main as it is now, so a save undoes nothing merged since
+  the workspace's file was made: {:db :theirs}, a database of the result and how many changes
+  main brought. nil when the workspace is saved as it is: main holds no taxonomy yet, or
+  the workspace is a file from disk. The workspace itself is not changed."
+  [w {:keys [sha main]}]
+  (when-let [main-text (js-await (github/yaml-at github/taxonomy-repo sha))]
+    (when-let [text (js-await (start-text w main))]
+      (let [base (:db (js-await (import/import-yaml text)))]
+        (try
+          (let [goal (:db (js-await (import/import-yaml main-text)))
+                r (replay/replay! base (:conn w) goal)]
+            (if (:ok r)
+              {:db goal :theirs (:theirs r)}
+              (let [log (changelog/change-log (:clashes r) (kind-in [(:conn w) base]))]
+                (.close goal)
+                (throw (js/Error.
+                        (str "Nothing was saved. " main " has changed since this file was made, and "
+                             (if (seq log)
+                               (str "these changes of yours touch what changed there: " (.join log " "))
+                               (str "your changes no longer fit it: " (:error r)))
+                             " Open " main ", compare it with this workspace, and bring in the changes to keep."))))))
+          (finally (.close base)))))))
+
+(defn ^:async save-new!
+  "Saves the workspace on a new branch. Where that starts at main, what main brought is taken
+  into the workspace once the commit is made."
+  [w branch message]
+  (let [start (js-await (github/new-branch-start (:github w)))
+        replayed (when (:main start) (js-await (on-main w start)))
+        text (export/export-yaml (if replayed (:db replayed) (:conn w)) "sugared")
+        brought (when replayed (replay/difference (:conn w) (:db replayed)))]
+    (some-> replayed :db .close)
+    (let [r (js-await (github/commit-new! start branch text message))]
+      (when brought
+        (let [taken (replay/take-in! (:conn w) brought)]
+          (aset w "model" nil)
+          (when-not (:ok taken)
+            ;; only an edit made while the save ran can be in its way
+            (throw (js/Error. (str "The save itself was made, on " branch " in " (:repo r) ", but what you changed while it ran does not fit it. Open "
+                                   branch " to go on from there."))))))
+      (saved! w text false r)
+      (assoc r :theirs (or (:theirs replayed) 0)))))
+
 (defn ^:async open-pull!
   "Opens a pull request from the workspace's branch, with its change log since the branch
   left the taxonomy repository's default branch as the description. From then on the
@@ -310,7 +373,7 @@
                      (do
                        (.delete opening db)
                        (when-let [old (.get workspaces db)] (close-all! old))
-                       (.set workspaces db {:conn (:db result) :text text :model nil :github github
+                       (.set workspaces db {:conn (:db result) :text text :model nil :kind (.-kind (.-source req)) :github github
                                             :branch branch :baseText readable :base base
                                             :pull (when pull {:repo (:repo pull) :number (:number pull) :author (:author pull)})})
                        {:tag "Opened" :id id :problems (:problems result)
@@ -329,14 +392,14 @@
                      ;; to a branch of their own
                      _ (when (and onto (:pull w) (not= (:author (:pull w)) (github/signed-in)))
                          (throw (js/Error. (str "Only " (:author (:pull w)) ", who opened the pull request, commits to its branch here. Save to a new branch instead."))))
-                     text (export/export-yaml (:conn w) "sugared")
-                     r (js-await (github/save! {:text text
-                                                :branch (.trim (or (.-branch req) ""))
-                                                :message (.trim (.-message req))
-                                                :from (:github w)
-                                                :onto (when onto (:branch w))}))]
-                 (saved! w text onto r)
-                 (assoc r :tag "Saved" :id id))
+                     message (.trim (.-message req))
+                     r (if onto
+                         (let [text (export/export-yaml (:conn w) "sugared")
+                               r (js-await (github/commit-onto! (:branch w) (:sha (:github w)) text message))]
+                           (saved! w text true r)
+                           (assoc r :theirs 0))
+                         (js-await (save-new! w (.trim (or (.-branch req) "")) message)))]
+                 (assoc r :tag "Saved" :id id :problems (checks/run (:conn w) nil) :history (history (:conn w))))
         ;; a workspace is known by its source, which a save or a new pull request changes
         "Rename" (let [w (workspace db)]
                    (.delete workspaces db)
