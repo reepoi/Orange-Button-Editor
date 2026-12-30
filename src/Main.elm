@@ -25,6 +25,7 @@ import Json.Decode as D
 import Json.Encode as E
 import Ports
 import Random
+import Request exposing (Request)
 import Route exposing (Params, Route(..), SchemaTab(..), Source(..))
 import Search
 import Set exposing (Set)
@@ -202,6 +203,7 @@ screen or not: nothing in an answer depends on what is on screen when it comes.
 type Purpose
     = InTab String TabPurpose
     | PClose
+      -- what to say once it is done
     | PDeliver String
     | PSignIn
     | PSignOut
@@ -355,7 +357,7 @@ type Dialog
     | SaveDialog SaveForm
     | SavedDialog { db : String, repo : String, branch : String, url : String, message : String, theirs : Int }
     | PullDialog { db : String, title : String, progress : Progress }
-    | ReviewDialog { db : String, event : String, body : String, progress : Progress }
+    | ReviewDialog { db : String, review : Request.Review, body : String, progress : Progress }
     | MergeDialog { db : String, progress : Progress }
 
 
@@ -831,22 +833,22 @@ setSourceForm place f model =
 -- REQUESTS
 
 
-send : Purpose -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
-send purpose fields model =
+send : Purpose -> Request -> Model -> ( Model, Cmd Msg )
+send purpose request model =
     ( { model | nextId = model.nextId + 1, pending = Dict.insert model.nextId purpose model.pending }
-    , Ports.toBridge (E.object (( "id", E.int model.nextId ) :: fields))
+    , Ports.toBridge (Request.encode model.nextId request)
     )
 
 
 {-| A request about a tab, whose answer goes to it -}
-ask : String -> TabPurpose -> String -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
-ask db purpose tag fields =
-    send (InTab db purpose) (( "tag", E.string tag ) :: ( "db", E.string db ) :: fields)
+ask : String -> TabPurpose -> Request.TabRequest -> Model -> ( Model, Cmd Msg )
+ask db purpose request =
+    send (InTab db purpose) (Request.About db request)
 
 
 query : TabPurpose -> String -> String -> List E.Value -> Model -> ( Model, Cmd Msg )
 query purpose db sql params =
-    ask db purpose "Query" [ ( "sql", E.string sql ), ( "params", E.list identity params ) ]
+    ask db purpose (Request.Query { sql = sql, params = params })
 
 
 {-| Forgets a tab's requests for some purposes: their answers are no use any more -}
@@ -985,7 +987,7 @@ loadForks model =
         ( model, Cmd.none )
 
     else
-        send PForks [ ( "tag", E.string "Forks" ) ] model
+        send PForks Request.Forks model
 
 
 {-| A repository's branches and tags, asked for once each -}
@@ -999,7 +1001,7 @@ loadRefs owner repo model =
         ( model, Cmd.none )
 
     else
-        send (PRefs key) [ ( "tag", E.string "Refs" ), ( "owner", E.string (String.trim owner) ), ( "repo", E.string (String.trim repo) ) ] model
+        send (PRefs key) (Request.Refs { owner = String.trim owner, repo = String.trim repo }) model
 
 
 taxonomyOwnerAndName : GitHubInfo -> ( String, String )
@@ -1271,7 +1273,7 @@ was asked for it is forgotten. -}
 dropTab : String -> Model -> ( Model, Cmd Msg )
 dropTab db model =
     send PClose
-        [ ( "tag", E.string "Close" ), ( "db", E.string db ) ]
+        (Request.About db Request.Close)
         (forget db (\_ -> True) { model | tabs = Dict.remove db model.tabs })
 
 
@@ -1327,16 +1329,15 @@ dropWhileNot x xs =
 
 {-| Adds a tab for the source, or starts a failed one again, and loads its file into it. What
 is on screen stays: showing the tab is the URL's part. -}
-openTab : Source -> String -> Params -> E.Value -> Model -> ( Model, Cmd Msg )
-openTab source title params sourceValue model =
+openTab : Source -> String -> Params -> Request.File -> Model -> ( Model, Cmd Msg )
+openTab source title params file model =
     let
         db =
             Route.dbName source
     in
     ask db
         POpen
-        "Open"
-        [ ( "source", sourceValue ) ]
+        (Request.Open file)
         { model
             | tabs = Dict.insert db { source = source, title = title, params = params, file = Loading } model.tabs
             , error = Nothing
@@ -1378,7 +1379,7 @@ show route model =
                         )
 
                     _ ->
-                        openTab source (sourceTitle model.gitHub source) p (bridgeSource source) shown
+                        openTab source (sourceTitle model.gitHub source) p (Request.From source) shown
 
         _ ->
             loadPulls { model | page = Start }
@@ -1598,12 +1599,7 @@ loadExample db seed example model =
                 |> setSchema db (\s -> { s | example = { example | for = Just ( page.name, seed, example.depth ), error = Nothing } })
                 |> ask db
                     PExample
-                    "Example"
-                    [ ( "schema", E.string page.name )
-                    , ( "seed", E.int seed )
-                    , ( "depth", E.int example.depth )
-                    , ( "open", E.list (E.list E.string) example.opened )
-                    ]
+                    (Request.Example { schema = page.name, seed = seed, depth = example.depth, open = example.opened })
 
         Nothing ->
             ( model, Cmd.none )
@@ -1618,7 +1614,7 @@ loadDefinition db page model =
     model
         |> forget db ((==) PDefinition)
         |> setSchema db (\s -> { s | definition = { definition | for = Just page.name, error = Nothing } })
-        |> ask db PDefinition "Definition" [ ( "schema", E.string page.name ) ]
+        |> ask db PDefinition (Request.Definition page.name)
 
 
 {-| After a change: everything the tab shows again, in place. The list reloads as many rows as
@@ -1712,7 +1708,7 @@ known db model =
 
 requestChanges : String -> Model -> ( Model, Cmd Msg )
 requestChanges db model =
-    ask db PChanges "Changes" [] (forget db ((==) PChanges) model)
+    ask db PChanges Request.Changes (forget db ((==) PChanges) model)
 
 
 {-| Asks for the edits that would make the workspace match what it is compared with, when
@@ -1725,8 +1721,7 @@ requestCompare db model =
                 ( True, Just other ) ->
                     ask db
                         (PCompare other)
-                        "Compare"
-                        [ ( "otherDb", E.string (Route.dbName other) ), ( "source", bridgeSource other ) ]
+                        (Request.Compare other)
                         (forget db isCompare model)
 
                 _ ->
@@ -1738,7 +1733,7 @@ requestCompare db model =
 
 applyEdit : String -> After -> Edit -> Model -> ( Model, Cmd Msg )
 applyEdit db after edit =
-    ask db (PApply after) "Apply" [ ( "edit", Edit.encode edit ) ]
+    ask db (PApply after) (Request.Apply edit)
 
 
 suggest : SuggestFor -> String -> String -> Relation -> String -> String -> Model -> ( Model, Cmd Msg )
@@ -1908,23 +1903,6 @@ visibleCompletions l =
         List.filter (\( chosen, _ ) -> String.contains word (String.toLower chosen)) l.completions
 
 
-{-| A source as the bridge reads it; null for a file from disk, which cannot be read again -}
-bridgeSource : Source -> E.Value
-bridgeSource source =
-    case source of
-        Bundled ->
-            E.object [ ( "kind", E.string "bundled" ) ]
-
-        Local _ ->
-            E.null
-
-        GitHub g ->
-            E.object [ ( "kind", E.string "github" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "ref", E.string g.ref ) ]
-
-        Pull g ->
-            E.object [ ( "kind", E.string "pull" ), ( "owner", E.string g.owner ), ( "repo", E.string g.repo ), ( "number", E.int g.number ) ]
-
-
 {-| The edits the one at i needs: it, and every edit it depends on, directly or not -}
 withDependencies : List (List Int) -> Int -> List Int
 withDependencies deps i =
@@ -2017,7 +1995,7 @@ loadPulls model =
         ( model, Cmd.none )
 
     else
-        send PPulls [ ( "tag", E.string "Pulls" ) ] model
+        send PPulls Request.Pulls model
 
 
 {-| Gives a workspace a new source, which a save to a new branch or a new pull request does:
@@ -2042,7 +2020,7 @@ moveWorkspace db source model =
         )
             |> andThen (\m -> ( renameTab db to source m, Cmd.none ))
             |> andThen
-                (send (InTab to PRename) [ ( "tag", E.string "Rename" ), ( "db", E.string db ), ( "to", E.string to ) ])
+                (send (InTab to PRename) (Request.About db (Request.Rename to)))
             |> andThen
                 (\m ->
                     ( m
@@ -2105,7 +2083,7 @@ refreshPull : String -> Model -> ( Model, Cmd Msg )
 refreshPull db model =
     case workspaceIn db model |> Maybe.andThen (.saved >> .pull) of
         Just pr ->
-            send (InTab db PPull) [ ( "tag", E.string "Pull" ), ( "repo", E.string pr.repo ), ( "number", E.int pr.number ) ] model
+            send (InTab db PPull) (Request.Pull { repo = pr.repo, number = pr.number }) model
 
         Nothing ->
             ( model, Cmd.none )
@@ -2307,7 +2285,7 @@ type Msg
     | SetPullTitle String
     | CreatePull
     | RefreshPull
-    | OpenReview String
+    | OpenReview Request.Review
     | SetReviewBody String
     | SubmitReview
     | OpenMerge
@@ -2331,14 +2309,14 @@ type Msg
     | SearchFocused
     | OpenLevel
     | OpenExampleAt (List String)
-    | DeliverDefinition String
+    | DeliverDefinition Request.Delivery
     | ToggleFold Int
     | FocusSearch
     | Ignored
     | Shuffle
     | NewSeed Int
-    | Deliver String
-    | ExportYaml String
+    | Deliver Request.Delivery
+    | ExportYaml Request.Form
     | ToggleExportMenu
     | DismissError
     | ToggleEditing
@@ -2567,13 +2545,13 @@ update msg model =
                         refuse "Paste a token first." model
 
                     else
-                        sendDialog PSignIn "SignIn" [ ( "token", E.string d.token ) ] model
+                        sendDialog PSignIn (Request.SignIn d.token) model
 
                 _ ->
                     ( model, Cmd.none )
 
         SignOut ->
-            send PSignOut [ ( "tag", E.string "SignOut" ) ] (setUser Nothing model)
+            send PSignOut Request.SignOut (setUser Nothing model)
 
         OpenSave ->
             signedIn OpenSave (\m -> ( m, Task.perform SaveFormAt Time.now )) model
@@ -2630,12 +2608,17 @@ update msg model =
 
                     else
                         sendDialog (InTab d.db (PSave { onto = d.onto }))
-                            "Save"
-                            [ ( "db", E.string d.db )
-                            , ( "onto", E.bool d.onto )
-                            , ( "branch", E.string d.branch )
-                            , ( "message", E.string d.message )
-                            ]
+                            (Request.About d.db
+                                (Request.Save
+                                    (if d.onto then
+                                        Request.ItsOwn
+
+                                     else
+                                        Request.New d.branch
+                                    )
+                                    { message = d.message }
+                                )
+                            )
                             model
 
                 _ ->
@@ -2665,7 +2648,7 @@ update msg model =
                         refuse "The title cannot be empty." model
 
                     else
-                        sendDialog (InTab d.db POpenPull) "OpenPull" [ ( "db", E.string d.db ), ( "title", E.string d.title ) ] model
+                        sendDialog (InTab d.db POpenPull) (Request.About d.db (Request.OpenPull d.title)) model
 
                 _ ->
                     ( model, Cmd.none )
@@ -2673,9 +2656,9 @@ update msg model =
         RefreshPull ->
             onCurrent (\db _ _ -> refreshPull db) model
 
-        OpenReview event ->
-            signedIn (OpenReview event)
-                (onCurrent (\db _ _ m -> ( { m | dialog = Just (ReviewDialog { db = db, event = event, body = "", progress = NotSent }) }, Cmd.none )))
+        OpenReview review ->
+            signedIn (OpenReview review)
+                (onCurrent (\db _ _ m -> ( { m | dialog = Just (ReviewDialog { db = db, review = review, body = "", progress = NotSent }) }, Cmd.none )))
                 model
 
         SetReviewBody body ->
@@ -2693,11 +2676,11 @@ update msg model =
         SubmitReview ->
             case model.dialog of
                 Just (ReviewDialog d) ->
-                    if d.event == "REQUEST_CHANGES" && String.trim d.body == "" then
+                    if d.review == Request.RequestChanges && String.trim d.body == "" then
                         refuse "Say what should change." model
 
                     else
-                        pullAction d.db "Review" [ ( "event", E.string d.event ), ( "body", E.string d.body ) ] model
+                        pullAction d.db (\pull -> Request.Review pull { review = d.review, body = d.body }) model
 
                 _ ->
                     ( model, Cmd.none )
@@ -2708,7 +2691,7 @@ update msg model =
         MergePull ->
             case model.dialog of
                 Just (MergeDialog d) ->
-                    pullAction d.db "Merge" [] model
+                    pullAction d.db Request.Merge model
 
                 _ ->
                     ( model, Cmd.none )
@@ -2729,7 +2712,7 @@ update msg model =
         OpenAgain db ->
             case Dict.get db model.tabs of
                 Just tab ->
-                    openTab tab.source tab.title tab.params (bridgeSource tab.source) model
+                    openTab tab.source tab.title tab.params (Request.From tab.source) model
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -2751,7 +2734,7 @@ update msg model =
             openTab source
                 (name ++ " (local)")
                 defaultParams
-                (E.object [ ( "kind", E.string "text" ), ( "text", E.string text ) ])
+                (Request.Text text)
                 { model | nextLocal = model.nextLocal + 1 }
                 |> andThen (\m -> ( m, Nav.pushUrl m.key (tabUrl m source) ))
 
@@ -2925,10 +2908,8 @@ update msg model =
         DeliverDefinition how ->
             onCurrent
                 (\db p _ ->
-                    deliver db
-                        ("definition-" ++ how)
-                        "Definition"
-                        [ ( "schema", E.string (Maybe.withDefault "" p.selected) ), ( "deliver", E.string how ) ]
+                    send (PDeliver (delivered how ++ " the definition."))
+                        (Request.About db (Request.DeliverDefinition how (Maybe.withDefault "" p.selected)))
                 )
                 model
 
@@ -2941,14 +2922,8 @@ update msg model =
         Deliver how ->
             onCurrent
                 (\db p _ m ->
-                    deliver db
-                        how
-                        "Example"
-                        [ ( "schema", E.string (Maybe.withDefault "" p.selected) )
-                        , ( "seed", E.int p.seed )
-                        , ( "depth", E.null )
-                        , ( "deliver", E.string how )
-                        ]
+                    send (PDeliver (delivered how ++ " the whole example."))
+                        (Request.About db (Request.DeliverExample how { schema = Maybe.withDefault "" p.selected, seed = p.seed }))
                         { m | status = Just "Generating the whole example…" }
                 )
                 model
@@ -2956,21 +2931,8 @@ update msg model =
         ExportYaml form ->
             onCurrent
                 (\db _ _ m ->
-                    deliver db
-                        "export"
-                        "Export"
-                        [ ( "form", E.string form )
-                        , ( "deliver", E.string "download" )
-                        , ( "filename"
-                          , E.string
-                                (if form == "core" then
-                                    "Master-OB-OpenAPI.core.yaml"
-
-                                 else
-                                    "Master-OB-OpenAPI.yaml"
-                                )
-                          )
-                        ]
+                    send (PDeliver "Exported the taxonomy.")
+                        (Request.About db (Request.Export form))
                         { m | exportMenu = False }
                 )
                 model
@@ -3112,10 +3074,10 @@ update msg model =
                 model
 
         Undo ->
-            onCurrent (\db _ _ -> ask db (PApply AfterPlain) "Undo" []) model
+            onCurrent (\db _ _ -> ask db (PApply AfterPlain) Request.Undo) model
 
         Redo ->
-            onCurrent (\db _ _ -> ask db (PApply AfterPlain) "Redo" []) model
+            onCurrent (\db _ _ -> ask db (PApply AfterPlain) Request.Redo) model
 
         OpenPicker relation ->
             pick { relation = relation, text = "", suggestions = [], next = Nothing, error = Nothing } model
@@ -3315,12 +3277,7 @@ update msg model =
                         Just c ->
                             ask db
                                 (PApply AfterBringIn)
-                                "BringIn"
-                                [ ( "otherDb", E.string (Route.dbName c.with) )
-                                , ( "source", bridgeSource c.with )
-                                , ( "dropped", E.list E.int ws.changes.unticked )
-                                , ( "expected", E.int (List.length c.changes.edits) )
-                                ]
+                                (Request.BringIn { from = c.with, dropped = ws.changes.unticked, expected = List.length c.changes.edits })
                                 m
 
                         Nothing ->
@@ -3348,8 +3305,7 @@ update msg model =
                         ( Just indexes, Just own ) ->
                             ask db
                                 (PApply AfterRevert)
-                                "Revert"
-                                [ ( "indexes", E.list E.int indexes ), ( "expected", E.int (List.length own.edits) ) ]
+                                (Request.Revert { indexes = indexes, expected = List.length own.edits })
                                 m
 
                         _ ->
@@ -3358,7 +3314,7 @@ update msg model =
                 model
 
         CopyLog log ->
-            send (PDeliver "log") [ ( "tag", E.string "Copy" ), ( "text", E.string (changeLogMarkdown log) ) ] model
+            send (PDeliver "Copied the change log.") (Request.Copy (changeLogMarkdown log)) model
 
 
 {-| What a source form names, opened or compared with. One that is open already is shown where
@@ -3380,13 +3336,13 @@ compareWith other model =
 
 
 {-| Sends the dialog's form to GitHub, once: not again while an answer is on its way -}
-sendDialog : Purpose -> String -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
-sendDialog purpose tag fields model =
+sendDialog : Purpose -> Request -> Model -> ( Model, Cmd Msg )
+sendDialog purpose request model =
     if List.member purpose (Dict.values model.pending) then
         ( model, Cmd.none )
 
     else
-        send purpose (( "tag", E.string tag ) :: fields) { model | dialog = Maybe.map (setProgress Sending) model.dialog }
+        send purpose request { model | dialog = Maybe.map (setProgress Sending) model.dialog }
 
 
 isSave : TabPurpose -> Bool
@@ -3400,19 +3356,24 @@ isSave p =
 
 
 {-| A review or a merge of a tab's pull request -}
-pullAction : String -> String -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
-pullAction db tag fields model =
+pullAction : String -> (Request.PullNumber -> Request.TabRequest) -> Model -> ( Model, Cmd Msg )
+pullAction db request model =
     case workspaceIn db model |> Maybe.andThen (.saved >> .pull) of
         Just pr ->
-            sendDialog (InTab db PPullAction) tag (( "db", E.string db ) :: ( "repo", E.string pr.repo ) :: ( "number", E.int pr.number ) :: fields) model
+            sendDialog (InTab db PPullAction) (Request.About db (request { repo = pr.repo, number = pr.number })) model
 
         Nothing ->
             ( model, Cmd.none )
 
 
-deliver : String -> String -> String -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
-deliver db what tag fields =
-    send (PDeliver what) (( "tag", E.string tag ) :: ( "db", E.string db ) :: fields)
+delivered : Request.Delivery -> String
+delivered how =
+    case how of
+        Request.ToClipboard ->
+            "Copied"
+
+        Request.Download ->
+            "Downloaded"
 
 
 {-| Asks for the schema's example again, with a part of its state changed -}
@@ -4032,32 +3993,8 @@ answered purpose value model =
                                 ( m, Cmd.none )
                     )
 
-        PDeliver how ->
-            ( { model
-                | status =
-                    Just
-                        (case how of
-                            "definition-copy" ->
-                                "Copied the definition."
-
-                            "definition-download" ->
-                                "Downloaded the definition."
-
-                            "copy" ->
-                                "Copied the whole example."
-
-                            "download" ->
-                                "Downloaded the whole example."
-
-                            "log" ->
-                                "Copied the change log."
-
-                            _ ->
-                                "Exported the taxonomy."
-                        )
-              }
-            , Cmd.none
-            )
+        PDeliver done ->
+            ( { model | status = Just done }, Cmd.none )
 
         PSignOut ->
             ( model, Cmd.none )
@@ -4765,8 +4702,8 @@ exportButtons model =
                     , Border.shadow { offset = ( 0, 2 ), size = 0, blur = 8, color = shadow }
                     , htmlAttribute (Html.Attributes.id "export-menu")
                     ]
-                    [ choice "sugared" "Compact YAML" "The canonical form, as written to GitHub"
-                    , choice "core" "Core form YAML" "One shape per kind, as the importer reads it"
+                    [ choice Request.Compact "Compact YAML" "The canonical form, as written to GitHub"
+                    , choice Request.Core "Core form YAML" "One shape per kind, as the importer reads it"
                     ]
 
             else
@@ -4774,7 +4711,7 @@ exportButtons model =
     in
     row [ below menu ]
         [ Input.button [ paddingXY 12 6, Border.roundEach { topLeft = 4, bottomLeft = 4, topRight = 0, bottomRight = 0 }, Border.width 1, Border.color line, mouseOver [ Background.color hairline ] ]
-            { onPress = Just (ExportYaml "sugared"), label = text "Export YAML" }
+            { onPress = Just (ExportYaml Request.Compact), label = text "Export YAML" }
         , Input.button
             -- as tall as Export YAML beside it: the caret alone is shorter than a line of text
             [ height fill
@@ -5278,7 +5215,7 @@ pullBar gitHub pr =
         , el [ Font.color grey, Font.size 12, htmlAttribute (Html.Attributes.id "pull-standing") ] (text standing)
         , el [ width fill ] none
         , if pr.state == "open" && not mine then
-            row [ spacing 8 ] [ button [] (OpenReview "APPROVE") "Approve…", button [] (OpenReview "REQUEST_CHANGES") "Request changes…" ]
+            row [ spacing 8 ] [ button [] (OpenReview Request.Approve) "Approve…", button [] (OpenReview Request.RequestChanges) "Request changes…" ]
 
           else
             none
@@ -7701,7 +7638,7 @@ dialogBody gitHub tab dialog =
         ReviewDialog d ->
             let
                 approve =
-                    d.event == "APPROVE"
+                    d.review == Request.Approve
             in
             [ el [ Font.size 16, Font.semiBold ] (text (if approve then "Approve" else "Request changes"))
             , Input.multiline [ height (px 120), htmlAttribute (Html.Attributes.id "review-body"), htmlAttribute (Html.Attributes.autofocus True) ]
@@ -8167,7 +8104,7 @@ exampleView page =
     column (width fill :: spacing 12 :: restOfHeight)
         [ wrappedRow [ spacing 12 ]
             [ -- where the OpenAPI tab has it
-              button [] (Deliver "download") "Download"
+              button [] (Deliver Request.Download) "Download"
             , button [] Shuffle "Regenerate"
             , if Dict.isEmpty example.collapsed then
                 none
@@ -8181,7 +8118,7 @@ exampleView page =
                 paragraph [ Font.color red ] [ text err ]
 
             ( Nothing, Just value ) ->
-                codeBox "example" (Deliver "copy") "Copy the whole example" <|
+                codeBox "example" (Deliver Request.ToClipboard) "Copy the whole example" <|
                     column [ Font.family [ Font.monospace ], Font.size 12, spacing 2 ]
                         (jsonLines example.collapsed 0 [] Nothing ( page.name, False ) value True)
 
@@ -8197,7 +8134,7 @@ definitionView : DefinitionState -> Element Msg
 definitionView definition =
     column (width fill :: spacing 12 :: restOfHeight)
         [ row [ spacing 12, width fill ]
-            [ button [] (DeliverDefinition "download") "Download"
+            [ button [] (DeliverDefinition Request.Download) "Download"
 
             -- the gist on one line; the rest on hover
             , el
@@ -8215,7 +8152,7 @@ definitionView definition =
                 el [ Font.color grey ] (text "Resolving…")
 
             ( Nothing, lines ) ->
-                codeBox "definition" (DeliverDefinition "copy") "Copy the whole definition" <|
+                codeBox "definition" (DeliverDefinition Request.ToClipboard) "Copy the whole definition" <|
                     -- plain HTML: thousands of lines, each wrapping under its own indent
                     html
                         (Html.div

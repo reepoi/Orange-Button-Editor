@@ -1,0 +1,85 @@
+module RequestTest exposing (suite)
+
+{-| Request.encode produces exactly the shared fixtures of requests, which the bridge is sent
+(tests/fixtures/requests.json, tests/bridge.test.mjs). -}
+
+import Edit
+import Expect
+import Fixtures
+import Json.Decode as D
+import Json.Encode as E
+import Request exposing (Request(..), TabRequest(..))
+import Route
+import Same
+import Test exposing (Test, describe, test)
+
+
+expected : List ( String, Request )
+expected =
+    [ ( "sign in", SignIn "good-token" )
+    , ( "list the forks", Forks )
+    , ( "list a repository's branches and tags", Refs { owner = "bob", repo = "Taxonomy" } )
+    , ( "list the open pull requests", Pulls )
+    , ( "open the bundled file", bundled (Open (Request.From Route.Bundled)) )
+    , ( "open a file from disk", About "local-1" (Open (Request.Text "$TAXONOMY")) )
+    , ( "open a branch", About "gh:bob/Taxonomy@units" (Open (Request.From (branch "units"))) )
+    , ( "open a pull request", About "gh:bob/Taxonomy#8" (Open (Request.From (Route.Pull { owner = "bob", repo = "Taxonomy", number = 8 }))) )
+    , ( "query", bundled (Query { sql = "SELECT name FROM schema WHERE name = ? LIMIT ?", params = [ E.string "ACInput", E.int 1 ] }) )
+    , ( "make an edit", bundled (Apply (Edit.SetDescription "ACInput" "Edited.")) )
+    , ( "undo", bundled Undo )
+    , ( "redo", bundled Redo )
+    , ( "list the changes", bundled Changes )
+    , ( "take a change back", bundled (Revert { indexes = [ 0 ], expected = 1 }) )
+    , ( "edit again", bundled (Apply (Edit.SetDescription "ACInput" "Edited again.")) )
+    , ( "compare with an open file from disk", bundled (Compare (Route.Local 1)) )
+    , ( "compare with a branch that is not open", About "local-1" (Compare (branch "other")) )
+    , ( "bring in what is compared", About "local-1" (BringIn { from = Route.Bundled, dropped = [], expected = 1 }) )
+    , ( "an example", bundled (Example { schema = "Device", seed = 7, depth = 2, open = [ [ "ProdMfr" ] ] }) )
+    , ( "copy the whole example", bundled (DeliverExample Request.ToClipboard { schema = "ACInput", seed = 7 }) )
+    , ( "a definition", bundled (Definition "ACInput") )
+    , ( "download a definition", bundled (DeliverDefinition Request.Download "ACInput") )
+    , ( "export the compact form", bundled (Export Request.Compact) )
+    , ( "export the core form", bundled (Export Request.Core) )
+    , ( "copy a text", Copy "- One change" )
+    , ( "save on a new branch", bundled (Save (Request.New "mine") { message = "Describe ACInput" }) )
+    , ( "rename a tab's database", bundled (Rename "gh:bob/Taxonomy@mine") )
+    , ( "save onto its branch", About "gh:bob/Taxonomy@mine" (Save Request.ItsOwn { message = "Again" }) )
+    , ( "open a pull request from it", About "gh:bob/Taxonomy@mine" (OpenPull "Describe ACInput") )
+    , ( "a pull request as it is now", Pull eight )
+    , ( "approve", About "gh:bob/Taxonomy#8" (Review eight { review = Request.Approve, body = "" }) )
+    , ( "request changes", About "gh:bob/Taxonomy#8" (Review eight { review = Request.RequestChanges, body = "Say why." }) )
+    , ( "merge", About "gh:bob/Taxonomy#8" (Merge eight) )
+    , ( "close a tab", About "local-1" Close )
+    , ( "sign out", SignOut )
+    ]
+
+
+bundled : TabRequest -> Request
+bundled =
+    About "bundled"
+
+
+branch : String -> Route.Source
+branch ref =
+    Route.GitHub { owner = "bob", repo = "Taxonomy", ref = ref }
+
+
+eight : Request.PullNumber
+eight =
+    { repo = "bob/Taxonomy", number = 8 }
+
+
+suite : Test
+suite =
+    describe "Request.encode produces the shared fixtures"
+        [ Same.fixtures "request" Fixtures.requests (List.map (Tuple.mapSecond (Request.encode 0 >> withoutId)) expected)
+        , test "a request carries its id" (\_ -> Expect.equal (Ok 7) (D.decodeValue (D.field "id" D.int) (Request.encode 7 SignOut)))
+        ]
+
+
+withoutId : E.Value -> E.Value
+withoutId value =
+    D.decodeValue (D.keyValuePairs D.value) value
+        |> Result.withDefault []
+        |> List.filter (Tuple.first >> (/=) "id")
+        |> E.object

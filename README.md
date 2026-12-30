@@ -17,7 +17,7 @@ WebAssembly. Vite bundles them.
 npm ci && npm --prefix core ci
 npm run dev      # builds the core and the bridge, then serves the app with Vite
 npm run build    # the static site, in dist/
-npm test         # the core's tests, then the Elm tests
+npm test         # the core's tests, the bridge's, then the Elm tests
 npm run test:e2e # builds the app, then drives it in headless Chromium (Playwright)
 ```
 
@@ -27,6 +27,12 @@ order on one page. Playwright needs its Chromium once: `npx playwright install c
 Edits travel from Elm to the core as JSON. `core/test/fixtures/edits.json` holds one of
 each kind: the core tests apply them, and the Elm tests check that `Edit.encode` produces
 them exactly.
+
+Requests from Elm to the bridge work the same way: `src/Request.elm` is the only code that
+writes them, and `tests/fixtures/requests.json` holds one of each kind. The Elm tests check that
+it produces each one; `tests/bridge.test.mjs` sends each to the bridge and checks that the
+bridge reads every field sent, and no other. Add a fixture and its Elm value with each new
+request.
 
 While working on the bridge, run `npx squint watch` next to `npm run dev`.
 

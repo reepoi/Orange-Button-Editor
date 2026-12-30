@@ -398,7 +398,7 @@
                                r (js-await (github/commit-onto! (:branch w) (:sha (:github w)) text message))]
                            (saved! w text true r)
                            (assoc r :theirs 0))
-                         (js-await (save-new! w (.trim (or (.-branch req) "")) message)))]
+                         (js-await (save-new! w (.trim (.-branch req)) message)))]
                  (assoc r :tag "Saved" :id id :problems (checks/run (:conn w) nil) :history (history (:conn w))))
         ;; a workspace is known by its source, which a save or a new pull request changes
         "Rename" (let [w (workspace db)]
@@ -409,7 +409,7 @@
         "Pull" (assoc (js-await (github/pull (.-repo req) (.-number req))) :tag "Pull" :id id)
         "Pulls" {:tag "Pulls" :id id :pulls (js-await (github/pulls))}
         "Review" (let [w (workspace db)]
-                   (assoc (js-await (github/review! (.-repo req) (.-number req) (:sha (:github w)) (.-event req) (.trim (or (.-body req) ""))))
+                   (assoc (js-await (github/review! (.-repo req) (.-number req) (:sha (:github w)) (.-event req) (.trim (.-body req))))
                           :tag "Pull" :id id))
         "Merge" (let [w (workspace db)]
                   (assoc (js-await (github/merge! (.-repo req) (.-number req) (:sha (:github w)))) :tag "Pull" :id id))
@@ -432,15 +432,12 @@
                                  (changed! w (js-await (bring-in! w (.-otherDb req) (.-source req) (.-dropped req) (.-expected req))))))
         "Copy" (do (js-await (.writeText js/navigator.clipboard (.-text req)))
                    {:tag "Delivered" :id id})
-        "Export" (let [yaml (export/export-yaml (:conn (workspace db)) (or (.-form req) "sugared"))]
-                   (if (= "download" (.-deliver req))
-                     (do (download! yaml (or (.-filename req) "Master-OB-OpenAPI.yaml") "application/yaml")
-                         {:tag "Delivered" :id id})
-                     {:tag "Exported" :id id :yaml yaml}))
+        "Export" (do (download! (export/export-yaml (:conn (workspace db)) (.-form req)) (.-filename req) "application/yaml")
+                     {:tag "Delivered" :id id})
         ;; depth null is the whole example, which Copy and Download deliver here, since it
         ;; can be a few megabytes
         "Example" (let [r (example/generate-in (taxonomy-model (workspace db)) (.-schema req) (.-seed req) (.-depth req)
-                                              (or (.-open req) []))
+                                              (.-open req))
                         deliver (.-deliver req)]
                     (if deliver
                       (let [text (js/JSON.stringify (:value r) nil 2)]
