@@ -81,9 +81,9 @@ date-times.
 An enumeration constant can require something of another primitive: Unit `Digits` requires
 Value to match `^[0-9]+$`.
 
-@code src/Taxonomy.elm::enumConstsSql
+@code core/src/taxonomy/queries.cljs::queries
 
-The enumeration constants query returns each constant's constraints as a JSON array.
+The enumeration constants query, `EnumConsts`, returns each constant's constraints as a JSON array.
 
 @code src/Taxonomy.elm::EnumConstConstraint
 

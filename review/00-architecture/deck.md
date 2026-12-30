@@ -11,7 +11,7 @@ through them:
 - **The bridge** (`bridge/`, squint): owns the SQLite databases in the browser
   and answers requests from Elm.
 - **The app** (`src/`, Elm with elm-ui): views and state. It never touches
-  SQLite directly; it sends SQL and edits through two ports.
+  SQLite directly; it sends queries by name, and edits, through two ports.
 
 @code bridge/main.cljs
 
@@ -54,11 +54,10 @@ answer is dropped. That is how a slow answer never overwrites a newer view.
 
 `handle` is one `case` over the request's tag.
 
-@code bridge/bridge.cljs::select
+@code core/src/taxonomy/queries.cljs::run
 
-Queries go straight to SQLite through `select`, which refuses any statement
-SQLite does not report as read-only: the only way to change a workspace is an
-edit.
+Queries go to the core by name (`Members`, `ListPage`…), with the fields each reads: no SQL crosses the ports.
+All of them only read, so the only way to change a workspace is an edit.
 
 @code bridge/bridge.cljs::edit-result
 
@@ -94,7 +93,8 @@ rest is in modules, none of which import each other in a circle:
 
 - `Model`: the types, the messages, and the functions that read and change one
   tab's part.
-- `Answers`: what each answer from the bridge does.
+- `Answers`: what each answer from the bridge does; `Answer` reads them, and one it cannot read is an error to show.
+- `Query`: what the panels ask of the core, by name.
 - `Requests`: asking for what a page shows, and opening, moving and closing
   tabs.
 - `Dialogs`, `Fields`, `Suggest` and `GitHub`: the logic of each of those.

@@ -114,12 +114,10 @@ every field works the same way.
 
 Each change of the text asks for suggestions.
 
-@code src/Taxonomy.elm::suggestSql
+@code core/src/taxonomy/queries.cljs::queries
 
-It offers only the schemas `allowed_reference` permits for this parent and
-relation, names starting with what you type first, a page of 50 at a time. A
-page starts after the (later, name) the last one ended with, so the order
-holds across pages.
+`Suggestions` offers only the schemas `allowed_reference` permits for this parent and relation, names starting with what you type first, a page of 50 at a time.
+A page starts after the (later, name) the last one ended with, so the order holds across pages.
 
 @code src/View/Parts.elm::suggestionBox
 

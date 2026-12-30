@@ -21,13 +21,13 @@ One word: a known key before a colon, a flag, or free text.
 
 ## Filters are SQL {#sql}
 
-@code src/Search.elm::clause
+@code core/src/taxonomy/queries.cljs::clause
 
-Each filter is one condition over `schema s`. `contains:X` lists the schemas
-that refer to X. `in*:` and `contains*:` follow references all the way down
-or up with a recursive query.
+The core makes each filter one condition over `schema s`.
+`contains:X` lists the schemas that refer to X.
+`in*:` and `contains*:` follow references all the way down or up with a recursive query.
 
-@code src/Search.elm::contained
+@code core/src/taxonomy/queries.cljs::contained
 
 `in:X` lists what X refers to, its inherited members included: the
 references of every schema in X's lineage.
@@ -112,9 +112,9 @@ Never a kind of pill the box already has: with a `kind:` pill, neither `kind:`
 nor any `kind:…` is offered; with `root`, not `root`. Typing one by hand still
 works.
 
-@code src/Taxonomy.elm::namesSql
+@code core/src/taxonomy/queries.cljs::queries
 
-The names query, eight at most.
+The names query, `Names`, eight at most.
 
 ## Choosing one {#accept}
 

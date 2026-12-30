@@ -108,7 +108,7 @@ and the `problems` search filter lists them.
 
 With no schema chosen, the right panel sums up the file: its schemas by
 kind, then its problems and warnings by rule and kind. The kinds come from
-one query (`summarySql`), run whenever the overview shows and after every
+one query (`Overview`), run whenever the overview shows and after every
 edit; the problems are the ones above, matched to their schema's kind.
 
 @code src/View/Overview.elm::rulesTable
@@ -145,27 +145,28 @@ focus style, which shows on a click too.
 
 ## Search is SQL {#search-sql}
 
-@code src/Search.elm::compile
+@code src/Query.elm::Search
 
-A search is a list of filters, and each filter is one SQL condition; `compile`
-joins them with AND into a WHERE clause with parameters. Deck 09 covers the
-search box itself.
+A search is a list of filters, sent to the core with the names of the schemas that have problems or have changed, which only the app keeps.
+Deck 09 covers the search box itself.
 
-@code src/Search.elm::clause
+@code core/src/taxonomy/queries.cljs::where
+
+The core makes each filter one SQL condition, and `where` joins them with AND into a WHERE clause with parameters.
+
+@code core/src/taxonomy/queries.cljs::clause
 
 The condition for each filter.
 
-@code src/Search.elm::showsItemTypes
+@code core/src/taxonomy/queries.cljs::shows-item-types?
 
-Item types are hidden unless the search names a kind or a containment, so
-drilling into an element shows its item types.
+Item types are hidden unless the search names a kind or a containment, so drilling into an element shows its item types.
 
 ## Paging by key {#paging}
 
-@code src/Taxonomy.elm::pageSql
+@code core/src/taxonomy/queries.cljs::queries
 
-The list loads 100 rows at a time by keyset: the next rows after the last
-name loaded, which stays fast at any depth and cannot skip or repeat rows.
+`ListPage` loads the list 100 rows at a time by keyset: the next rows after the last name loaded, which stays fast at any depth and cannot skip or repeat rows.
 
 @code src/Requests.elm::loadList
 
@@ -216,10 +217,9 @@ name, for the workspace they came from.
 
 Opening asks for the members unless they are loaded.
 
-@code src/Taxonomy.elm::membersSql
+@code core/src/taxonomy/queries.cljs::queries
 
-An object's own and inherited members, through `lineage`, or an array's
-items: elements, then objects, then arrays, each by name.
+`Members`: an object's own and inherited members, through `lineage`, or an array's items: elements, then objects, then arrays, each by name.
 
 @code src/Requests.elm::reloadListMembers
 
@@ -235,13 +235,10 @@ Selecting a schema runs four queries at once: the header, its references,
 its primitives over the lineage and its enumeration constants over the lineage. Each answer
 fills its part of `detail` as it arrives.
 
-@code src/Taxonomy.elm::referencesSql
+@code core/src/taxonomy/queries.cljs::queries
 
-References, own and inherited, with where each comes from.
-
-@code src/Taxonomy.elm::primitivesSql
-
-Primitives over the lineage.
+`References` are own and inherited, with where each comes from.
+`Primitives` and `EnumConsts` are over the lineage.
 
 ## The value card {#value-card}
 
@@ -323,9 +320,9 @@ The schemas that refer to this one, as a tree you open a level at a time.
 
 Each level is one query, made when you open it.
 
-@code src/Taxonomy.elm::usersSql
+@code core/src/taxonomy/queries.cljs::queries
 
-The query.
+The query is `Users`.
 
 @code src/View/Schema.elm::usersTree
 

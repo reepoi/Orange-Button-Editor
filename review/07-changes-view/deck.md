@@ -48,14 +48,13 @@ deleted schema is not listed, since there is nothing to show).
 Changed schemas get an orange dot in the list, and the workspace's tab gets a
 dot while there are changes.
 
-@code src/Search.elm::clause.Changed
+@code src/Query.elm::encodeFilter.Changed
 
-The `changed` search filter lists them.
+The `changed` search filter lists them: the app sends the core their names.
 
-@code src/Search.elm::jsonText
+@code core/src/taxonomy/queries.cljs::clause
 
-The filter binds the names as JSON text for `json_each`, since SQLite binds
-only text, numbers and blobs.
+`Named` binds the names as JSON text for `json_each`, since SQLite binds only text, numbers and blobs.
 
 ## The view {#view}
 
