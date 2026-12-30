@@ -4,7 +4,7 @@ module RouteTest exposing (suite)
 Navigation), refs with slashes too. -}
 
 import Expect
-import Route exposing (Route(..), Source(..), Tab(..))
+import Route exposing (Route(..), SchemaTab(..), Source(..))
 import Test exposing (Test, describe, test)
 import Url
 

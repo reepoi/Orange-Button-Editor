@@ -1,4 +1,4 @@
-module Route exposing (Params, Route(..), Source(..), Tab(..), dbName, fromUrl, sourcePath, toString)
+module Route exposing (Params, Route(..), SchemaTab(..), Source(..), dbName, fromUrl, sourcePath, toString)
 
 {-| The URL holds the workspace, the search, the selected schema and the tab, so back and
 forward restore all four (design doc, Workspace UI, Navigation). The seed of the Example tab
@@ -29,7 +29,8 @@ type Source
     | Pull { owner : String, repo : String, number : Int }
 
 
-type Tab
+{-| What the right panel shows of the selected schema -}
+type SchemaTab
     = Details
     | UsedBy
     | Example
@@ -39,7 +40,7 @@ type Tab
 type alias Params =
     { q : String
     , selected : Maybe String
-    , tab : Tab
+    , tab : SchemaTab
     , seed : Int
     , changes : Bool
     , compare : Maybe Source
@@ -62,7 +63,7 @@ dbName source =
             "gh:" ++ g.owner ++ "/" ++ g.repo ++ "#" ++ String.fromInt g.number
 
 
-tabs : List ( String, Tab )
+tabs : List ( String, SchemaTab )
 tabs =
     [ ( "details", Details ), ( "used-by", UsedBy ), ( "example", Example ), ( "openapi", OpenApi ) ]
 

@@ -25,7 +25,7 @@ import Json.Decode as D
 import Json.Encode as E
 import Ports
 import Random
-import Route exposing (Params, Route(..), Source(..), Tab(..))
+import Route exposing (Params, Route(..), SchemaTab(..), Source(..))
 import Search
 import Set exposing (Set)
 import Svg
@@ -52,28 +52,82 @@ main =
 -- MODEL
 
 
-type alias Workspace =
+{-| Everything the app knows. What a tab shows and holds is in the tab, never here, so tabs
+cannot mix. -}
+type alias Model =
+    { key : Nav.Key
+    , page : Page
+
+    -- by database name, which is also the tabs' order
+    , tabs : Dict String Tab
+    , nextId : Int
+    , pending : Dict Int Purpose
+    , nextLocal : Int
+    , dialog : Maybe Dialog
+    , gitHub : GitHubInfo
+    , startForm : SourceForm
+    , editing : Bool
+    , exportMenu : Bool
+    , status : Maybe String
+    , error : Maybe String
+    }
+
+
+{-| What is on screen: the start screen, or the tab of a database -}
+type Page
+    = Start
+    | OnTab String
+
+
+{-| A tab: a taxonomy file from one source, and where the person is in it. The params are the
+URL's while the tab is on screen, and are kept while it is not, so it returns to where it
+was left (design doc, Workspaces). -}
+type alias Tab =
     { source : Source
     , title : String
+    , params : Params
+    , file : TabFile
+    }
+
+
+{-| Each tab loads its own file, so one never waits for another -}
+type TabFile
+    = Loading
+    | CouldNotOpen String
+    | Open Workspace
+
+
+{-| An open file: what is known of it as a whole, and one part for each panel -}
+type alias Workspace =
+    { saved : SavedState
+    , history : { undo : Int, redo : Int }
     , problems : Dict String (List T.Problem)
-    , undo : Int
-    , redo : Int
-    , changed : List String
-    , changeCount : Int
-    , unsaved : Int
-    , origin : Maybe { commit : String, path : String }
+    , overview : Maybe Overview
+    , list : ListPage
+
+    -- the schema the params select
+    , schema : Maybe SchemaPage
+    , changes : ChangesPage
+    }
+
+
+{-| Where the file is on GitHub: the commit it was opened from or last saved as, the branch it
+is on and the pull request it is of -}
+type alias SavedState =
+    { origin : Maybe { commit : String, path : String }
     , branch : Maybe { repo : String, branch : String }
     , pull : Maybe PullInfo
     , baseUnreadable : Bool
     }
 
 
-{-| A tab whose file is not open yet: still loading, or with why it could not be opened.
-Each tab loads its own file, so one never waits for another. -}
-type alias Opening =
-    { source : Source
-    , title : String
-    , error : Maybe String
+{-| Who is signed in, and what GitHub said about the taxonomy repository, each asked for once -}
+type alias GitHubInfo =
+    { taxonomyRepo : String
+    , user : Maybe { login : String, name : String }
+    , forks : Maybe (List Fork)
+    , refs : Dict String { branches : List String, tags : List String }
+    , pulls : Maybe (Result String (List PullSummary))
     }
 
 
@@ -134,12 +188,6 @@ type alias Changes =
     }
 
 
-{-| What a workspace is compared with (design doc, Diff): the edits that would make it match
-the other taxonomy, listed for the workspace named db -}
-type alias Compared =
-    { db : String, with : Source, changes : Changes }
-
-
 {-| The choices of the Changes view's Compare with -}
 type CompareChoice
     = CompareSource
@@ -148,15 +196,27 @@ type CompareChoice
 
 
 {-| What a pending request is for. A response whose request is no longer pending (the user
-moved on) is dropped, so a late answer never overwrites the current view.
+moved on) is dropped. A request about a tab names it, and its answer goes to that tab, on
+screen or not: nothing in an answer depends on what is on screen when it comes.
 -}
 type Purpose
-    = POpen String
+    = InTab String TabPurpose
+    | PClose
+    | PDeliver String
+    | PSignIn
+    | PSignOut
+    | PForks
+    | PRefs String
+    | PPulls
+
+
+type TabPurpose
+    = POpen
     | PListCount
     | PListPage
     | PListRefresh
-    | PListMembers String String
-    | PSummary
+    | PListMembers String
+    | POverview
     | PHeader
     | PReferences
     | PPrimitives
@@ -164,50 +224,43 @@ type Purpose
     | PUsers String
     | PExample
     | PDefinition
-    | PDeliver String
     | PApply After
     | PChanges
-    | PCompare String Source
+    | PCompare Source
     | PSuggest SuggestFor
     | PSuggestMore SuggestFor
     | PDialogUsers
-    | PClose
-    | PSignIn
-    | PSignOut
-    | PSave
-    | PForks
-    | PRefs String
-    | PRename
+    | PSave { onto : Bool }
     | POpenPull
-    | PPull String
+    | PPull
     | PPullAction
-    | PPulls
+    | PRename
 
 
-{-| What the overview counts, for the workspace db: each schema's kind by name, so the
-warnings can be told by kind too, and how many are deprecated -}
-type alias Summary =
-    { db : String
-    , kinds : Dict String String
+{-| What the overview counts: each schema's kind by name, so the warnings can be told by kind
+too, and how many are deprecated -}
+type alias Overview =
+    { kinds : Dict String String
     , deprecated : Int
     }
 
 
-summarySql : String
-summarySql =
+overviewSql : String
+overviewSql =
     "SELECT name, kind, deprecated FROM schema"
 
 
-{-| What to do once an edit is applied, or where to show why it was not -}
+{-| What to do once an edit is applied, or where to show why it was not. The ones made in a
+schema's own fields and forms name the schema, which may have been left since. -}
 type After
-    = AfterDraft String
-    | AfterNewEnumConst String
+    = AfterDraft String String
+    | AfterNewEnumConst String String
+    | AfterPicker String
+    | AfterConstraint String
     | AfterRename String
     | AfterDelete
     | AfterCreate String
-    | AfterPicker
     | AfterPlain
-    | AfterConstraint
     | AfterRevert
     | AfterBringIn
 
@@ -292,35 +345,42 @@ type alias ConstraintForm =
     }
 
 
+{-| The dialogs. One about a tab names it, and acts on that one. -}
 type Dialog
-    = RenameDialog { name : String, text : String, users : Maybe (List T.User), error : Maybe String }
-    | DeleteDialog { name : String, users : Maybe (List T.User), error : Maybe String }
-    | CloseWorkspaceDialog { db : String, title : String, changes : Int }
-    | SignInDialog { token : String, error : Maybe String, checking : Bool, andThen : Maybe Msg }
-    | SaveDialog SaveForm
-    | PullDialog { title : String, opening : Bool, error : Maybe String }
-    | ReviewDialog { event : String, body : String, sending : Bool, error : Maybe String }
-    | MergeDialog { sending : Bool, error : Maybe String }
+    = RenameDialog { db : String, name : String, kind : String, text : String, users : Maybe (List T.User), error : Maybe String }
+    | DeleteDialog { db : String, name : String, users : Maybe (List T.User), error : Maybe String }
     | NewDialog NewSchema
+    | CloseWorkspaceDialog { db : String, title : String, changes : Int }
+    | SignInDialog { token : String, progress : Progress, andThen : Maybe Msg }
+    | SaveDialog SaveForm
+    | SavedDialog { db : String, repo : String, branch : String, url : String, message : String }
+    | PullDialog { db : String, title : String, progress : Progress }
+    | ReviewDialog { db : String, event : String, body : String, progress : Progress }
+    | MergeDialog { db : String, progress : Progress }
+
+
+{-| How sending a dialog's form to GitHub is going -}
+type Progress
+    = NotSent
+    | Sending
+    | Refused String
 
 
 {-| Saving a workspace to GitHub: a commit on the branch it is on (onto), or on a new branch
 (design doc, GitHub integration, Saving). No pull request is opened; that is a step of its
 own. -}
 type alias SaveForm =
-    { onto : Bool
+    { db : String
+    , onto : Bool
     , branch : String
     , message : String
-    , saving : Bool
-    , error : Maybe String
-    , saved : Maybe { repo : String, branch : String, url : String }
+    , progress : Progress
     }
 
 
 {-| A GitHub source as the start screen and Compare with take it: owner, repository and ref,
 each with a dropdown of suggestions while it has the focus. typed is False until the person
-types, so a field shows every suggestion when it is entered, not only the one it holds.
-compare is whether it is Compare with's, which compares rather than opens. -}
+types, so a field shows every suggestion when it is entered, not only the one it holds. -}
 type alias SourceForm =
     { owner : String
     , repo : String
@@ -328,8 +388,14 @@ type alias SourceForm =
     , open : Maybe SourceField
     , typed : Bool
     , index : Int
-    , compare : Bool
     }
+
+
+{-| Which source form a message is about: the start screen's, which opens what it names, or
+Compare with's in the tab on screen, which compares with it -}
+type FormPlace
+    = StartForm
+    | CompareForm
 
 
 type SourceField
@@ -344,7 +410,8 @@ type alias Fork =
 
 
 type alias NewSchema =
-    { kind : String
+    { db : String
+    , kind : String
     , name : String
     , children : List String
     , query : String
@@ -365,31 +432,76 @@ type alias Crumb =
     }
 
 
-type alias ListState =
-    { rows : List T.ListRow
-    , count : Maybe Int
-    , loading : Bool
+{-| The left panel: the search, the rows it found, and the objects and arrays opened in them,
+by path from a row -}
+type alias ListPage =
+    { searchBox : Search.Box
+    , completions : List ( String, String )
+    , completionIndex : Int
+    , trail : List Crumb
     , compiled : Search.Compiled
-    , error : Maybe String
-    , replacing : Bool
-    }
-
-
-{-| The list's open objects and arrays, by path from a row of the list, and the members of
-those of the workspace db that have loaded. Edits reload the members of the open ones. -}
-type alias ListTree =
-    { db : String
-    , members : Dict String (List T.ListRow)
+    , rows : List T.ListRow
+    , count : Maybe Int
+    , state : ListState
     , open : Set (List String)
+    , members : Dict String (List T.ListRow)
     }
 
 
-type alias Detail =
-    { header : Maybe T.Header
-    , missing : Bool
+{-| What the rows are waiting for. Those on screen stay until the answer comes: a new search's
+first page, the next page, or the same rows again after an edit. -}
+type ListState
+    = Ready
+    | Replacing
+    | Extending
+    | Refreshing
+    | ListFailed String
+
+
+{-| The right panel's schema. Selecting another makes a new one, so no draft, form or answer
+of one schema is left for the next. -}
+type alias SchemaPage =
+    { name : String
+    , header : Header
     , references : List T.Reference
     , primitives : List T.Primitive
     , enumConsts : List T.EnumConst
+    , usedBy : UsedByState
+    , example : ExampleState
+    , definition : DefinitionState
+    , drafts : Dict String Draft
+
+    -- drafts whose edit went in, by key and text: they stay on screen until the schema has
+    -- reloaded with them, so the old value never shows in between
+    , settling : List ( String, String )
+    , picker : Maybe Picker
+    , constraintForm : Maybe ConstraintForm
+
+    -- per primitive, whether enumeration or another format was chosen while it has no constant
+    , enumerationChosen : Dict String Bool
+    }
+
+
+type Header
+    = Asking
+    | NoSuchSchema
+    | Found T.Header
+
+
+{-| The Changes view: the workspace's own changes since it was opened, and what it is compared
+with -}
+type alias ChangesPage =
+    { own : Maybe Changes
+    , changed : List String
+    , unsaved : Int
+    , error : Maybe String
+    , confirmRevert : Maybe (List Int)
+    , showEdits : Bool
+    , compared : Maybe { with : Source, changes : Changes }
+    , compareError : Maybe String
+    , unticked : List Int
+    , compareOther : Bool
+    , compareForm : SourceForm
     }
 
 
@@ -434,68 +546,6 @@ type LineLink
     | GoTo String
 
 
-type alias Model =
-    { key : Nav.Key
-    , route : Route
-    , workspaces : Dict String Workspace
-
-    -- the tabs still loading or that failed to, by database: never one that is in workspaces
-    , opening : Dict String Opening
-    , nextId : Int
-    , pending : Dict Int Purpose
-
-    -- drafts whose edit went in, by key and text: they stay on screen until the schema has
-    -- reloaded with them, so the old value never shows in between
-    , settling : List ( String, String )
-    , nextLocal : Int
-    , status : Maybe String
-    , error : Maybe String
-    , searchBox : Search.Box
-    , completions : List ( String, String )
-    , completionIndex : Int
-    , trail : List Crumb
-    , list : ListState
-    , listTree : ListTree
-    , detail : Detail
-    , summary : Maybe Summary
-    , usedBy : UsedByState
-    , example : ExampleState
-    , definition : DefinitionState
-    , editing : Bool
-    , drafts : Dict String Draft
-    , picker : Maybe Picker
-    , dialog : Maybe Dialog
-    , changes : Maybe Changes
-    , changesError : Maybe String
-    , confirmRevert : Maybe (List Int)
-    , showEdits : Bool
-    , compared : Maybe Compared
-    , compareError : Maybe String
-    , unticked : List Int
-    , compareOther : Bool
-    , compareForm : SourceForm
-    , constraintForm : Maybe ConstraintForm
-    , enumerationChosen : Dict String Bool -- per primitive of the open item type, whether enumeration or another format was chosen while it has no constant
-    , exportMenu : Bool
-    , taxonomyRepo : String
-    , gitHub : Maybe { login : String, name : String }
-    , sourceForm : SourceForm
-    , forks : Maybe (List Fork)
-    , refs : Dict String { branches : List String, tags : List String }
-    , pulls : Maybe (Result String (List PullSummary))
-    }
-
-
-emptyList : ListState
-emptyList =
-    { rows = [], count = Nothing, loading = False, compiled = { where_ = "1", params = [] }, error = Nothing, replacing = False }
-
-
-emptyDetail : Detail
-emptyDetail =
-    { header = Nothing, missing = False, references = [], primitives = [], enumConsts = [] }
-
-
 emptyUsedBy : UsedByState
 emptyUsedBy =
     { root = Nothing, users = Dict.empty, open = Set.empty }
@@ -511,78 +561,270 @@ emptyDefinition =
     { for = Nothing, lines = [], error = Nothing, unfolded = Set.empty }
 
 
-defaultParams : Params
-defaultParams =
-    { q = "", selected = Nothing, tab = Details, seed = 1, changes = False, compare = Nothing }
-
-
 taxonomyRepoOf : D.Value -> String
 taxonomyRepoOf flags =
     D.decodeValue (D.field "taxonomyRepo" D.string) flags |> Result.withDefault "reepoi/Orange-Button-Taxonomy"
 
 
+defaultParams : Params
+defaultParams =
+    { q = "", selected = Nothing, tab = Details, seed = 1, changes = False, compare = Nothing }
+
+
+emptySourceForm : String -> String -> SourceForm
+emptySourceForm taxonomyRepo ref =
+    case String.split "/" taxonomyRepo of
+        [ owner, repo ] ->
+            { owner = owner, repo = repo, ref = ref, open = Nothing, typed = False, index = 0 }
+
+        _ ->
+            { owner = "", repo = "", ref = ref, open = Nothing, typed = False, index = 0 }
+
+
+emptyList : ListPage
+emptyList =
+    { searchBox = { pills = [], input = "" }
+    , completions = []
+    , completionIndex = 0
+    , trail = []
+    , compiled = { where_ = "1", params = [] }
+    , rows = []
+    , count = Nothing
+    , state = Ready
+    , open = Set.empty
+    , members = Dict.empty
+    }
+
+
+schemaPage : String -> SchemaPage
+schemaPage name =
+    { name = name
+    , header = Asking
+    , references = []
+    , primitives = []
+    , enumConsts = []
+    , usedBy = emptyUsedBy
+    , example = emptyExample
+    , definition = emptyDefinition
+    , drafts = Dict.empty
+    , settling = []
+    , picker = Nothing
+    , constraintForm = Nothing
+    , enumerationChosen = Dict.empty
+    }
+
+
+emptyChanges : String -> ChangesPage
+emptyChanges taxonomyRepo =
+    { own = Nothing
+    , changed = []
+    , unsaved = 0
+    , error = Nothing
+    , confirmRevert = Nothing
+    , showEdits = False
+    , compared = Nothing
+    , compareError = Nothing
+    , unticked = []
+    , compareOther = False
+    , compareForm = emptySourceForm taxonomyRepo ""
+    }
+
+
 init : D.Value -> Url -> Nav.Key -> ( Model, Cmd Msg )
 init flags url key =
-    sync Nothing
+    let
+        taxonomyRepo =
+            taxonomyRepoOf flags
+    in
+    show (Route.fromUrl url)
         { key = key
-        , route = Route.fromUrl url
-        , workspaces = Dict.empty
-        , opening = Dict.empty
+        , page = Start
+        , tabs = Dict.empty
         , nextId = 1
         , pending = Dict.empty
-        , settling = []
         , nextLocal = 1
+        , dialog = Nothing
+        , gitHub =
+            { taxonomyRepo = taxonomyRepo
+
+            -- kept by the bridge across a reload
+            , user =
+                D.decodeValue (D.field "gitHub" (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string))) flags
+                    |> Result.toMaybe
+            , forks = Nothing
+            , refs = Dict.empty
+            , pulls = Nothing
+            }
+        , startForm = emptySourceForm taxonomyRepo "main"
+        , editing = False
+        , exportMenu = False
         , status = Nothing
         , error = Nothing
-        , searchBox = { pills = [], input = "" }
-        , completions = []
-        , completionIndex = 0
-        , trail = []
-        , list = emptyList
-        , listTree = { db = "", members = Dict.empty, open = Set.empty }
-        , detail = emptyDetail
-        , summary = Nothing
-        , usedBy = emptyUsedBy
-        , example = emptyExample
-        , definition = emptyDefinition
-        , editing = False
-        , drafts = Dict.empty
-        , picker = Nothing
-        , dialog = Nothing
-        , changes = Nothing
-        , changesError = Nothing
-        , confirmRevert = Nothing
-        , showEdits = False
-        , compared = Nothing
-        , compareError = Nothing
-        , unticked = []
-        , compareOther = False
-        , compareForm =
-            case String.split "/" (taxonomyRepoOf flags) of
-                [ owner, repo ] ->
-                    { owner = owner, repo = repo, ref = "", open = Nothing, typed = False, index = 0, compare = True }
-
-                _ ->
-                    { owner = "", repo = "", ref = "", open = Nothing, typed = False, index = 0, compare = True }
-        , constraintForm = Nothing
-        , enumerationChosen = Dict.empty
-        , exportMenu = False
-        , taxonomyRepo = taxonomyRepoOf flags
-        , gitHub =
-            -- kept by the bridge across a reload
-            D.decodeValue (D.field "gitHub" (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string))) flags
-                |> Result.toMaybe
-        , sourceForm =
-            case String.split "/" (taxonomyRepoOf flags) of
-                [ owner, repo ] ->
-                    { owner = owner, repo = repo, ref = "main", open = Nothing, typed = False, index = 0, compare = False }
-
-                _ ->
-                    { owner = "", repo = "", ref = "main", open = Nothing, typed = False, index = 0, compare = False }
-        , forks = Nothing
-        , refs = Dict.empty
-        , pulls = Nothing
         }
+
+
+-- TABS
+
+
+{-| The tab on screen -}
+currentTab : Model -> Maybe ( String, Tab )
+currentTab model =
+    case model.page of
+        OnTab db ->
+            Dict.get db model.tabs |> Maybe.map (Tuple.pair db)
+
+        Start ->
+            Nothing
+
+
+currentWorkspace : Model -> Maybe Workspace
+currentWorkspace model =
+    currentTab model |> Maybe.andThen (Tuple.second >> workspaceOf)
+
+
+{-| The schema on screen -}
+currentSchema : Model -> Maybe SchemaPage
+currentSchema model =
+    currentWorkspace model |> Maybe.andThen .schema
+
+
+workspaceOf : Tab -> Maybe Workspace
+workspaceOf tab =
+    case tab.file of
+        Open ws ->
+            Just ws
+
+        _ ->
+            Nothing
+
+
+workspaceIn : String -> Model -> Maybe Workspace
+workspaceIn db model =
+    Dict.get db model.tabs |> Maybe.andThen workspaceOf
+
+
+headerOf : SchemaPage -> Maybe T.Header
+headerOf page =
+    case page.header of
+        Found header ->
+            Just header
+
+        _ ->
+            Nothing
+
+
+{-| Does something with the open workspace on screen, given its database and params -}
+onCurrent : (String -> Params -> Workspace -> Model -> ( Model, Cmd Msg )) -> Model -> ( Model, Cmd Msg )
+onCurrent f model =
+    case currentTab model of
+        Just ( db, tab ) ->
+            case tab.file of
+                Open ws ->
+                    f db tab.params ws model
+
+                _ ->
+                    ( model, Cmd.none )
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| The same, with the schema shown and its header, once that has loaded -}
+onHeader : (String -> SchemaPage -> T.Header -> Model -> ( Model, Cmd Msg )) -> Model -> ( Model, Cmd Msg )
+onHeader f =
+    onCurrent
+        (\db _ ws model ->
+            case ws.schema |> Maybe.andThen (\page -> headerOf page |> Maybe.map (Tuple.pair page)) of
+                Just ( page, header ) ->
+                    f db page header model
+
+                Nothing ->
+                    ( model, Cmd.none )
+        )
+
+
+setTab : String -> (Tab -> Tab) -> Model -> Model
+setTab db f model =
+    { model | tabs = Dict.update db (Maybe.map f) model.tabs }
+
+
+setWorkspace : String -> (Workspace -> Workspace) -> Model -> Model
+setWorkspace db f =
+    setTab db
+        (\tab ->
+            case tab.file of
+                Open ws ->
+                    { tab | file = Open (f ws) }
+
+                _ ->
+                    tab
+        )
+
+
+setList : String -> (ListPage -> ListPage) -> Model -> Model
+setList db f =
+    setWorkspace db (\ws -> { ws | list = f ws.list })
+
+
+setSchema : String -> (SchemaPage -> SchemaPage) -> Model -> Model
+setSchema db f =
+    setWorkspace db (\ws -> { ws | schema = Maybe.map f ws.schema })
+
+
+setChanges : String -> (ChangesPage -> ChangesPage) -> Model -> Model
+setChanges db f =
+    setWorkspace db (\ws -> { ws | changes = f ws.changes })
+
+
+setSaved : String -> (SavedState -> SavedState) -> Model -> Model
+setSaved db f =
+    setWorkspace db (\ws -> { ws | saved = f ws.saved })
+
+
+{-| The setters for what is on screen, as a message's whole effect -}
+editList : (ListPage -> ListPage) -> Model -> ( Model, Cmd Msg )
+editList f =
+    onCurrent (\db _ _ model -> ( setList db f model, Cmd.none ))
+
+
+editSchema : (SchemaPage -> SchemaPage) -> Model -> ( Model, Cmd Msg )
+editSchema f =
+    onCurrent (\db _ _ model -> ( setSchema db f model, Cmd.none ))
+
+
+editChanges : (ChangesPage -> ChangesPage) -> Model -> ( Model, Cmd Msg )
+editChanges f =
+    onCurrent (\db _ _ model -> ( setChanges db f model, Cmd.none ))
+
+
+{-| The URL of a source's tab: where it was left, when it is open -}
+tabUrl : Model -> Source -> String
+tabUrl model source =
+    Dict.get (Route.dbName source) model.tabs
+        |> Maybe.map .params
+        |> Maybe.withDefault defaultParams
+        |> InWorkspace source
+        |> Route.toString
+
+
+sourceForm : FormPlace -> Model -> SourceForm
+sourceForm place model =
+    case ( place, currentWorkspace model ) of
+        ( CompareForm, Just ws ) ->
+            ws.changes.compareForm
+
+        _ ->
+            model.startForm
+
+
+setSourceForm : FormPlace -> SourceForm -> Model -> Model
+setSourceForm place f model =
+    case ( place, model.page ) of
+        ( CompareForm, OnTab db ) ->
+            setChanges db (\c -> { c | compareForm = f }) model
+
+        _ ->
+            { model | startForm = f }
 
 
 
@@ -596,49 +838,120 @@ send purpose fields model =
     )
 
 
-query : Purpose -> String -> String -> List E.Value -> Model -> ( Model, Cmd Msg )
+{-| A request about a tab, whose answer goes to it -}
+ask : String -> TabPurpose -> String -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
+ask db purpose tag fields =
+    send (InTab db purpose) (( "tag", E.string tag ) :: ( "db", E.string db ) :: fields)
+
+
+query : TabPurpose -> String -> String -> List E.Value -> Model -> ( Model, Cmd Msg )
 query purpose db sql params =
-    send purpose
-        [ ( "tag", E.string "Query" )
-        , ( "db", E.string db )
-        , ( "sql", E.string sql )
-        , ( "params", E.list identity params )
-        ]
+    ask db purpose "Query" [ ( "sql", E.string sql ), ( "params", E.list identity params ) ]
+
+
+{-| Forgets a tab's requests for some purposes: their answers are no use any more -}
+forget : String -> (TabPurpose -> Bool) -> Model -> Model
+forget db drop model =
+    { model
+        | pending =
+            Dict.filter
+                (\_ purpose ->
+                    case purpose of
+                        InTab d p ->
+                            not (d == db && drop p)
+
+                        _ ->
+                            True
+                )
+                model.pending
+    }
+
+
+isPending : String -> (TabPurpose -> Bool) -> Model -> Bool
+isPending db p model =
+    Dict.values model.pending
+        |> List.any
+            (\purpose ->
+                case purpose of
+                    InTab d x ->
+                        d == db && p x
+
+                    _ ->
+                        False
+            )
+
+
+{-| The four queries of the schema shown -}
+isDetail : TabPurpose -> Bool
+isDetail p =
+    List.member p [ PHeader, PReferences, PPrimitives, PEnumConsts ]
+
+
+{-| Everything asked for the schema shown, which another schema has no use for -}
+isSchema : TabPurpose -> Bool
+isSchema p =
+    case p of
+        PUsers _ ->
+            True
+
+        PSuggest ForPicker ->
+            True
+
+        PSuggestMore ForPicker ->
+            True
+
+        _ ->
+            isDetail p || List.member p [ PExample, PDefinition ]
+
+
+isSearchSuggest : TabPurpose -> Bool
+isSearchSuggest p =
+    case p of
+        PSuggest (ForSearch _) ->
+            True
+
+        _ ->
+            False
+
+
+isCompare : TabPurpose -> Bool
+isCompare p =
+    case p of
+        PCompare _ ->
+            True
+
+        _ ->
+            False
 
 
 {-| Settling drafts go once the schema has reloaded: unless typed over since -}
-settle : Model -> Model
-settle model =
-    let
-        reloading =
-            List.any (\p -> List.member p [ PHeader, PReferences, PPrimitives, PEnumConsts ]) (Dict.values model.pending)
-    in
-    if List.isEmpty model.settling || reloading then
+settle : String -> Model -> Model
+settle db model =
+    if isPending db isDetail model then
         model
 
     else
-        { model
-            | drafts =
-                List.foldl
-                    (\( key, typed ) ->
-                        Dict.update key
-                            (\d ->
-                                if Maybe.map .text d == Just typed && Maybe.andThen .error d == Nothing then
-                                    Nothing
+        setSchema db
+            (\page ->
+                { page
+                    | drafts =
+                        List.foldl
+                            (\( key, typed ) ->
+                                Dict.update key
+                                    (\d ->
+                                        if Maybe.map .text d == Just typed && Maybe.andThen .error d == Nothing then
+                                            Nothing
 
-                                else
-                                    d
+                                        else
+                                            d
+                                    )
                             )
-                    )
-                    model.drafts
-                    model.settling
-            , settling = []
-        }
-
-
-dropPending : (Purpose -> Bool) -> Model -> Model
-dropPending drop model =
-    { model | pending = Dict.filter (\_ p -> not (drop p)) model.pending }
+                            page.drafts
+                            page.settling
+                    , settling = []
+                }
+            )
+            model
 
 
 andThen : (Model -> ( Model, Cmd Msg )) -> ( Model, Cmd Msg ) -> ( Model, Cmd Msg )
@@ -649,36 +962,6 @@ andThen f ( model, cmd ) =
     in
     ( next, Cmd.batch [ cmd, cmd2 ] )
 
-
-currentDb : Model -> Maybe String
-currentDb model =
-    case model.route of
-        InWorkspace source _ ->
-            Just (Route.dbName source)
-
-        _ ->
-            Nothing
-
-
-currentParams : Model -> Maybe Params
-currentParams model =
-    case model.route of
-        InWorkspace _ p ->
-            Just p
-
-        _ ->
-            Nothing
-
-
-currentWorkspace : Model -> Maybe Workspace
-currentWorkspace model =
-    currentDb model |> Maybe.andThen (\db -> Dict.get db model.workspaces)
-
-
-{-| The tab on screen while its file is not open -}
-currentOpening : Model -> Maybe Opening
-currentOpening model =
-    currentDb model |> Maybe.andThen (\db -> Dict.get db model.opening)
 
 
 setSourceField : SourceField -> String -> SourceForm -> SourceForm
@@ -698,7 +981,7 @@ setSourceField field value f =
 first entered -}
 loadForks : Model -> ( Model, Cmd Msg )
 loadForks model =
-    if model.forks /= Nothing || List.member PForks (Dict.values model.pending) then
+    if model.gitHub.forks /= Nothing || List.member PForks (Dict.values model.pending) then
         ( model, Cmd.none )
 
     else
@@ -712,35 +995,35 @@ loadRefs owner repo model =
         key =
             String.trim owner ++ "/" ++ String.trim repo
     in
-    if String.trim owner == "" || String.trim repo == "" || Dict.member key model.refs || List.member (PRefs key) (Dict.values model.pending) then
+    if String.trim owner == "" || String.trim repo == "" || Dict.member key model.gitHub.refs || List.member (PRefs key) (Dict.values model.pending) then
         ( model, Cmd.none )
 
     else
         send (PRefs key) [ ( "tag", E.string "Refs" ), ( "owner", E.string (String.trim owner) ), ( "repo", E.string (String.trim repo) ) ] model
 
 
-taxonomyOwnerAndName : Model -> ( String, String )
-taxonomyOwnerAndName model =
-    case String.split "/" model.taxonomyRepo of
+taxonomyOwnerAndName : GitHubInfo -> ( String, String )
+taxonomyOwnerAndName gitHub =
+    case String.split "/" gitHub.taxonomyRepo of
         [ owner, repo ] ->
             ( owner, repo )
 
         _ ->
-            ( model.taxonomyRepo, "" )
+            ( gitHub.taxonomyRepo, "" )
 
 
 {-| A fork's default branch, from the list of forks; main for the taxonomy repository -}
-defaultBranchOf : Model -> String -> String -> Maybe String
-defaultBranchOf model owner repo =
+defaultBranchOf : GitHubInfo -> String -> String -> Maybe String
+defaultBranchOf gitHub owner repo =
     let
         same a b =
             String.toLower a == String.toLower b
     in
-    if same (owner ++ "/" ++ repo) model.taxonomyRepo then
-        Dict.get (owner ++ "/" ++ repo) model.refs |> Maybe.andThen (.branches >> List.head) |> Maybe.withDefault "main" |> Just
+    if same (owner ++ "/" ++ repo) gitHub.taxonomyRepo then
+        Dict.get (owner ++ "/" ++ repo) gitHub.refs |> Maybe.andThen (.branches >> List.head) |> Maybe.withDefault "main" |> Just
 
     else
-        Maybe.withDefault [] model.forks
+        Maybe.withDefault [] gitHub.forks
             |> List.filter (\fk -> same fk.owner owner && same fk.repo repo)
             |> List.head
             |> Maybe.map .defaultBranch
@@ -750,26 +1033,23 @@ defaultBranchOf model owner repo =
 owner, the person signed in and the owners of its forks; for the repository, the taxonomy
 repository or the owner's fork of it; for the ref, the repository's branches, its default
 first, then its tags. Once the person types, only the ones holding what they typed. -}
-sourceSuggestions : Model -> SourceField -> List ( String, String )
-sourceSuggestions model field =
+sourceSuggestions : GitHubInfo -> SourceForm -> SourceField -> List ( String, String )
+sourceSuggestions gitHub f field =
     let
-        f =
-            model.sourceForm
-
         ( taxoOwner, taxoName ) =
-            taxonomyOwnerAndName model
+            taxonomyOwnerAndName gitHub
 
         same a b =
             String.toLower a == String.toLower b
 
         forks =
-            Maybe.withDefault [] model.forks
+            Maybe.withDefault [] gitHub.forks
 
         all =
             case field of
                 OwnerField ->
                     ([ ( taxoOwner, "the taxonomy repository" ) ]
-                        ++ (case model.gitHub of
+                        ++ (case gitHub.user of
                                 Just user ->
                                     [ ( user.login, "you" ) ]
 
@@ -787,10 +1067,10 @@ sourceSuggestions model field =
                      else
                         []
                     )
-                        ++ (forks |> List.filter (\fk -> same fk.owner f.owner) |> List.map (\fk -> ( fk.repo, "fork of " ++ model.taxonomyRepo )))
+                        ++ (forks |> List.filter (\fk -> same fk.owner f.owner) |> List.map (\fk -> ( fk.repo, "fork of " ++ gitHub.taxonomyRepo )))
 
                 RefField ->
-                    case Dict.get (String.trim f.owner ++ "/" ++ String.trim f.repo) model.refs of
+                    case Dict.get (String.trim f.owner ++ "/" ++ String.trim f.repo) gitHub.refs of
                         Just r ->
                             List.indexedMap
                                 (\i b ->
@@ -820,14 +1100,11 @@ sourceSuggestions model field =
 
 {-| The suggestions a field's dropdown shows: none while it does not have the focus, and none
 once what was typed is the one thing it suggests -}
-shownSuggestions : Model -> SourceField -> List ( String, String )
-shownSuggestions model field =
+shownSuggestions : GitHubInfo -> SourceForm -> SourceField -> List ( String, String )
+shownSuggestions gitHub f field =
     let
-        f =
-            model.sourceForm
-
         all =
-            sourceSuggestions model field |> List.take 50
+            sourceSuggestions gitHub f field |> List.take 50
     in
     if f.open /= Just field || (f.typed && List.map Tuple.first all == [ String.trim (sourceFieldValue field f) ]) then
         []
@@ -954,26 +1231,26 @@ stamp t =
 
 
 {-| A workspace's title in its tab: main, or owner:branch for a fork (design doc, Workspaces) -}
-gitHubTitle : Model -> { owner : String, repo : String, ref : String } -> String
-gitHubTitle model g =
-    if g.owner ++ "/" ++ g.repo == model.taxonomyRepo then
+gitHubTitle : GitHubInfo -> { owner : String, repo : String, ref : String } -> String
+gitHubTitle gitHub g =
+    if g.owner ++ "/" ++ g.repo == gitHub.taxonomyRepo then
         g.ref
 
-    else if Just g.repo == List.head (List.drop 1 (String.split "/" model.taxonomyRepo)) then
+    else if Just g.repo == List.head (List.drop 1 (String.split "/" gitHub.taxonomyRepo)) then
         g.owner ++ ":" ++ g.ref
 
     else
         g.owner ++ "/" ++ g.repo ++ ":" ++ g.ref
 
 
-sourceTitle : Model -> Source -> String
-sourceTitle model source =
+sourceTitle : GitHubInfo -> Source -> String
+sourceTitle gitHub source =
     case source of
         GitHub g ->
-            gitHubTitle model g
+            gitHubTitle gitHub g
 
         Pull g ->
-            (if g.owner ++ "/" ++ g.repo == model.taxonomyRepo then
+            (if g.owner ++ "/" ++ g.repo == gitHub.taxonomyRepo then
                 ""
 
              else
@@ -989,55 +1266,42 @@ sourceTitle model source =
             ""
 
 
-{-| Every tab's source, by database and in the tabs' order: open, loading or failed -}
-tabSources : Model -> Dict String Source
-tabSources model =
-    Dict.union (Dict.map (\_ ws -> ws.source) model.workspaces) (Dict.map (\_ o -> o.source) model.opening)
-
-
-{-| Forgets a tab, here and in the bridge, which discards its file even when still loading -}
+{-| Drops a tab, here and in the bridge, which discards its file even when still loading. What
+was asked for it is forgotten. -}
 dropTab : String -> Model -> ( Model, Cmd Msg )
 dropTab db model =
     send PClose
         [ ( "tag", E.string "Close" ), ( "db", E.string db ) ]
-        (dropPending ((==) (POpen db))
-            { model | workspaces = Dict.remove db model.workspaces, opening = Dict.remove db model.opening }
-        )
+        (forget db (\_ -> True) { model | tabs = Dict.remove db model.tabs })
 
 
-{-| Closes a tab. Closing the open one goes to the tab after it,
+{-| Closes a tab. Closing the one on screen goes to the tab after it,
 or the one before when it was last, or home when it was the only one. -}
 closeWorkspace : String -> Model -> ( Model, Cmd Msg )
 closeWorkspace db model =
     let
         dbs =
-            Dict.keys (tabSources model)
-
-        others =
-            List.filter ((/=) db) dbs
-
-        after =
-            List.drop 1 (dropWhileNot db dbs) |> List.head
+            Dict.keys model.tabs
 
         next =
-            case after of
-                Just d ->
-                    Just d
+            case List.drop 1 (dropWhileNot db dbs) of
+                after :: _ ->
+                    Just after
 
-                Nothing ->
-                    List.reverse others |> List.head
+                [] ->
+                    List.filter ((/=) db) dbs |> List.reverse |> List.head
 
         ( closed, cmd ) =
             dropTab db model
     in
-    if currentDb model == Just db then
+    if model.page == OnTab db then
         ( closed
         , Cmd.batch
             [ cmd
             , Nav.pushUrl model.key
                 (next
-                    |> Maybe.andThen (\d -> Dict.get d (tabSources model))
-                    |> Maybe.map (\source -> Route.toString (InWorkspace source defaultParams))
+                    |> Maybe.andThen (\d -> Dict.get d model.tabs)
+                    |> Maybe.map (.source >> tabUrl model)
                     |> Maybe.withDefault "/"
                 )
             ]
@@ -1062,19 +1326,172 @@ dropWhileNot x xs =
 
 
 {-| Adds a tab for the source, or starts a failed one again, and loads its file into it. What
-is on screen stays: showing the tab is the route's part. -}
-openSource : Source -> String -> E.Value -> Model -> ( Model, Cmd Msg )
-openSource source title sourceValue model =
+is on screen stays: showing the tab is the URL's part. -}
+openTab : Source -> String -> Params -> E.Value -> Model -> ( Model, Cmd Msg )
+openTab source title params sourceValue model =
     let
         db =
             Route.dbName source
     in
-    send (POpen db)
-        [ ( "tag", E.string "Open" ), ( "db", E.string db ), ( "source", sourceValue ) ]
+    ask db
+        POpen
+        "Open"
+        [ ( "source", sourceValue ) ]
         { model
-            | opening = Dict.insert db { source = source, title = title, error = Nothing } model.opening
+            | tabs = Dict.insert db { source = source, title = title, params = params, file = Loading } model.tabs
             , error = Nothing
         }
+
+
+{-| Shows what a URL names. A tab already open takes the URL's params; a source without a tab
+gets one, and its file starts loading. -}
+show : Route -> Model -> ( Model, Cmd Msg )
+show route model =
+    case route of
+        InWorkspace source p ->
+            let
+                db =
+                    Route.dbName source
+
+                shown =
+                    { model | page = OnTab db }
+            in
+            if Dict.member db model.tabs then
+                goTo db p shown
+                    |> andThen
+                        (if model.page == OnTab db then
+                            \m -> ( m, Cmd.none )
+
+                         else
+                            -- what it is compared with may have changed in its own tab since
+                            requestCompare db
+                        )
+
+            else
+                case source of
+                    Local _ ->
+                        ( { model
+                            | page = Start
+                            , error = Just "That file was opened before the page reloaded, or in another browser tab. Open it again."
+                          }
+                        , Nav.replaceUrl model.key "/"
+                        )
+
+                    _ ->
+                        openTab source (sourceTitle model.gitHub source) p (bridgeSource source) shown
+
+        _ ->
+            loadPulls { model | page = Start }
+
+
+{-| Gives a tab new params and loads what they change -}
+goTo : String -> Params -> Model -> ( Model, Cmd Msg )
+goTo db p model =
+    case Dict.get db model.tabs of
+        Just tab ->
+            load db (Just tab.params) (setTab db (\t -> { t | params = p }) model)
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| Changes a tab's params: through the URL when it is on screen, which then loads what is
+needed, and at once when it is not -}
+setParamsOf : String -> Bool -> (Params -> Params) -> Model -> ( Model, Cmd Msg )
+setParamsOf db push f model =
+    case Dict.get db model.tabs of
+        Just tab ->
+            if model.page == OnTab db then
+                ( model
+                , (if push then
+                    Nav.pushUrl
+
+                   else
+                    Nav.replaceUrl
+                  )
+                    model.key
+                    (Route.toString (InWorkspace tab.source (f tab.params)))
+                )
+
+            else
+                goTo db (f tab.params) model
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| The same for the tab on screen -}
+setParams : Bool -> (Params -> Params) -> Model -> ( Model, Cmd Msg )
+setParams push f =
+    onCurrent (\db _ _ -> setParamsOf db push f)
+
+
+{-| Loads what a tab's params show, in its open file: all of it when old is Nothing, else what
+differs from the params it had. A tab whose file is not open loads it all when it is. -}
+load : String -> Maybe Params -> Model -> ( Model, Cmd Msg )
+load db old model =
+    case ( Dict.get db model.tabs |> Maybe.map .params, workspaceIn db model ) of
+        ( Just p, Just _ ) ->
+            let
+                differs part =
+                    Maybe.map part old /= Just (part p)
+
+                when condition step m =
+                    if condition then
+                        step m
+
+                    else
+                        ( m, Cmd.none )
+            in
+            -- back to a step of the trail (the back button): the trail ends before it
+            ( setList db (\l -> { l | trail = takeWhile (\c -> c.q /= p.q || c.selected /= p.selected) l.trail }) model, Cmd.none )
+                |> andThen
+                    (when (Maybe.map .q old /= Just p.q)
+                        (\m ->
+                            loadList db
+                                p.q
+                                (setList db
+                                    (\l ->
+                                        -- the box's own edits are already in the URL; others (drilling, back) refill it
+                                        if Search.toQuery l.searchBox == p.q then
+                                            l
+
+                                        else
+                                            { l | searchBox = Search.fromQuery p.q, completions = [] }
+                                    )
+                                    m
+                                )
+                        )
+                    )
+                |> andThen (when (Maybe.map .selected old /= Just p.selected) (loadDetail db p.selected))
+                |> andThen (loadTab db p)
+                |> andThen
+                    (when (p.changes && Maybe.map .changes old /= Just True)
+                        (setChanges db (\c -> { c | confirmRevert = Nothing }) >> requestChanges db)
+                    )
+                |> andThen
+                    (when (p.changes && p.compare /= Nothing && (Maybe.map .compare old /= Just p.compare || Maybe.map .changes old /= Just True))
+                        (\m ->
+                            let
+                                shows c =
+                                    Maybe.map .with c.compared == p.compare
+                            in
+                            requestCompare db
+                                (setChanges db
+                                    (\c ->
+                                        if shows c then
+                                            c
+
+                                        else
+                                            { c | unticked = [], compareError = Nothing }
+                                    )
+                                    m
+                                )
+                        )
+                    )
+
+        _ ->
+            ( model, Cmd.none )
 
 
 loadList : String -> String -> Model -> ( Model, Cmd Msg )
@@ -1082,197 +1499,179 @@ loadList db q model =
     let
         compiled =
             Search.compile (known db model) (Search.parse q)
-
-        cleared =
-            dropPending (\p -> p == PListPage || p == PListCount) model
-
-        list =
-            model.list
     in
     -- the rows and count on screen stay until the new ones arrive, so typing does not flash
-    ( { cleared | list = { list | loading = True, compiled = compiled, error = Nothing, replacing = True } }, Cmd.none )
+    ( model
+        |> forget db (\p -> List.member p [ PListPage, PListCount, PListRefresh ])
+        |> setList db (\l -> { l | compiled = compiled, state = Replacing })
+    , Cmd.none
+    )
         |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
         |> andThen (query PListPage db (T.pageSql compiled.where_ T.pageSize) (compiled.params ++ [ E.string "" ]))
 
 
 loadMore : Model -> ( Model, Cmd Msg )
-loadMore model =
-    case ( currentDb model, List.reverse model.list.rows ) of
-        ( Just db, last :: _ ) ->
-            if model.list.loading || Just (List.length model.list.rows) == model.list.count then
-                ( model, Cmd.none )
+loadMore =
+    onCurrent
+        (\db _ ws model ->
+            let
+                l =
+                    ws.list
 
-            else
-                let
-                    list =
-                        model.list
-                in
-                query PListPage db (T.pageSql list.compiled.where_ T.pageSize) (list.compiled.params ++ [ E.string last.name ])
-                    { model | list = { list | loading = True } }
+                waiting =
+                    List.member l.state [ Replacing, Extending, Refreshing ]
+            in
+            case List.reverse l.rows of
+                last :: _ ->
+                    if waiting || Just (List.length l.rows) == l.count then
+                        ( model, Cmd.none )
 
-        _ ->
-            ( model, Cmd.none )
+                    else
+                        setList db (\x -> { x | state = Extending }) model
+                            |> query PListPage db (T.pageSql l.compiled.where_ T.pageSize) (l.compiled.params ++ [ E.string last.name ])
+
+                [] ->
+                    ( model, Cmd.none )
+        )
 
 
+{-| Shows another schema, or none, on a page of its own -}
 loadDetail : String -> Maybe String -> Model -> ( Model, Cmd Msg )
 loadDetail db selected model =
-    let
-        cleared =
-            -- drafts are kept per field, not per schema: another schema's form starts clean
-            { model | detail = emptyDetail, usedBy = emptyUsedBy, example = emptyExample, definition = emptyDefinition, constraintForm = Nothing, enumerationChosen = Dict.empty, drafts = Dict.empty }
-                |> dropPending
-                    (\p ->
-                        case p of
-                            PHeader ->
-                                True
+    model
+        |> forget db isSchema
+        |> setWorkspace db (\ws -> { ws | schema = Maybe.map schemaPage selected })
+        |> queryDetail db selected
 
-                            PReferences ->
-                                True
 
-                            PPrimitives ->
-                                True
-
-                            PEnumConsts ->
-                                True
-
-                            PUsers _ ->
-                                True
-
-                            PExample ->
-                                True
-
-                            PDefinition ->
-                                True
-
-                            _ ->
-                                False
-                    )
-    in
+{-| The queries of the schema shown, or of the overview when there is none -}
+queryDetail : String -> Maybe String -> Model -> ( Model, Cmd Msg )
+queryDetail db selected model =
     case selected of
         Nothing ->
-            query PSummary db summarySql [] cleared
+            query POverview db overviewSql [] model
 
         Just name ->
-            ( cleared, Cmd.none )
-                |> andThen (query PHeader db T.headerSql [ E.string name ])
+            query PHeader db T.headerSql [ E.string name ] model
                 |> andThen (query PReferences db T.referencesSql [ E.string name ])
                 |> andThen (query PPrimitives db T.primitivesSql [ E.string name ])
                 |> andThen (query PEnumConsts db T.enumConstsSql [ E.string name ])
 
 
+{-| What the schema's tab shows, unless it is there -}
 loadTab : String -> Params -> Model -> ( Model, Cmd Msg )
 loadTab db p model =
-    case ( p.tab, p.selected ) of
-        ( Example, Just name ) ->
-            if model.example.for == Just ( name, p.seed, model.example.depth ) then
+    case ( p.tab, workspaceIn db model |> Maybe.andThen .schema ) of
+        ( Example, Just page ) ->
+            if page.example.for == Just ( page.name, p.seed, page.example.depth ) then
                 ( model, Cmd.none )
 
             else
-                loadExample db name p.seed model
+                loadExample db p.seed page.example model
 
-        ( OpenApi, Just name ) ->
-            if model.definition.for == Just name then
+        ( OpenApi, Just page ) ->
+            if page.definition.for == Just page.name then
                 ( model, Cmd.none )
 
             else
-                loadDefinition db name model
+                loadDefinition db page model
 
-        ( UsedBy, Just name ) ->
-            if model.usedBy.root == Just name then
+        ( UsedBy, Just page ) ->
+            if page.usedBy.root == Just page.name then
                 ( model, Cmd.none )
 
             else
-                query (PUsers name) db T.usersSql [ E.string name ]
-                    { model | usedBy = { emptyUsedBy | root = Just name } }
+                setSchema db (\s -> { s | usedBy = { emptyUsedBy | root = Just page.name } }) model
+                    |> query (PUsers page.name) db T.usersSql [ E.string page.name ]
 
         _ ->
             ( model, Cmd.none )
 
 
-loadExample : String -> String -> Int -> Model -> ( Model, Cmd Msg )
-loadExample db name seed model =
-    let
-        example =
-            model.example
-    in
-    send PExample
-        [ ( "tag", E.string "Example" )
-        , ( "db", E.string db )
-        , ( "schema", E.string name )
-        , ( "seed", E.int seed )
-        , ( "depth", E.int example.depth )
-        , ( "open", E.list (E.list E.string) example.opened )
-        ]
-        (dropPending ((==) PExample) { model | example = { example | for = Just ( name, seed, example.depth ), error = Nothing } })
+{-| Asks for the example the state describes: how deep, and which nodes are opened -}
+loadExample : String -> Int -> ExampleState -> Model -> ( Model, Cmd Msg )
+loadExample db seed example model =
+    case workspaceIn db model |> Maybe.andThen .schema of
+        Just page ->
+            model
+                |> forget db ((==) PExample)
+                |> setSchema db (\s -> { s | example = { example | for = Just ( page.name, seed, example.depth ), error = Nothing } })
+                |> ask db
+                    PExample
+                    "Example"
+                    [ ( "schema", E.string page.name )
+                    , ( "seed", E.int seed )
+                    , ( "depth", E.int example.depth )
+                    , ( "open", E.list (E.list E.string) example.opened )
+                    ]
+
+        Nothing ->
+            ( model, Cmd.none )
 
 
-loadDefinition : String -> String -> Model -> ( Model, Cmd Msg )
-loadDefinition db name model =
+loadDefinition : String -> SchemaPage -> Model -> ( Model, Cmd Msg )
+loadDefinition db page model =
     let
         definition =
-            model.definition
+            page.definition
     in
-    send PDefinition
-        [ ( "tag", E.string "Definition" )
-        , ( "db", E.string db )
-        , ( "schema", E.string name )
-        ]
-        (dropPending ((==) PDefinition) { model | definition = { definition | for = Just name, error = Nothing } })
+    model
+        |> forget db ((==) PDefinition)
+        |> setSchema db (\s -> { s | definition = { definition | for = Just page.name, error = Nothing } })
+        |> ask db PDefinition "Definition" [ ( "schema", E.string page.name ) ]
 
 
-{-| After a change: everything on screen again, in place. The list reloads as many rows as
+{-| After a change: everything the tab shows again, in place. The list reloads as many rows as
 it showed and the panels keep their content until the new rows arrive, so nothing jumps and
 focus stays where it was. -}
-refresh : Model -> ( Model, Cmd Msg )
-refresh model =
-    case ( currentDb model, currentParams model ) of
-        ( Just db, Just p ) ->
-            let
-                list =
-                    model.list
+refresh : String -> Model -> ( Model, Cmd Msg )
+refresh db model =
+    case Dict.get db model.tabs |> Maybe.map .params of
+        Just p ->
+            model
+                |> forget db (\x -> isDetail x || List.member x [ PExample, PDefinition ])
+                |> setSchema db
+                    (\s ->
+                        let
+                            example =
+                                s.example
 
-                compiled =
-                    Search.compile (known db model) (Search.parse p.q)
-
-                example =
-                    model.example
-
-                definition =
-                    model.definition
-
-                usedBy =
-                    model.usedBy
-
-                cleared =
-                    dropPending (\x -> List.member x [ PListPage, PListCount, PHeader, PReferences, PPrimitives, PEnumConsts, PExample, PDefinition ]) model
-            in
-            ( { cleared
-                | list = { list | compiled = compiled, loading = True, error = Nothing }
-                , example = { example | for = Nothing }
-                , definition = { definition | for = Nothing }
-                , usedBy = { usedBy | root = Nothing, users = Dict.empty, open = Set.empty }
-              }
-            , Cmd.none
-            )
-                |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
-                |> andThen (query PListRefresh db (T.pageSql compiled.where_ (max T.pageSize (List.length list.rows))) (compiled.params ++ [ E.string "" ]))
-                |> andThen
-                    (\m ->
-                        case p.selected of
-                            Just name ->
-                                ( m, Cmd.none )
-                                    |> andThen (query PHeader db T.headerSql [ E.string name ])
-                                    |> andThen (query PReferences db T.referencesSql [ E.string name ])
-                                    |> andThen (query PPrimitives db T.primitivesSql [ E.string name ])
-                                    |> andThen (query PEnumConsts db T.enumConstsSql [ E.string name ])
-
-                            Nothing ->
-                                query PSummary db summarySql [] m
+                            definition =
+                                s.definition
+                        in
+                        { s
+                            | example = { example | for = Nothing }
+                            , definition = { definition | for = Nothing }
+                            , usedBy = emptyUsedBy
+                        }
                     )
+                |> setList db (\l -> { l | compiled = Search.compile (known db model) (Search.parse p.q) })
+                |> refreshList db
+                |> andThen (queryDetail db p.selected)
                 |> andThen (loadTab db p)
+
+        Nothing ->
+            ( model, Cmd.none )
+
+
+{-| The list again after a change, as many rows as it had, and the members open in it -}
+refreshList : String -> Model -> ( Model, Cmd Msg )
+refreshList db model =
+    case workspaceIn db model of
+        Just { list } ->
+            model
+                |> forget db (\x -> List.member x [ PListPage, PListCount, PListRefresh ])
+                |> setList db (\l -> { l | state = Refreshing })
+                |> query PListCount db (T.countSql list.compiled.where_) list.compiled.params
+                |> andThen
+                    (query PListRefresh
+                        db
+                        (T.pageSql list.compiled.where_ (max T.pageSize (List.length list.rows)))
+                        (list.compiled.params ++ [ E.string "" ])
+                    )
                 |> andThen (reloadListMembers db)
 
-        _ ->
+        Nothing ->
             ( model, Cmd.none )
 
 
@@ -1280,69 +1679,55 @@ refresh model =
 ones stay on screen until they arrive -}
 reloadListMembers : String -> Model -> ( Model, Cmd Msg )
 reloadListMembers db model =
-    if model.listTree.db /= db then
-        ( model, Cmd.none )
+    workspaceIn db model
+        |> Maybe.map (.list >> .open >> Set.toList)
+        |> Maybe.withDefault []
+        |> List.filterMap (List.reverse >> List.head)
+        |> Set.fromList
+        |> Set.foldl
+            (\name -> andThen (query (PListMembers name) db T.membersSql [ E.string name ]))
+            ( forget db
+                (\x ->
+                    case x of
+                        PListMembers _ ->
+                            True
 
-    else
-        model.listTree.open
-            |> Set.toList
-            |> List.filterMap (List.reverse >> List.head)
-            |> Set.fromList
-            |> Set.foldl
-                (\name -> andThen (query (PListMembers db name) db T.membersSql [ E.string name ]))
-                ( dropPending
-                    (\x ->
-                        case x of
-                            PListMembers d _ ->
-                                d == db
-
-                            _ ->
-                                False
-                    )
-                    model
-                , Cmd.none
+                        _ ->
+                            False
                 )
+                model
+            , Cmd.none
+            )
 
 
 known : String -> Model -> Search.Known
 known db model =
-    case Dict.get db model.workspaces of
+    case workspaceIn db model of
         Just ws ->
-            { problems = Dict.keys ws.problems, changed = ws.changed }
+            { problems = Dict.keys ws.problems, changed = ws.changes.changed }
 
         Nothing ->
             { problems = [], changed = [] }
 
 
-requestChanges : Model -> ( Model, Cmd Msg )
-requestChanges model =
-    case currentDb model of
-        Just db ->
-            send PChanges [ ( "tag", E.string "Changes" ), ( "db", E.string db ) ] (dropPending ((==) PChanges) model)
-
-        Nothing ->
-            ( model, Cmd.none )
+requestChanges : String -> Model -> ( Model, Cmd Msg )
+requestChanges db model =
+    ask db PChanges "Changes" [] (forget db ((==) PChanges) model)
 
 
 {-| Asks for the edits that would make the workspace match what it is compared with, when
 the Changes view compares it with something -}
-requestCompare : Model -> ( Model, Cmd Msg )
-requestCompare model =
-    case model.route of
-        InWorkspace source p ->
+requestCompare : String -> Model -> ( Model, Cmd Msg )
+requestCompare db model =
+    case ( Dict.get db model.tabs |> Maybe.map .params, workspaceIn db model ) of
+        ( Just p, Just _ ) ->
             case ( p.changes, p.compare ) of
                 ( True, Just other ) ->
-                    let
-                        db =
-                            Route.dbName source
-                    in
-                    send (PCompare db other)
-                        [ ( "tag", E.string "Compare" )
-                        , ( "db", E.string db )
-                        , ( "otherDb", E.string (Route.dbName other) )
-                        , ( "source", bridgeSource other )
-                        ]
-                        (dropPending isCompare model)
+                    ask db
+                        (PCompare other)
+                        "Compare"
+                        [ ( "otherDb", E.string (Route.dbName other) ), ( "source", bridgeSource other ) ]
+                        (forget db isCompare model)
 
                 _ ->
                     ( model, Cmd.none )
@@ -1351,14 +1736,176 @@ requestCompare model =
             ( model, Cmd.none )
 
 
-isCompare : Purpose -> Bool
-isCompare purpose =
-    case purpose of
-        PCompare _ _ ->
-            True
+applyEdit : String -> After -> Edit -> Model -> ( Model, Cmd Msg )
+applyEdit db after edit =
+    ask db (PApply after) "Apply" [ ( "edit", Edit.encode edit ) ]
 
-        _ ->
-            False
+
+suggest : SuggestFor -> String -> String -> Relation -> String -> String -> Model -> ( Model, Cmd Msg )
+suggest for db parentKind relation self text model =
+    -- a new text: answers for the old one are no use
+    forget db (\p -> p == PSuggest for || p == PSuggestMore for) model
+        |> suggestPage (PSuggest for) db parentKind relation self text ( -1, "" )
+
+
+{-| A page of suggestions: the first (PSuggest: a new text, whose answer replaces the list), or
+the one after a cursor (PSuggestMore: appended as the list scrolls) -}
+suggestPage : TabPurpose -> String -> String -> Relation -> String -> String -> SuggestCursor -> Model -> ( Model, Cmd Msg )
+suggestPage purpose db parentKind relation self text ( later, name ) =
+    query purpose
+        db
+        T.suggestSql
+        [ Search.likePrefix text
+        , E.string parentKind
+        , E.string (Edit.relationToString relation)
+        , Search.like text
+        , E.string self
+        , Search.likePrefix text
+        , E.int later
+        , E.string name
+        ]
+
+
+{-| A page of suggestions arrived: it replaces the list, or extends it as it scrolls. A full
+page means there may be more, starting after its last row. -}
+suggestionsArrived : String -> SuggestFor -> Bool -> D.Value -> Model -> Model
+suggestionsArrived db for append value model =
+    let
+        rows =
+            rowsOf (D.map3 (\n k l -> ( n, k, l )) (D.field "name" D.string) (D.field "kind" D.string) (D.field "later" D.int)) value
+
+        found =
+            List.map (\( n, k, _ ) -> ( n, k )) rows
+
+        next =
+            if List.length rows < T.suggestPageSize then
+                Nothing
+
+            else
+                List.reverse rows |> List.head |> Maybe.map (\( n, _, l ) -> ( l, n ))
+
+        extend old new =
+            if append then
+                old ++ new
+
+            else
+                new
+    in
+    case for of
+        ForSearch prefix ->
+            -- one page, so its rows say nothing of where a next one starts
+            let
+                names =
+                    rowsOf (D.map2 (\n k -> ( prefix ++ n, kindLabel k )) (D.field "name" D.string) (D.field "kind" D.string)) value
+            in
+            setList db (\l -> { l | completions = names, completionIndex = 0 }) model
+
+        ForPicker ->
+            setSchema db (\s -> { s | picker = Maybe.map (\p -> { p | suggestions = extend p.suggestions found, next = next }) s.picker }) model
+
+        ForNew ->
+            setNew
+                (\d ->
+                    if d.db == db then
+                        { d | suggestions = extend d.suggestions (List.filter (\( n, _ ) -> not (List.member n d.children)) found), next = next }
+
+                    else
+                        d
+                )
+                model
+
+
+{-| The next page when a list of suggestions is scrolled near its end -}
+moreSuggestions : SuggestFor -> Scroll -> Model -> ( Model, Cmd Msg )
+moreSuggestions for s model =
+    if s.top + s.client < s.height - 100 then
+        ( model, Cmd.none )
+
+    else
+        case ( for, model.dialog ) of
+            ( ForPicker, _ ) ->
+                onHeader
+                    (\db page header m ->
+                        case page.picker |> Maybe.andThen (\p -> p.next |> Maybe.map (Tuple.pair p)) of
+                            Just ( picker, after ) ->
+                                setSchema db (\x -> { x | picker = Just { picker | next = Nothing } }) m
+                                    |> suggestPage (PSuggestMore for) db header.kind picker.relation header.name picker.text after
+
+                            Nothing ->
+                                ( m, Cmd.none )
+                    )
+                    model
+
+            ( ForNew, Just (NewDialog d) ) ->
+                case ( d.next, newRelation d ) of
+                    ( Just after, Just relation ) ->
+                        setNew (\x -> { x | next = Nothing }) model
+                            |> suggestPage (PSuggestMore for) d.db d.kind relation "" d.query after
+
+                    _ ->
+                        ( model, Cmd.none )
+
+            _ ->
+                ( model, Cmd.none )
+
+
+{-| The search box changed: the URL takes the query, and the word being typed gets its
+completions -}
+searchUpdated : (Search.Box -> Search.Box) -> Model -> ( Model, Cmd Msg )
+searchUpdated change =
+    onCurrent
+        (\db _ ws model ->
+            let
+                box =
+                    change ws.list.searchBox
+
+                complete completions =
+                    setList db (\l -> { l | searchBox = box, trail = [], completionIndex = 0, completions = completions })
+                        >> forget db isSearchSuggest
+            in
+            (case Search.completion (Search.currentWord box.input) of
+                Search.Offer found ->
+                    ( complete (Search.withoutPresent box.pills found) model, Cmd.none )
+
+                Search.Names prefix text ->
+                    -- the ones for the word before stay while they fit, until the answer
+                    complete ws.list.completions model
+                        |> query (PSuggest (ForSearch prefix)) db T.namesSql [ Search.like text, Search.likePrefix text ]
+
+                _ ->
+                    ( complete (blankOffer box) model, Cmd.none )
+            )
+                |> andThen (setParams False (\p -> { p | q = Search.toQuery box }))
+        )
+
+
+{-| An empty search box offers the filters, but those its pills already use -}
+blankOffer : Search.Box -> List ( String, String )
+blankOffer box =
+    if String.trim box.input == "" then
+        Search.offerable box.pills
+
+    else
+        []
+
+
+{-| The completions that still fit the word being typed: an answer for an earlier word
+shows only while it still fits, until the answer for this one arrives -}
+visibleCompletions : ListPage -> List ( String, String )
+visibleCompletions l =
+    let
+        word =
+            String.toLower (Search.currentWord l.searchBox.input)
+    in
+    if String.trim l.searchBox.input == "" then
+        -- the filters an empty box offers (blankOffer)
+        l.completions
+
+    else if word == "" then
+        []
+
+    else
+        List.filter (\( chosen, _ ) -> String.contains word (String.toLower chosen)) l.completions
 
 
 {-| A source as the bridge reads it; null for a file from disk, which cannot be read again -}
@@ -1424,187 +1971,6 @@ withDependents deps i =
     grow (Set.singleton i) |> Set.toList
 
 
-applyEdit : After -> Edit -> Model -> ( Model, Cmd Msg )
-applyEdit after edit model =
-    case currentDb model of
-        Just db ->
-            send (PApply after) [ ( "tag", E.string "Apply" ), ( "db", E.string db ), ( "edit", Edit.encode edit ) ] model
-
-        Nothing ->
-            ( model, Cmd.none )
-
-
-suggest : SuggestFor -> String -> Relation -> String -> String -> Model -> ( Model, Cmd Msg )
-suggest for parentKind relation self text model =
-    suggestPage for parentKind relation self text Nothing model
-
-
-{-| A page of suggestions: the first (a new text, whose answer replaces the list), or the
-one after a cursor (appended as the list scrolls) -}
-suggestPage : SuggestFor -> String -> Relation -> String -> String -> Maybe SuggestCursor -> Model -> ( Model, Cmd Msg )
-suggestPage for parentKind relation self text after model =
-    case currentDb model of
-        Just db ->
-            let
-                ( later, name ) =
-                    Maybe.withDefault ( -1, "" ) after
-            in
-            query
-                (if after == Nothing then
-                    PSuggest for
-
-                 else
-                    PSuggestMore for
-                )
-                db
-                T.suggestSql
-                [ Search.likePrefix text
-                , E.string parentKind
-                , E.string (Edit.relationToString relation)
-                , Search.like text
-                , E.string self
-                , Search.likePrefix text
-                , E.int later
-                , E.string name
-                ]
-                (if after == Nothing then
-                    -- a new text: answers for the old one are no use
-                    dropPending (\p -> p == PSuggest for || p == PSuggestMore for) model
-
-                 else
-                    model
-                )
-
-        Nothing ->
-            ( model, Cmd.none )
-
-
-{-| A page of suggestions arrived: it replaces the list, or extends it as it scrolls. A full
-page means there may be more, starting after its last row. -}
-suggestionsArrived : SuggestFor -> Bool -> D.Value -> Model -> ( Model, Cmd Msg )
-suggestionsArrived for append value model =
-    let
-        rows =
-            rowsOf (D.map3 (\n k l -> ( n, k, l )) (D.field "name" D.string) (D.field "kind" D.string) (D.field "later" D.int)) value
-
-        found =
-            List.map (\( n, k, _ ) -> ( n, k )) rows
-
-        next =
-            if List.length rows < T.suggestPageSize then
-                Nothing
-
-            else
-                List.reverse rows |> List.head |> Maybe.map (\( n, _, l ) -> ( l, n ))
-
-        extend old new =
-            if append then
-                old ++ new
-
-            else
-                new
-    in
-    case ( for, model.picker, model.dialog ) of
-        ( ForPicker, Just picker, _ ) ->
-            ( { model | picker = Just { picker | suggestions = extend picker.suggestions found, next = next } }, Cmd.none )
-
-        ( ForNew, _, Just (NewDialog d) ) ->
-            ( { model | dialog = Just (NewDialog { d | suggestions = extend d.suggestions (List.filter (\( n, _ ) -> not (List.member n d.children)) found), next = next }) }, Cmd.none )
-
-        _ ->
-            ( model, Cmd.none )
-
-
-{-| The next page when a list of suggestions is scrolled near its end -}
-moreSuggestions : SuggestFor -> Scroll -> Model -> ( Model, Cmd Msg )
-moreSuggestions for s model =
-    if s.top + s.client < s.height - 100 then
-        ( model, Cmd.none )
-
-    else
-        case ( for, model.picker, ( model.dialog, model.detail.header ) ) of
-            ( ForPicker, Just picker, ( _, Just header ) ) ->
-                case picker.next of
-                    Just after ->
-                        suggestPage ForPicker header.kind picker.relation header.name picker.text (Just after) { model | picker = Just { picker | next = Nothing } }
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            ( ForNew, _, ( Just (NewDialog d), _ ) ) ->
-                case ( d.next, newRelation d ) of
-                    ( Just after, Just relation ) ->
-                        suggestPage ForNew d.kind relation "" d.query (Just after) { model | dialog = Just (NewDialog { d | next = Nothing }) }
-
-                    _ ->
-                        ( model, Cmd.none )
-
-            _ ->
-                ( model, Cmd.none )
-
-
-{-| The search box changed: the URL takes the query, and the word being typed gets its
-completions -}
-searchUpdated : Search.Box -> Model -> ( Model, Cmd Msg )
-searchUpdated box model =
-    let
-        m =
-            { model | searchBox = box, trail = [], completionIndex = 0 } |> dropPending isSearchSuggest
-    in
-    setParams False (\p -> { p | q = Search.toQuery box }) m
-        |> andThen
-            (\m2 ->
-                case ( Search.completion (Search.currentWord box.input), currentDb m2 ) of
-                    ( Search.Offer found, _ ) ->
-                        ( { m2 | completions = Search.withoutPresent box.pills found }, Cmd.none )
-
-                    ( Search.Names prefix text, Just db ) ->
-                        query (PSuggest (ForSearch prefix)) db T.namesSql [ Search.like text, Search.likePrefix text ] m2
-
-                    _ ->
-                        ( { m2 | completions = blankOffer box }, Cmd.none )
-            )
-
-
-{-| An empty search box offers the filters, but those its pills already use -}
-blankOffer : Search.Box -> List ( String, String )
-blankOffer box =
-    if String.trim box.input == "" then
-        Search.offerable box.pills
-
-    else
-        []
-
-
-{-| The completions that still fit the word being typed: an answer for an earlier word
-shows only while it still fits, until the answer for this one arrives -}
-visibleCompletions : Model -> List ( String, String )
-visibleCompletions model =
-    let
-        word =
-            String.toLower (Search.currentWord model.searchBox.input)
-    in
-    if String.trim model.searchBox.input == "" then
-        -- the filters an empty box offers (blankOffer)
-        model.completions
-
-    else if word == "" then
-        []
-
-    else
-        List.filter (\( chosen, _ ) -> String.contains word (String.toLower chosen)) model.completions
-
-
-isSearchSuggest : Purpose -> Bool
-isSearchSuggest p =
-    case p of
-        PSuggest (ForSearch _) ->
-            True
-
-        _ ->
-            False
-
-
 {-| The relation new references of a kind use, when it has one choice -}
 childRelation : String -> Maybe Relation
 childRelation kind =
@@ -1643,114 +2009,11 @@ firstPrimitive d =
         Nothing
 
 
-{-| Brings the loaded data in line with the route, loading only what changed -}
-sync : Maybe Route -> Model -> ( Model, Cmd Msg )
-sync old model =
-    case model.route of
-        InWorkspace source p ->
-            let
-                db =
-                    Route.dbName source
-
-                oldP =
-                    case old of
-                        Just (InWorkspace s2 p2) ->
-                            if s2 == source then
-                                Just p2
-
-                            else
-                                Nothing
-
-                        _ ->
-                            Nothing
-            in
-            if Dict.member db model.opening then
-                -- its tab shows that it is loading, or why it could not
-                ( model, Cmd.none )
-
-            else if not (Dict.member db model.workspaces) then
-                case source of
-                    Local _ ->
-                        ( { model | error = Just "That file was opened before the page reloaded, or in another browser tab. Open it again." }
-                        , Nav.replaceUrl model.key "/"
-                        )
-
-                    _ ->
-                        openSource source (sourceTitle model source) (bridgeSource source) model
-
-            else
-                ( if oldP == Nothing then
-                    { model | trail = [] }
-
-                  else
-                    -- back to a step of the trail (the back button): the trail ends before it
-                    { model | trail = takeWhile (\c -> c.q /= p.q || c.selected /= p.selected) model.trail }
-                , Cmd.none
-                )
-                    |> andThen
-                        (\m ->
-                            if Maybe.map .q oldP /= Just p.q then
-                                loadList db
-                                    p.q
-                                    (-- the box's own edits are already in the URL; others (drilling, back) refill it
-                                     if Search.toQuery m.searchBox == p.q then
-                                        m
-
-                                     else
-                                        { m | searchBox = Search.fromQuery p.q, completions = [] }
-                                    )
-
-                            else
-                                ( m, Cmd.none )
-                        )
-                    |> andThen
-                        (\m ->
-                            if Maybe.map .selected oldP /= Just p.selected then
-                                loadDetail db p.selected m
-
-                            else
-                                ( m, Cmd.none )
-                        )
-                    |> andThen (loadTab db p)
-                    |> andThen
-                        (\m ->
-                            if p.changes && (Maybe.map .changes oldP /= Just True || m.changes == Nothing) then
-                                requestChanges { m | confirmRevert = Nothing }
-
-                            else
-                                ( m, Cmd.none )
-                        )
-                    |> andThen
-                        (\m ->
-                            let
-                                shown =
-                                    Maybe.map (\c -> ( c.db, Just c.with )) m.compared == Just ( db, p.compare )
-                            in
-                            if p.changes && p.compare /= Nothing && (Maybe.map .compare oldP /= Just p.compare || Maybe.map .changes oldP /= Just True || not shown) then
-                                requestCompare
-                                    (if shown then
-                                        m
-
-                                     else
-                                        { m | unticked = [], compareError = Nothing }
-                                    )
-
-                            else
-                                ( m, Cmd.none )
-                        )
-
-        Home ->
-            loadPulls model
-
-        _ ->
-            ( model, Cmd.none )
-
-
 {-| The taxonomy repository's open pull requests, for the start screen: asked for once a
 page load -}
 loadPulls : Model -> ( Model, Cmd Msg )
 loadPulls model =
-    if model.pulls /= Nothing || List.member PPulls (Dict.values model.pending) then
+    if model.gitHub.pulls /= Nothing || List.member PPulls (Dict.values model.pending) then
         ( model, Cmd.none )
 
     else
@@ -1758,91 +2021,255 @@ loadPulls model =
 
 
 {-| Gives a workspace a new source, which a save to a new branch or a new pull request does:
-it is known by its source, here and in the bridge, and the URL follows when it is the open
-one. A tab that already has that source is closed first. Its changes are counted
-again after, once the bridge knows it by its new name. -}
+it is known by its source, here and in the bridge, and the URL follows when it is on screen.
+What was asked for it and the dialog about it follow too. A tab that already has that source
+is closed first. Its changes are counted again. -}
 moveWorkspace : String -> Source -> Model -> ( Model, Cmd Msg )
 moveWorkspace db source model =
     let
         to =
             Route.dbName source
     in
-    case Dict.get db model.workspaces of
-        Nothing ->
+    if to == db then
+        requestChanges db model
+
+    else
+        (if Dict.member to model.tabs then
+            dropTab to model
+
+         else
             ( model, Cmd.none )
+        )
+            |> andThen (\m -> ( renameTab db to source m, Cmd.none ))
+            |> andThen
+                (send (InTab to PRename) [ ( "tag", E.string "Rename" ), ( "db", E.string db ), ( "to", E.string to ) ])
+            |> andThen
+                (\m ->
+                    ( m
+                    , if m.page == OnTab to then
+                        -- the page is the new name already, so this loads nothing
+                        Nav.replaceUrl m.key (tabUrl m source)
 
-        Just ws ->
-            if to == db then
-                requestChanges model
-
-            else
-                (if Dict.member to (tabSources model) then
-                    dropTab to model
-
-                 else
-                    ( model, Cmd.none )
+                      else
+                        Cmd.none
+                    )
                 )
-                    |> andThen
-                        (send PRename [ ( "tag", E.string "Rename" ), ( "db", E.string db ), ( "to", E.string to ) ])
-                    |> andThen
-                        (\m ->
-                            let
-                                moved =
-                                    { m
-                                        | workspaces =
-                                            Dict.insert to
-                                                { ws | source = source, title = sourceTitle m source }
-                                                (Dict.remove db m.workspaces)
-                                    }
-                            in
-                            case m.route of
-                                InWorkspace s p ->
-                                    if Route.dbName s == db then
-                                        -- the route changes at once, so answers on their way find
-                                        -- the workspace, and the URL change after reloads nothing
-                                        ( { moved | route = InWorkspace source p }
-                                        , Nav.replaceUrl m.key (Route.toString (InWorkspace source p))
-                                        )
+
+
+renameTab : String -> String -> Source -> Model -> Model
+renameTab from to source model =
+    case Dict.get from model.tabs of
+        Just tab ->
+            { model
+                | tabs = model.tabs |> Dict.remove from |> Dict.insert to { tab | source = source, title = sourceTitle model.gitHub source }
+                , pending =
+                    Dict.map
+                        (\_ purpose ->
+                            case purpose of
+                                InTab d p ->
+                                    if d == from then
+                                        InTab to p
 
                                     else
-                                        ( moved, Cmd.none )
+                                        purpose
 
                                 _ ->
-                                    ( moved, Cmd.none )
+                                    purpose
                         )
+                        model.pending
+                , page =
+                    if model.page == OnTab from then
+                        OnTab to
+
+                    else
+                        model.page
+                , dialog =
+                    Maybe.map
+                        (\d ->
+                            if dialogDb d == Just from then
+                                setDialogDb to d
+
+                            else
+                                d
+                        )
+                        model.dialog
+            }
+
+        Nothing ->
+            model
 
 
 {-| The pull request bar's facts, asked for again: after signing in, which tells whether
 one can merge, and on Refresh -}
-refreshPull : Model -> ( Model, Cmd Msg )
-refreshPull model =
-    case ( currentDb model, currentWorkspace model |> Maybe.andThen .pull ) of
-        ( Just db, Just pr ) ->
-            send (PPull db) [ ( "tag", E.string "Pull" ), ( "repo", E.string pr.repo ), ( "number", E.int pr.number ) ] model
+refreshPull : String -> Model -> ( Model, Cmd Msg )
+refreshPull db model =
+    case workspaceIn db model |> Maybe.andThen (.saved >> .pull) of
+        Just pr ->
+            send (InTab db PPull) [ ( "tag", E.string "Pull" ), ( "repo", E.string pr.repo ), ( "number", E.int pr.number ) ] model
 
-        _ ->
+        Nothing ->
             ( model, Cmd.none )
 
 
-{-| Changes the URL's parameters; the URL change then loads what is needed -}
-setParams : Bool -> (Params -> Params) -> Model -> ( Model, Cmd Msg )
-setParams push f model =
-    case model.route of
-        InWorkspace source p ->
-            ( model
-            , (if push then
-                Nav.pushUrl
 
-               else
-                Nav.replaceUrl
-              )
-                model.key
-                (Route.toString (InWorkspace source (f p)))
-            )
+-- DIALOGS
+
+
+{-| The tab a dialog is about -}
+dialogDb : Dialog -> Maybe String
+dialogDb dialog =
+    case dialog of
+        RenameDialog d ->
+            Just d.db
+
+        DeleteDialog d ->
+            Just d.db
+
+        NewDialog d ->
+            Just d.db
+
+        CloseWorkspaceDialog d ->
+            Just d.db
+
+        SignInDialog _ ->
+            Nothing
+
+        SaveDialog d ->
+            Just d.db
+
+        SavedDialog d ->
+            Just d.db
+
+        PullDialog d ->
+            Just d.db
+
+        ReviewDialog d ->
+            Just d.db
+
+        MergeDialog d ->
+            Just d.db
+
+
+setDialogDb : String -> Dialog -> Dialog
+setDialogDb db dialog =
+    case dialog of
+        RenameDialog d ->
+            RenameDialog { d | db = db }
+
+        DeleteDialog d ->
+            DeleteDialog { d | db = db }
+
+        NewDialog d ->
+            NewDialog { d | db = db }
+
+        CloseWorkspaceDialog d ->
+            CloseWorkspaceDialog { d | db = db }
+
+        SignInDialog _ ->
+            dialog
+
+        SaveDialog d ->
+            SaveDialog { d | db = db }
+
+        SavedDialog d ->
+            SavedDialog { d | db = db }
+
+        PullDialog d ->
+            PullDialog { d | db = db }
+
+        ReviewDialog d ->
+            ReviewDialog { d | db = db }
+
+        MergeDialog d ->
+            MergeDialog { d | db = db }
+
+
+{-| How sending the dialog's form is going, for the ones that send one to GitHub -}
+setProgress : Progress -> Dialog -> Dialog
+setProgress progress dialog =
+    case dialog of
+        SignInDialog d ->
+            SignInDialog { d | progress = progress }
+
+        SaveDialog d ->
+            SaveDialog { d | progress = progress }
+
+        PullDialog d ->
+            PullDialog { d | progress = progress }
+
+        ReviewDialog d ->
+            ReviewDialog { d | progress = progress }
+
+        MergeDialog d ->
+            MergeDialog { d | progress = progress }
 
         _ ->
-            ( model, Cmd.none )
+            dialog
 
+
+editDialog : (Dialog -> Dialog) -> Model -> ( Model, Cmd Msg )
+editDialog f model =
+    ( { model | dialog = Maybe.map f model.dialog }, Cmd.none )
+
+
+setNew : (NewSchema -> NewSchema) -> Model -> Model
+setNew f model =
+    case model.dialog of
+        Just (NewDialog d) ->
+            { model | dialog = Just (NewDialog (f d)) }
+
+        _ ->
+            model
+
+
+{-| A changed form's last refusal no longer holds; one being sent still is -}
+edited : Progress -> Progress
+edited progress =
+    case progress of
+        Refused _ ->
+            NotSent
+
+        _ ->
+            progress
+
+
+{-| Changes the save form, whose last refusal no longer holds -}
+editSave : (SaveForm -> SaveForm) -> Model -> ( Model, Cmd Msg )
+editSave f =
+    editDialog
+        (\dialog ->
+            case dialog of
+                SaveDialog d ->
+                    SaveDialog (f { d | progress = edited d.progress })
+
+                _ ->
+                    dialog
+        )
+
+
+refuse : String -> Model -> ( Model, Cmd Msg )
+refuse why =
+    editDialog (setProgress (Refused why))
+
+
+{-| Closes the dialog when it is about this tab: what it asked for is done -}
+closeDialogOf : String -> Model -> Model
+closeDialogOf db model =
+    if Maybe.andThen dialogDb model.dialog == Just db then
+        { model | dialog = Nothing }
+
+    else
+        model
+
+
+{-| Opens a dialog that needs GitHub, or asks to sign in first and then does what was asked -}
+signedIn : Msg -> (Model -> ( Model, Cmd Msg )) -> Model -> ( Model, Cmd Msg )
+signedIn msg go model =
+    if model.gitHub.user == Nothing then
+        ( { model | dialog = Just (SignInDialog { token = "", progress = NotSent, andThen = Just msg }) }, Cmd.none )
+
+    else
+        go model
 
 
 -- UPDATE
@@ -1859,14 +2286,13 @@ type Msg
     | OpenBundled
     | PickFile
     | CloseWorkspace String
-    | OpenAgain Source
-    | SourceInput SourceField String
-    | SourceFocus SourceField
-    | SourceBlur
-    | SourceKey SourceField String
-    | SourcePick SourceField String
-    | OpenGitHubSource
-    | InCompareForm Msg
+    | OpenAgain String
+    | SourceInput FormPlace SourceField String
+    | SourceFocus FormPlace SourceField
+    | SourceBlur FormPlace
+    | SourceKey FormPlace SourceField String
+    | SourcePick FormPlace SourceField String
+    | SourceSubmit FormPlace
     | OpenSignIn
     | SetToken String
     | SignIn
@@ -1899,7 +2325,7 @@ type Msg
     | Drill String String
     | SearchFor String
     | GoCrumb Int
-    | SetTab Tab
+    | SetTab SchemaTab
     | ToggleUsers String
     | ToggleListMembers (List String)
     | SearchFocused
@@ -1919,7 +2345,8 @@ type Msg
     | DraftChanged Field String
     | CommitDraft Field
     | RevertDraft Field
-    | ApplyEdit After Edit
+    | ApplyEdit Edit
+    | PickSchema String
     | AddFreeEnumConst String String
     | SetPrimitive Edit.Property
     | ChooseFormat String Bool (Maybe Edit.Property)
@@ -1965,7 +2392,7 @@ update msg model =
             ( model, Nav.load href )
 
         UrlChanged url ->
-            sync (Just model.route) { model | route = Route.fromUrl url }
+            show (Route.fromUrl url) model
 
         FromBridge value ->
             case D.decodeValue (D.map2 Tuple.pair (D.field "id" D.int) (D.field "tag" D.string)) value of
@@ -1973,7 +2400,6 @@ update msg model =
                     case Dict.get id model.pending of
                         Just purpose ->
                             respond purpose tag value { model | pending = Dict.remove id model.pending }
-                                |> Tuple.mapFirst settle
 
                         Nothing ->
                             ( model, Cmd.none )
@@ -1981,120 +2407,109 @@ update msg model =
                 Err _ ->
                     ( model, Cmd.none )
 
-        SourceInput field value ->
+        SourceInput place field value ->
             let
                 f =
-                    model.sourceForm
+                    sourceForm place model
             in
             case gitHubLink value of
                 Just (PullLink owner repo number) ->
                     -- a pasted link to a pull request opens it, or compares with it
-                    if f.compare then
-                        update (ChooseCompare (CompareWith (Pull { owner = owner, repo = repo, number = number }))) { model | sourceForm = { f | open = Nothing } }
-
-                    else
-                        ( { model | sourceForm = { f | open = Nothing } }
-                        , Nav.pushUrl model.key (Route.toString (InWorkspace (Pull { owner = owner, repo = repo, number = number }) defaultParams))
-                        )
+                    setSourceForm place { f | open = Nothing } model
+                        |> useSource place (Pull { owner = owner, repo = repo, number = number })
 
                 Just (RepoLink owner repo ref) ->
                     -- a pasted link fills all three
-                    ( { model
-                        | sourceForm =
-                            { f
-                                | owner = owner
-                                , repo = repo
-                                , ref = Maybe.withDefault (defaultBranchOf model owner repo |> Maybe.withDefault f.ref) ref
-                                , open = Nothing
-                                , typed = False
-                            }
-                      }
-                    , Cmd.none
-                    )
-                        |> andThen (loadRefs owner repo)
+                    setSourceForm place
+                        { f
+                            | owner = owner
+                            , repo = repo
+                            , ref = Maybe.withDefault (defaultBranchOf model.gitHub owner repo |> Maybe.withDefault f.ref) ref
+                            , open = Nothing
+                            , typed = False
+                        }
+                        model
+                        |> loadRefs owner repo
 
                 Nothing ->
-                    ( { model | sourceForm = setSourceField field value { f | open = Just field, typed = True, index = 0 } }, Cmd.none )
+                    ( setSourceForm place (setSourceField field value { f | open = Just field, typed = True, index = 0 }) model, Cmd.none )
 
-        SourceFocus field ->
+        SourceFocus place field ->
             let
                 f =
-                    model.sourceForm
+                    sourceForm place model
             in
             -- nothing is highlighted on entering, so Enter opens what the fields hold; typing or
             -- an arrow highlights a suggestion
-            ( { model | sourceForm = { f | open = Just field, typed = False, index = -1 } }, Cmd.none )
-                |> andThen
-                    (\m ->
-                        case field of
-                            RefField ->
-                                loadRefs f.owner f.repo m
+            setSourceForm place { f | open = Just field, typed = False, index = -1 } model
+                |> (case field of
+                        RefField ->
+                            loadRefs f.owner f.repo
 
-                            _ ->
-                                loadForks m
-                    )
+                        _ ->
+                            loadForks
+                   )
 
-        SourceBlur ->
+        SourceBlur place ->
             let
                 f =
-                    model.sourceForm
+                    sourceForm place model
             in
-            ( { model | sourceForm = { f | open = Nothing } }, Cmd.none )
+            ( setSourceForm place { f | open = Nothing } model, Cmd.none )
 
-        SourceKey field key ->
+        SourceKey place field key ->
             let
                 f =
-                    model.sourceForm
+                    sourceForm place model
 
                 shown =
-                    shownSuggestions model field
+                    shownSuggestions model.gitHub f field
 
                 n =
                     List.length shown
             in
             case key of
                 "ArrowDown" ->
-                    ( { model | sourceForm = { f | open = Just field, index = modBy (max 1 n) (f.index + 1) } }, Cmd.none )
+                    ( setSourceForm place { f | open = Just field, index = modBy (max 1 n) (f.index + 1) } model, Cmd.none )
 
                 "ArrowUp" ->
-                    ( { model
-                        | sourceForm =
-                            { f
-                                | open = Just field
-                                , index =
-                                    if f.index <= 0 then
-                                        n - 1
+                    ( setSourceForm place
+                        { f
+                            | open = Just field
+                            , index =
+                                if f.index <= 0 then
+                                    n - 1
 
-                                    else
-                                        f.index - 1
-                            }
-                      }
+                                else
+                                    f.index - 1
+                        }
+                        model
                     , Cmd.none
                     )
 
                 "Escape" ->
-                    ( { model | sourceForm = { f | open = Nothing } }, Cmd.none )
+                    ( setSourceForm place { f | open = Nothing } model, Cmd.none )
 
                 "Enter" ->
                     case ( f.index >= 0, List.drop f.index shown |> List.head ) of
                         ( True, Just ( value, _ ) ) ->
-                            update (SourcePick field value) model
+                            update (SourcePick place field value) model
 
                         _ ->
-                            update OpenGitHubSource model
+                            update (SourceSubmit place) model
 
                 _ ->
                     ( model, Cmd.none )
 
-        SourcePick field value ->
+        SourcePick place field value ->
             let
                 f =
-                    { model | sourceForm = setSourceField field value model.sourceForm }.sourceForm
+                    setSourceField field value (sourceForm place model)
 
                 -- an owner with one repository, such as a fork, fills it in, and a repository
                 -- its default branch
                 withRepo =
-                    case ( field, sourceSuggestions { model | sourceForm = { f | typed = False } } RepoField ) of
+                    case ( field, sourceSuggestions model.gitHub { f | typed = False } RepoField ) of
                         ( OwnerField, [ ( repo, _ ) ] ) ->
                             { f | repo = repo }
 
@@ -2106,249 +2521,221 @@ update msg model =
                         withRepo
 
                     else
-                        { withRepo | ref = defaultBranchOf model withRepo.owner withRepo.repo |> Maybe.withDefault withRepo.ref }
+                        { withRepo | ref = defaultBranchOf model.gitHub withRepo.owner withRepo.repo |> Maybe.withDefault withRepo.ref }
             in
-            ( { model | sourceForm = { withRef | open = Nothing, typed = False, index = 0 } }, Cmd.none )
-                |> andThen (loadRefs withRef.owner withRef.repo)
+            setSourceForm place { withRef | open = Nothing, typed = False, index = 0 } model
+                |> loadRefs withRef.owner withRef.repo
 
-        OpenGitHubSource ->
+        SourceSubmit place ->
             let
                 f =
-                    model.sourceForm
+                    sourceForm place model
 
                 g =
                     { owner = String.trim f.owner, repo = String.trim f.repo, ref = String.trim f.ref }
             in
-            if f.compare then
-                if g.owner == "" || g.repo == "" || g.ref == "" then
-                    ( { model | compareError = Just "Fill in the owner, the repository and the ref to compare with." }, Cmd.none )
+            if g.owner == "" || g.repo == "" || g.ref == "" then
+                case place of
+                    CompareForm ->
+                        editChanges (\c -> { c | compareError = Just "Fill in the owner, the repository and the ref to compare with." }) model
 
-                else
-                    update (ChooseCompare (CompareWith (GitHub g))) { model | sourceForm = { f | open = Nothing } }
-
-            else if g.owner == "" || g.repo == "" || g.ref == "" then
-                ( { model | error = Just "Fill in the owner, the repository and the ref to open from GitHub." }, Cmd.none )
+                    StartForm ->
+                        ( { model | error = Just "Fill in the owner, the repository and the ref to open from GitHub." }, Cmd.none )
 
             else
-                ( { model | sourceForm = { f | open = Nothing }, error = Nothing }
-                , Nav.pushUrl model.key (Route.toString (InWorkspace (GitHub g) defaultParams))
-                )
-
-        InCompareForm inner ->
-            -- Compare with's fields work as the start screen's: its form stands in for the
-            -- start screen's while the message is handled
-            let
-                swap m =
-                    { m | sourceForm = m.compareForm, compareForm = m.sourceForm }
-            in
-            update inner (swap model) |> Tuple.mapFirst swap
+                setSourceForm place { f | open = Nothing } model |> useSource place (GitHub g)
 
         OpenSignIn ->
-            ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Nothing }) }, Cmd.none )
+            ( { model | dialog = Just (SignInDialog { token = "", progress = NotSent, andThen = Nothing }) }, Cmd.none )
 
         SetToken token ->
-            case model.dialog of
-                Just (SignInDialog d) ->
-                    ( { model | dialog = Just (SignInDialog { d | token = token, error = Nothing }) }, Cmd.none )
+            editDialog
+                (\dialog ->
+                    case dialog of
+                        SignInDialog d ->
+                            SignInDialog { d | token = token, progress = edited d.progress }
 
-                _ ->
-                    ( model, Cmd.none )
+                        _ ->
+                            dialog
+                )
+                model
 
         SignIn ->
             case model.dialog of
                 Just (SignInDialog d) ->
                     if String.trim d.token == "" then
-                        ( { model | dialog = Just (SignInDialog { d | error = Just "Paste a token first." }) }, Cmd.none )
+                        refuse "Paste a token first." model
 
                     else
-                        send PSignIn
-                            [ ( "tag", E.string "SignIn" ), ( "token", E.string d.token ) ]
-                            { model | dialog = Just (SignInDialog { d | checking = True, error = Nothing }) }
+                        sendDialog PSignIn "SignIn" [ ( "token", E.string d.token ) ] model
 
                 _ ->
                     ( model, Cmd.none )
 
         SignOut ->
-            send PSignOut [ ( "tag", E.string "SignOut" ) ] { model | gitHub = Nothing }
+            send PSignOut [ ( "tag", E.string "SignOut" ) ] (setUser Nothing model)
 
         OpenSave ->
-            if model.gitHub == Nothing then
-                ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Just OpenSave }) }, Cmd.none )
-
-            else
-                ( model, Task.perform SaveFormAt Time.now )
+            signedIn OpenSave (\m -> ( m, Task.perform SaveFormAt Time.now )) model
 
         SaveFormAt now ->
-            ( { model
-                | dialog =
-                    Just
-                        (SaveDialog
-                            { onto = (currentWorkspace model |> Maybe.andThen (commitsOnto model)) /= Nothing
-                            , branch = "taxonomy-edits-" ++ stamp now
-                            , message =
-                                case Maybe.map .log model.changes of
-                                    Just [ only ] ->
-                                        only
+            onCurrent
+                (\db _ ws m ->
+                    ( { m
+                        | dialog =
+                            Just
+                                (SaveDialog
+                                    { db = db
+                                    , onto = commitsOnto m.gitHub ws.saved /= Nothing
+                                    , branch = "taxonomy-edits-" ++ stamp now
+                                    , message =
+                                        case Maybe.map .log ws.changes.own of
+                                            Just [ only ] ->
+                                                only
 
-                                    _ ->
-                                        "Update the taxonomy"
-                            , saving = False
-                            , error = Nothing
-                            , saved = Nothing
-                            }
-                        )
-              }
-            , Cmd.none
-            )
+                                            _ ->
+                                                "Update the taxonomy"
+                                    , progress =
+                                        -- one whose dialog was closed is still running
+                                        if isPending db isSave m then
+                                            Sending
+
+                                        else
+                                            NotSent
+                                    }
+                                )
+                      }
+                    , Cmd.none
+                    )
+                )
+                model
 
         SetSaveOnto onto ->
+            editSave (\d -> { d | onto = onto }) model
+
+        SetSaveBranch branch ->
+            editSave (\d -> { d | branch = branch }) model
+
+        SetSaveMessage message ->
+            editSave (\d -> { d | message = message }) model
+
+        SaveToGitHub ->
             case model.dialog of
                 Just (SaveDialog d) ->
-                    ( { model | dialog = Just (SaveDialog { d | onto = onto, error = Nothing }) }, Cmd.none )
+                    if (not d.onto && String.trim d.branch == "") || String.trim d.message == "" then
+                        refuse "The branch and the commit message cannot be empty." model
+
+                    else if isPending d.db isSave model then
+                        ( model, Cmd.none )
+
+                    else
+                        sendDialog (InTab d.db (PSave { onto = d.onto }))
+                            "Save"
+                            [ ( "db", E.string d.db )
+                            , ( "onto", E.bool d.onto )
+                            , ( "branch", E.string d.branch )
+                            , ( "message", E.string d.message )
+                            ]
+                            model
 
                 _ ->
                     ( model, Cmd.none )
 
         OpenPullDialog title ->
-            if model.gitHub == Nothing then
-                ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Just (OpenPullDialog title) }) }, Cmd.none )
-
-            else
-                ( { model | dialog = Just (PullDialog { title = title, opening = False, error = Nothing }) }, Cmd.none )
+            signedIn (OpenPullDialog title)
+                (onCurrent (\db _ _ m -> ( { m | dialog = Just (PullDialog { db = db, title = title, progress = NotSent }) }, Cmd.none )))
+                model
 
         SetPullTitle title ->
-            case model.dialog of
-                Just (PullDialog d) ->
-                    ( { model | dialog = Just (PullDialog { d | title = title, error = Nothing }) }, Cmd.none )
+            editDialog
+                (\dialog ->
+                    case dialog of
+                        PullDialog d ->
+                            PullDialog { d | title = title, progress = edited d.progress }
 
-                _ ->
-                    ( model, Cmd.none )
+                        _ ->
+                            dialog
+                )
+                model
 
         CreatePull ->
-            case ( model.dialog, currentDb model ) of
-                ( Just (PullDialog d), Just db ) ->
+            case model.dialog of
+                Just (PullDialog d) ->
                     if String.trim d.title == "" then
-                        ( { model | dialog = Just (PullDialog { d | error = Just "The title cannot be empty." }) }, Cmd.none )
-
-                    else if d.opening then
-                        ( model, Cmd.none )
+                        refuse "The title cannot be empty." model
 
                     else
-                        send POpenPull
-                            [ ( "tag", E.string "OpenPull" ), ( "db", E.string db ), ( "title", E.string d.title ) ]
-                            { model | dialog = Just (PullDialog { d | opening = True, error = Nothing }) }
+                        sendDialog (InTab d.db POpenPull) "OpenPull" [ ( "db", E.string d.db ), ( "title", E.string d.title ) ] model
 
                 _ ->
                     ( model, Cmd.none )
 
         RefreshPull ->
-            refreshPull model
+            onCurrent (\db _ _ -> refreshPull db) model
 
         OpenReview event ->
-            if model.gitHub == Nothing then
-                ( { model | dialog = Just (SignInDialog { token = "", error = Nothing, checking = False, andThen = Just (OpenReview event) }) }, Cmd.none )
-
-            else
-                ( { model | dialog = Just (ReviewDialog { event = event, body = "", sending = False, error = Nothing }) }, Cmd.none )
+            signedIn (OpenReview event)
+                (onCurrent (\db _ _ m -> ( { m | dialog = Just (ReviewDialog { db = db, event = event, body = "", progress = NotSent }) }, Cmd.none )))
+                model
 
         SetReviewBody body ->
-            case model.dialog of
-                Just (ReviewDialog d) ->
-                    ( { model | dialog = Just (ReviewDialog { d | body = body, error = Nothing }) }, Cmd.none )
+            editDialog
+                (\dialog ->
+                    case dialog of
+                        ReviewDialog d ->
+                            ReviewDialog { d | body = body, progress = edited d.progress }
 
-                _ ->
-                    ( model, Cmd.none )
+                        _ ->
+                            dialog
+                )
+                model
 
         SubmitReview ->
-            case ( model.dialog, currentWorkspace model |> Maybe.andThen .pull ) of
-                ( Just (ReviewDialog d), Just pr ) ->
+            case model.dialog of
+                Just (ReviewDialog d) ->
                     if d.event == "REQUEST_CHANGES" && String.trim d.body == "" then
-                        ( { model | dialog = Just (ReviewDialog { d | error = Just "Say what should change." }) }, Cmd.none )
-
-                    else if d.sending then
-                        ( model, Cmd.none )
+                        refuse "Say what should change." model
 
                     else
-                        send PPullAction
-                            [ ( "tag", E.string "Review" ), ( "repo", E.string pr.repo ), ( "number", E.int pr.number ), ( "event", E.string d.event ), ( "body", E.string d.body ) ]
-                            { model | dialog = Just (ReviewDialog { d | sending = True, error = Nothing }) }
+                        pullAction d.db "Review" [ ( "event", E.string d.event ), ( "body", E.string d.body ) ] model
 
                 _ ->
                     ( model, Cmd.none )
 
         OpenMerge ->
-            ( { model | dialog = Just (MergeDialog { sending = False, error = Nothing }) }, Cmd.none )
+            onCurrent (\db _ _ m -> ( { m | dialog = Just (MergeDialog { db = db, progress = NotSent }) }, Cmd.none )) model
 
         MergePull ->
-            case ( model.dialog, currentDb model, currentWorkspace model |> Maybe.andThen .pull ) of
-                ( Just (MergeDialog d), Just db, Just pr ) ->
-                    if d.sending then
-                        ( model, Cmd.none )
-
-                    else
-                        send PPullAction
-                            [ ( "tag", E.string "Merge" ), ( "db", E.string db ), ( "repo", E.string pr.repo ), ( "number", E.int pr.number ) ]
-                            { model | dialog = Just (MergeDialog { d | sending = True, error = Nothing }) }
-
-                _ ->
-                    ( model, Cmd.none )
-
-        SetSaveBranch branch ->
             case model.dialog of
-                Just (SaveDialog d) ->
-                    ( { model | dialog = Just (SaveDialog { d | branch = branch, error = Nothing }) }, Cmd.none )
-
-                _ ->
-                    ( model, Cmd.none )
-
-        SetSaveMessage message ->
-            case model.dialog of
-                Just (SaveDialog d) ->
-                    ( { model | dialog = Just (SaveDialog { d | message = message, error = Nothing }) }, Cmd.none )
-
-                _ ->
-                    ( model, Cmd.none )
-
-        SaveToGitHub ->
-            case ( model.dialog, currentDb model ) of
-                ( Just (SaveDialog d), Just db ) ->
-                    if (not d.onto && String.trim d.branch == "") || String.trim d.message == "" then
-                        ( { model | dialog = Just (SaveDialog { d | error = Just "The branch and the commit message cannot be empty." }) }, Cmd.none )
-
-                    else if d.saving || d.saved /= Nothing then
-                        ( model, Cmd.none )
-
-                    else
-                        send PSave
-                            [ ( "tag", E.string "Save" )
-                            , ( "db", E.string db )
-                            , ( "onto", E.bool d.onto )
-                            , ( "branch", E.string d.branch )
-                            , ( "message", E.string d.message )
-                            ]
-                            { model | dialog = Just (SaveDialog { d | saving = True, error = Nothing }) }
+                Just (MergeDialog d) ->
+                    pullAction d.db "Merge" [] model
 
                 _ ->
                     ( model, Cmd.none )
 
         CloseWorkspace db ->
-            case Dict.get db model.workspaces of
-                Just ws ->
-                    if ws.unsaved > 0 then
-                        ( { model | dialog = Just (CloseWorkspaceDialog { db = db, title = ws.title, changes = ws.unsaved }) }, Cmd.none )
+            case ( Dict.get db model.tabs, workspaceIn db model ) of
+                ( Just tab, Just ws ) ->
+                    if ws.changes.unsaved > 0 then
+                        ( { model | dialog = Just (CloseWorkspaceDialog { db = db, title = tab.title, changes = ws.changes.unsaved }) }, Cmd.none )
 
                     else
                         closeWorkspace db model
 
-                Nothing ->
+                _ ->
                     -- still loading, or failed to: nothing to lose
                     closeWorkspace db model
 
-        OpenAgain source ->
-            openSource source (sourceTitle model source) (bridgeSource source) model
+        OpenAgain db ->
+            case Dict.get db model.tabs of
+                Just tab ->
+                    openTab tab.source tab.title tab.params (bridgeSource tab.source) model
+
+                Nothing ->
+                    ( model, Cmd.none )
 
         OpenBundled ->
-            ( model, Nav.pushUrl model.key (Route.toString (InWorkspace Bundled defaultParams)) )
+            ( model, Nav.pushUrl model.key (tabUrl model Bundled) )
 
         PickFile ->
             ( model, File.Select.file [ ".yaml", ".yml", "application/yaml", "text/yaml" ] FilePicked )
@@ -2361,58 +2748,66 @@ update msg model =
                 source =
                     Local model.nextLocal
             in
-            openSource source
+            openTab source
                 (name ++ " (local)")
+                defaultParams
                 (E.object [ ( "kind", E.string "text" ), ( "text", E.string text ) ])
                 { model | nextLocal = model.nextLocal + 1 }
-                |> andThen (\m -> ( m, Nav.pushUrl m.key (Route.toString (InWorkspace source defaultParams)) ))
+                |> andThen (\m -> ( m, Nav.pushUrl m.key (tabUrl m source) ))
 
         SearchChanged input ->
-            searchUpdated (Search.typed model.searchBox.pills input) model
+            searchUpdated (\box -> Search.typed box.pills input) model
 
         SearchKey key ->
-            let
-                n =
-                    List.length (visibleCompletions model)
-            in
-            case key of
-                "ArrowDown" ->
-                    ( { model | completionIndex = modBy (max 1 n) (model.completionIndex + 1) }, Cmd.none )
+            onCurrent
+                (\_ _ ws m ->
+                    let
+                        shown =
+                            visibleCompletions ws.list
 
-                "ArrowUp" ->
-                    ( { model | completionIndex = modBy (max 1 n) (model.completionIndex - 1) }, Cmd.none )
+                        move by =
+                            editList (\l -> { l | completionIndex = modBy (max 1 (List.length shown)) (l.completionIndex + by) }) m
+                    in
+                    case key of
+                        "ArrowDown" ->
+                            move 1
 
-                "Escape" ->
-                    ( { model | completions = [] }, Cmd.none )
+                        "ArrowUp" ->
+                            move -1
 
-                "Backspace" ->
-                    case Search.backspace model.searchBox of
-                        Just box ->
-                            searchUpdated box model
+                        "Escape" ->
+                            editList (\l -> { l | completions = [] }) m
 
-                        Nothing ->
-                            ( model, Cmd.none )
+                        "Backspace" ->
+                            case Search.backspace ws.list.searchBox of
+                                Just box ->
+                                    searchUpdated (always box) m
 
-                _ ->
-                    -- Enter and Tab take the highlighted completion
-                    case List.drop model.completionIndex (visibleCompletions model) |> List.head of
-                        Just ( chosen, _ ) ->
-                            update (AcceptCompletion chosen) model
+                                Nothing ->
+                                    ( m, Cmd.none )
 
-                        Nothing ->
-                            ( model, Cmd.none )
+                        _ ->
+                            -- Enter and Tab take the highlighted completion
+                            case List.drop ws.list.completionIndex shown |> List.head of
+                                Just ( chosen, _ ) ->
+                                    update (AcceptCompletion chosen) m
+
+                                Nothing ->
+                                    ( m, Cmd.none )
+                )
+                model
 
         AcceptCompletion chosen ->
-            searchUpdated (Search.typed model.searchBox.pills (Search.accept model.searchBox.input chosen)) model
+            searchUpdated (\box -> Search.typed box.pills (Search.accept box.input chosen)) model
 
         RemovePill i ->
-            searchUpdated (Search.remove i model.searchBox) model
+            searchUpdated (Search.remove i) model
 
         SearchFocused ->
-            ( { model | completions = blankOffer model.searchBox, completionIndex = 0 }, Cmd.none )
+            editList (\l -> { l | completions = blankOffer l.searchBox, completionIndex = 0 }) model
 
         CloseCompletions ->
-            ( { model | completions = [] } |> dropPending isSearchSuggest, Cmd.none )
+            onCurrent (\db _ _ m -> ( m |> forget db isSearchSuggest |> setList db (\l -> { l | completions = [] }), Cmd.none )) model
 
         SuggestionsScrolled for s ->
             moreSuggestions for s model
@@ -2429,83 +2824,73 @@ update msg model =
             setParams True (\p -> { p | selected = Just name, changes = False, compare = Nothing }) model
 
         Drill q name ->
-            case currentParams model of
-                Just p ->
-                    setParams True
-                        (\p2 -> { p2 | q = q, selected = Just name })
-                        { model
-                            | trail =
-                                model.trail
-                                    ++ [ { label = Maybe.withDefault (searchLabel p.q) p.selected, q = p.q, selected = p.selected } ]
-                        }
-
-                Nothing ->
-                    ( model, Cmd.none )
+            onCurrent
+                (\db p _ m ->
+                    setList db (\l -> { l | trail = l.trail ++ [ { label = Maybe.withDefault (searchLabel p.q) p.selected, q = p.q, selected = p.selected } ] }) m
+                        |> setParams True (\x -> { x | q = q, selected = Just name })
+                )
+                model
 
         SearchFor q ->
             setParams True (\p -> { p | q = q, selected = Nothing }) model
 
         GoCrumb i ->
-            case List.drop i model.trail of
-                crumb :: _ ->
-                    setParams True (\p -> { p | q = crumb.q, selected = crumb.selected }) { model | trail = List.take i model.trail }
+            onCurrent
+                (\db _ ws m ->
+                    case List.drop i ws.list.trail of
+                        crumb :: _ ->
+                            setList db (\l -> { l | trail = List.take i l.trail }) m
+                                |> setParams True (\p -> { p | q = crumb.q, selected = crumb.selected })
 
-                [] ->
-                    ( model, Cmd.none )
+                        [] ->
+                            ( m, Cmd.none )
+                )
+                model
 
         SetTab tab ->
             setParams False (\p -> { p | tab = tab }) model
 
         ToggleListMembers path ->
-            case currentDb model of
-                Just db ->
+            onCurrent
+                (\db _ ws m ->
                     let
-                        tree =
-                            if model.listTree.db == db then
-                                model.listTree
-
-                            else
-                                { db = db, members = Dict.empty, open = Set.empty }
-
                         name =
                             List.reverse path |> List.head |> Maybe.withDefault ""
                     in
-                    if Set.member path tree.open then
-                        ( { model | listTree = { tree | open = Set.remove path tree.open } }, Cmd.none )
+                    if Set.member path ws.list.open then
+                        ( setList db (\l -> { l | open = Set.remove path l.open }) m, Cmd.none )
 
                     else
-                        let
-                            opened =
-                                { model | listTree = { tree | open = Set.insert path tree.open } }
-                        in
-                        if Dict.member name tree.members then
-                            ( opened, Cmd.none )
+                        setList db (\l -> { l | open = Set.insert path l.open }) m
+                            |> (if Dict.member name ws.list.members then
+                                    \opened -> ( opened, Cmd.none )
 
-                        else
-                            query (PListMembers db name) db T.membersSql [ E.string name ] opened
-
-                Nothing ->
-                    ( model, Cmd.none )
+                                else
+                                    query (PListMembers name) db T.membersSql [ E.string name ]
+                               )
+                )
+                model
 
         ToggleUsers name ->
-            let
-                usedBy =
-                    model.usedBy
-            in
-            if Set.member name usedBy.open then
-                ( { model | usedBy = { usedBy | open = Set.remove name usedBy.open } }, Cmd.none )
+            onCurrent
+                (\db _ ws m ->
+                    let
+                        usedBy =
+                            Maybe.map .usedBy ws.schema |> Maybe.withDefault emptyUsedBy
 
-            else
-                let
-                    opened =
-                        { model | usedBy = { usedBy | open = Set.insert name usedBy.open } }
-                in
-                case ( Dict.member name usedBy.users, currentDb model ) of
-                    ( False, Just db ) ->
-                        query (PUsers name) db T.usersSql [ E.string name ] opened
+                        open change =
+                            setSchema db (\s -> { s | usedBy = { usedBy | open = change name usedBy.open } }) m
+                    in
+                    if Set.member name usedBy.open then
+                        ( open Set.remove, Cmd.none )
 
-                    _ ->
-                        ( opened, Cmd.none )
+                    else if Dict.member name usedBy.users then
+                        ( open Set.insert, Cmd.none )
+
+                    else
+                        open Set.insert |> query (PUsers name) db T.usersSql [ E.string name ]
+                )
+                model
 
         FocusSearch ->
             ( model, Task.attempt (\_ -> Ignored) (Dom.focus "search") )
@@ -2514,66 +2899,38 @@ update msg model =
             ( model, Cmd.none )
 
         OpenLevel ->
-            case ( currentDb model, currentParams model ) of
-                ( Just db, Just p ) ->
-                    case p.selected of
-                        Just name ->
-                            let
-                                example =
-                                    model.example
-                            in
-                            loadExample db name p.seed { model | example = { example | depth = example.depth + 1 } }
-
-                        Nothing ->
-                            ( model, Cmd.none )
-
-                _ ->
-                    ( model, Cmd.none )
-
-        ToggleFold i ->
-            let
-                definition =
-                    model.definition
-
-                toggle =
-                    if Set.member i definition.unfolded then
-                        Set.remove
-
-                    else
-                        Set.insert
-            in
-            ( { model | definition = { definition | unfolded = toggle i definition.unfolded } }, Cmd.none )
-
-        DeliverDefinition how ->
-            case ( currentDb model, currentParams model |> Maybe.andThen .selected ) of
-                ( Just db, Just name ) ->
-                    send (PDeliver ("definition-" ++ how))
-                        [ ( "tag", E.string "Definition" )
-                        , ( "db", E.string db )
-                        , ( "schema", E.string name )
-                        , ( "deliver", E.string how )
-                        ]
-                        model
-
-                _ ->
-                    ( model, Cmd.none )
+            onExample (\e -> { e | depth = e.depth + 1 }) model
 
         OpenExampleAt path ->
-            case ( currentDb model, currentParams model ) of
-                ( Just db, Just p ) ->
-                    case p.selected of
-                        Just name ->
-                            let
-                                example =
-                                    model.example
-                            in
-                            loadExample db name p.seed { model | example = { example | opened = path :: example.opened } }
+            onExample (\e -> { e | opened = path :: e.opened }) model
 
-                        Nothing ->
-                            ( model, Cmd.none )
+        ToggleFold i ->
+            editSchema
+                (\s ->
+                    let
+                        definition =
+                            s.definition
 
-                _ ->
-                    ( model, Cmd.none )
+                        toggle =
+                            if Set.member i definition.unfolded then
+                                Set.remove
+
+                            else
+                                Set.insert
+                    in
+                    { s | definition = { definition | unfolded = toggle i definition.unfolded } }
+                )
+                model
+
+        DeliverDefinition how ->
+            onCurrent
+                (\db p _ ->
+                    deliver db
+                        ("definition-" ++ how)
+                        "Definition"
+                        [ ( "schema", E.string (Maybe.withDefault "" p.selected) ), ( "deliver", E.string how ) ]
+                )
+                model
 
         Shuffle ->
             ( model, Random.generate NewSeed (Random.int 2 999999) )
@@ -2582,33 +2939,27 @@ update msg model =
             setParams False (\p -> { p | seed = seed }) model
 
         Deliver how ->
-            case ( currentDb model, currentParams model ) of
-                ( Just db, Just { selected, seed } ) ->
-                    case selected of
-                        Just name ->
-                            send (PDeliver how)
-                                [ ( "tag", E.string "Example" )
-                                , ( "db", E.string db )
-                                , ( "schema", E.string name )
-                                , ( "seed", E.int seed )
-                                , ( "depth", E.null )
-                                , ( "deliver", E.string how )
-                                ]
-                                { model | status = Just "Generating the whole example…" }
-
-                        Nothing ->
-                            ( model, Cmd.none )
-
-                _ ->
-                    ( model, Cmd.none )
+            onCurrent
+                (\db p _ m ->
+                    deliver db
+                        how
+                        "Example"
+                        [ ( "schema", E.string (Maybe.withDefault "" p.selected) )
+                        , ( "seed", E.int p.seed )
+                        , ( "depth", E.null )
+                        , ( "deliver", E.string how )
+                        ]
+                        { m | status = Just "Generating the whole example…" }
+                )
+                model
 
         ExportYaml form ->
-            case currentDb model of
-                Just db ->
-                    send (PDeliver "export")
-                        [ ( "tag", E.string "Export" )
-                        , ( "db", E.string db )
-                        , ( "form", E.string form )
+            onCurrent
+                (\db _ _ m ->
+                    deliver db
+                        "export"
+                        "Export"
+                        [ ( "form", E.string form )
                         , ( "deliver", E.string "download" )
                         , ( "filename"
                           , E.string
@@ -2620,10 +2971,9 @@ update msg model =
                                 )
                           )
                         ]
-                        { model | exportMenu = False }
-
-                Nothing ->
-                    ( model, Cmd.none )
+                        { m | exportMenu = False }
+                )
+                model
 
         ToggleExportMenu ->
             ( { model | exportMenu = not model.exportMenu }, Cmd.none )
@@ -2632,243 +2982,219 @@ update msg model =
             ( { model | error = Nothing }, Cmd.none )
 
         ToggleEditing ->
-            let
-                toggled =
-                    { model | editing = not model.editing, picker = Nothing }
-            in
-            if toggled.editing then
-                -- editing happens in Details, so Edit opens it, as a tab click would
-                setParams False (\p -> { p | tab = Details }) toggled
+            ( { model | editing = not model.editing }, Cmd.none )
+                |> andThen (editSchema (\s -> { s | picker = Nothing }))
+                |> andThen
+                    (if model.editing then
+                        \m -> ( m, Cmd.none )
 
-            else
-                ( toggled, Cmd.none )
+                     else
+                        -- editing happens in Details, so Edit opens it, as a tab click would
+                        setParams False (\p -> { p | tab = Details })
+                    )
 
         DraftChanged field text ->
-            ( { model | drafts = Dict.insert (fieldKey field) { text = text, error = Nothing } model.drafts }, Cmd.none )
+            editSchema (setDraft field { text = text, error = Nothing }) model
 
         CommitDraft field ->
-            case Dict.get (fieldKey field) model.drafts of
-                Just draft ->
-                    case fieldEdit model field draft.text of
-                        Just ( current, edit ) ->
-                            if draft.text == current then
-                                ( { model | drafts = Dict.remove (fieldKey field) model.drafts }, Cmd.none )
+            onCurrent
+                (\db _ ws m ->
+                    case ws.schema |> Maybe.andThen (\page -> Dict.get (fieldKey field) page.drafts |> Maybe.andThen (\draft -> fieldEdit page field draft.text |> Maybe.map (\( current, edit ) -> ( page.name, draft.text == current, edit )))) of
+                        Just ( _, True, _ ) ->
+                            ( setSchema db (dropDraft field) m, Cmd.none )
 
-                            else
-                                applyEdit (AfterDraft (fieldKey field)) edit model
+                        Just ( name, False, edit ) ->
+                            applyEdit db (AfterDraft name (fieldKey field)) edit m
 
                         Nothing ->
-                            ( model, Cmd.none )
-
-                Nothing ->
-                    ( model, Cmd.none )
+                            ( m, Cmd.none )
+                )
+                model
 
         RevertDraft field ->
-            ( { model | drafts = Dict.remove (fieldKey field) model.drafts }, Cmd.none )
+            editSchema (dropDraft field) model
 
-        ApplyEdit after edit ->
-            applyEdit after edit model
+        ApplyEdit edit ->
+            onCurrent (\db _ _ -> applyEdit db AfterPlain edit) model
+
+        PickSchema child ->
+            onHeader
+                (\db page header m ->
+                    case page.picker of
+                        Just picker ->
+                            applyEdit db (AfterPicker page.name) (Edit.AddReference { parent = header.name, relation = picker.relation, child = child }) m
+
+                        Nothing ->
+                            ( m, Cmd.none )
+                )
+                model
 
         AddFreeEnumConst field jsonType ->
-            let
-                textOf f =
-                    Dict.get (fieldKey f) model.drafts |> Maybe.map .text |> Maybe.withDefault ""
+            onHeader
+                (\db page header m ->
+                    let
+                        textOf f =
+                            Dict.get (fieldKey f) page.drafts |> Maybe.map .text |> Maybe.withDefault ""
 
-                constText =
-                    String.trim (textOf (FNewConst field))
-            in
-            case ( parseConst jsonType constText, model.detail.header ) of
-                ( Ok const, Just header ) ->
-                    applyEdit (AfterNewEnumConst field)
-                        (Edit.UpsertEnumConst header.name
-                            { field = field, const = const, title = textOf (FNewTitle field), description = textOf (FNewDescription field) }
-                        )
-                        model
+                        constText =
+                            String.trim (textOf (FNewConst field))
+                    in
+                    case parseConst jsonType constText of
+                        Ok const ->
+                            applyEdit db
+                                (AfterNewEnumConst page.name field)
+                                (Edit.UpsertEnumConst header.name
+                                    { field = field, const = const, title = textOf (FNewTitle field), description = textOf (FNewDescription field) }
+                                )
+                                m
 
-                ( Err why, _ ) ->
-                    ( { model | drafts = Dict.insert (fieldKey (FNewConst field)) { text = constText, error = Just why } model.drafts }, Cmd.none )
-
-                _ ->
-                    ( model, Cmd.none )
+                        Err why ->
+                            ( setSchema db (setDraft (FNewConst field) { text = constText, error = Just why }) m, Cmd.none )
+                )
+                model
 
         SetPrimitive property ->
-            case model.detail.header of
-                Just header ->
-                    applyEdit AfterPlain (Edit.UpsertItemTypeProperty header.name property) model
-
-                Nothing ->
-                    ( model, Cmd.none )
+            onHeader (\db _ header -> applyEdit db AfterPlain (Edit.UpsertItemTypeProperty header.name property)) model
 
         ChooseFormat prop enumeration property ->
-            let
-                chosen =
-                    { model | enumerationChosen = Dict.insert prop enumeration model.enumerationChosen }
-            in
-            case property of
-                Just q ->
-                    update (SetPrimitive q) chosen
+            editSchema (\s -> { s | enumerationChosen = Dict.insert prop enumeration s.enumerationChosen }) model
+                |> andThen
+                    (case property of
+                        Just q ->
+                            update (SetPrimitive q)
 
-                Nothing ->
-                    ( chosen, Cmd.none )
+                        Nothing ->
+                            \m -> ( m, Cmd.none )
+                    )
 
         OpenConstraint field const prop ->
-            ( { model | constraintForm = Just { field = field, const = const, prop = prop, format = Nothing, pattern = "", error = Nothing } }, Cmd.none )
+            editSchema (\s -> { s | constraintForm = Just { field = field, const = const, prop = prop, format = Nothing, pattern = "", error = Nothing } }) model
 
         ConstraintFormChanged form ->
-            ( { model | constraintForm = Just { form | error = Nothing } }, Cmd.none )
+            editSchema (\s -> { s | constraintForm = Just { form | error = Nothing } }) model
 
         CancelConstraint ->
-            ( { model | constraintForm = Nothing }, Cmd.none )
+            editSchema (\s -> { s | constraintForm = Nothing }) model
 
         SubmitConstraint ->
-            case ( model.constraintForm, model.detail.header ) of
-                ( Just form, Just header ) ->
-                    let
-                        pattern =
-                            String.trim form.pattern
-                    in
-                    if form.format == Nothing && pattern == "" then
-                        ( { model | constraintForm = Just { form | error = Just "Enter a pattern, or choose date or date-time." } }, Cmd.none )
+            onHeader
+                (\db page header m ->
+                    case page.constraintForm of
+                        Just form ->
+                            let
+                                pattern =
+                                    String.trim form.pattern
+                            in
+                            if form.format == Nothing && pattern == "" then
+                                editSchema (\s -> { s | constraintForm = Just { form | error = Just "Enter a pattern, or choose date or date-time." } }) m
 
-                    else
-                        applyEdit AfterConstraint
-                            (Edit.UpsertEnumConstProp header.name
-                                form.field
-                                (constValue form.const)
-                                { prop = form.prop
-                                , format = form.format
-                                , pattern =
-                                    if form.format == Nothing then
-                                        Just pattern
+                            else
+                                applyEdit db
+                                    (AfterConstraint page.name)
+                                    (Edit.UpsertEnumConstProp header.name
+                                        form.field
+                                        (constValue form.const)
+                                        { prop = form.prop
+                                        , format = form.format
+                                        , pattern =
+                                            if form.format == Nothing then
+                                                Just pattern
 
-                                    else
-                                        Nothing
-                                }
-                            )
-                            model
+                                            else
+                                                Nothing
+                                        }
+                                    )
+                                    m
 
-                _ ->
-                    ( model, Cmd.none )
+                        Nothing ->
+                            ( m, Cmd.none )
+                )
+                model
 
         Undo ->
-            history "Undo" model
+            onCurrent (\db _ _ -> ask db (PApply AfterPlain) "Undo" []) model
 
         Redo ->
-            history "Redo" model
+            onCurrent (\db _ _ -> ask db (PApply AfterPlain) "Redo" []) model
 
         OpenPicker relation ->
-            case model.detail.header of
-                Just header ->
-                    suggest ForPicker header.kind relation header.name "" { model | picker = Just { relation = relation, text = "", suggestions = [], next = Nothing, error = Nothing } }
-
-                Nothing ->
-                    ( model, Cmd.none )
+            pick { relation = relation, text = "", suggestions = [], next = Nothing, error = Nothing } model
 
         PickerText text ->
-            case ( model.picker, model.detail.header ) of
-                ( Just picker, Just header ) ->
-                    suggest ForPicker header.kind picker.relation header.name text { model | picker = Just { picker | text = text, error = Nothing } }
+            case currentSchema model |> Maybe.andThen .picker of
+                Just picker ->
+                    pick { picker | text = text, error = Nothing } model
 
-                _ ->
+                Nothing ->
                     ( model, Cmd.none )
 
         ClosePicker ->
-            ( { model | picker = Nothing }, Cmd.none )
+            editSchema (\s -> { s | picker = Nothing }) model
 
         OpenRename ->
-            openDialog (\h -> RenameDialog { name = h.name, text = h.name, users = Nothing, error = Nothing }) model
+            onHeader
+                (\db _ h ->
+                    askUsers db h.name (RenameDialog { db = db, name = h.name, kind = h.kind, text = h.name, users = Nothing, error = Nothing })
+                )
+                model
 
         OpenDelete ->
-            openDialog (\h -> DeleteDialog { name = h.name, users = Nothing, error = Nothing }) model
+            onHeader (\db _ h -> askUsers db h.name (DeleteDialog { db = db, name = h.name, users = Nothing, error = Nothing })) model
 
         OpenNew ->
-            ( { model | dialog = Just (NewDialog { kind = "element", name = "", children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, primitive = Nothing, error = Nothing }) }, Cmd.none )
-                |> andThen (newSuggestions "")
+            onCurrent
+                (\db _ _ m ->
+                    newSuggestions { m | dialog = Just (NewDialog (newSchema db "" "element")) }
+                )
+                model
 
         DialogText text ->
-            case model.dialog of
-                Just (RenameDialog d) ->
-                    ( { model | dialog = Just (RenameDialog { d | text = text, error = Nothing }) }, Cmd.none )
+            editDialog
+                (\dialog ->
+                    case dialog of
+                        RenameDialog d ->
+                            RenameDialog { d | text = text, error = Nothing }
 
-                Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | name = text, error = Nothing }) }, Cmd.none )
+                        NewDialog d ->
+                            NewDialog { d | name = text, error = Nothing }
 
-                _ ->
-                    ( model, Cmd.none )
+                        _ ->
+                            dialog
+                )
+                model
 
         NewKind kind ->
-            case model.dialog of
-                Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | kind = kind, children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, primitive = Nothing, error = Nothing }) }, Cmd.none )
-                        |> andThen (newSuggestions "")
-
-                _ ->
-                    ( model, Cmd.none )
+            setNew (\d -> newSchema d.db d.name kind) model |> newSuggestions
 
         NewItemsAre relation ->
-            case model.dialog of
-                Just (NewDialog d) ->
-                    ( { model
-                        | dialog =
-                            Just
-                                (NewDialog
-                                    { d | itemsAre = relation }
-                                )
-                      }
-                    , Cmd.none
-                    )
-
-                _ ->
-                    ( model, Cmd.none )
+            ( setNew (\d -> { d | itemsAre = relation }) model, Cmd.none )
 
         NewPrimitive prop ->
-            case model.dialog of
-                Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | primitive = Just prop, error = Nothing }) }, Cmd.none )
-
-                _ ->
-                    ( model, Cmd.none )
+            ( setNew (\d -> { d | primitive = Just prop, error = Nothing }) model, Cmd.none )
 
         NewQuery text ->
-            case model.dialog of
-                Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | query = text }) }, Cmd.none ) |> andThen (newSuggestions text)
-
-                _ ->
-                    ( model, Cmd.none )
+            setNew (\d -> { d | query = text }) model |> newSuggestions
 
         NewAddChild name ->
-            case model.dialog of
-                Just (NewDialog d) ->
-                    ( { model
-                        | dialog =
-                            Just
-                                (NewDialog
-                                    { d
-                                        | children =
-                                            -- a second click on a chosen one takes it out
-                                            if List.member name d.children then
-                                                List.filter ((/=) name) d.children
+            ( setNew
+                (\d ->
+                    { d
+                        | children =
+                            -- a second click on a chosen one takes it out
+                            if List.member name d.children then
+                                List.filter ((/=) name) d.children
 
-                                            else
-                                                d.children ++ [ name ]
-                                        , error = Nothing
-                                    }
-                                )
-                      }
-                    , Cmd.none
-                    )
-
-                _ ->
-                    ( model, Cmd.none )
+                            else
+                                d.children ++ [ name ]
+                        , error = Nothing
+                    }
+                )
+                model
+            , Cmd.none
+            )
 
         NewRemoveChild name ->
-            case model.dialog of
-                Just (NewDialog d) ->
-                    ( { model | dialog = Just (NewDialog { d | children = List.filter ((/=) name) d.children }) }, Cmd.none )
-
-                _ ->
-                    ( model, Cmd.none )
+            ( setNew (\d -> { d | children = List.filter ((/=) name) d.children }) model, Cmd.none )
 
         ConfirmDialog ->
             case model.dialog of
@@ -2877,28 +3203,13 @@ update msg model =
                         ( { model | dialog = Nothing }, Cmd.none )
 
                     else
-                        applyEdit (AfterRename d.text) (Edit.RenameSchema d.name (String.trim d.text)) model
+                        applyEdit d.db (AfterRename (String.trim d.text)) (Edit.RenameSchema d.name (String.trim d.text)) model
 
                 Just (DeleteDialog d) ->
-                    applyEdit AfterDelete (Edit.DeleteSchema d.name) model
+                    applyEdit d.db AfterDelete (Edit.DeleteSchema d.name) model
 
                 Just (CloseWorkspaceDialog d) ->
                     closeWorkspace d.db { model | dialog = Nothing }
-
-                Just (SignInDialog _) ->
-                    update SignIn model
-
-                Just (SaveDialog _) ->
-                    update SaveToGitHub model
-
-                Just (PullDialog _) ->
-                    update CreatePull model
-
-                Just (ReviewDialog _) ->
-                    update SubmitReview model
-
-                Just (MergeDialog _) ->
-                    update MergePull model
 
                 Just (NewDialog d) ->
                     let
@@ -2916,7 +3227,8 @@ update msg model =
                         create =
                             Edit.CreateSchema { name = name, kind = d.kind, references = references }
                     in
-                    applyEdit (AfterCreate name)
+                    applyEdit d.db
+                        (AfterCreate name)
                         (case firstPrimitive d of
                             Just prop ->
                                 Edit.Compound [ create, Edit.UpsertItemTypeProperty name (toProperty (usualPrimitive prop)) ]
@@ -2926,137 +3238,235 @@ update msg model =
                         )
                         model
 
-                Nothing ->
+                _ ->
+                    -- the GitHub dialogs send with messages of their own
                     ( model, Cmd.none )
 
         CloseDialog ->
             ( { model | dialog = Nothing }, Cmd.none )
 
-        ShowChanges show ->
-            setParams True (\p -> { p | changes = show, compare = Nothing }) model
+        ShowChanges shown ->
+            setParams True (\p -> { p | changes = shown, compare = Nothing }) model
 
-        ShowEdits show ->
-            ( { model | showEdits = show }, Cmd.none )
+        ShowEdits shown ->
+            editChanges (\c -> { c | showEdits = shown }) model
 
         ChooseCompare choice ->
             case choice of
                 CompareSource ->
-                    setParams True (\p -> { p | compare = Nothing }) { model | compareOther = False, compareError = Nothing }
+                    compareWith Nothing model
 
                 CompareWith other ->
-                    setParams True (\p -> { p | compare = Just other }) { model | compareOther = False, compareError = Nothing }
+                    compareWith (Just other) model
 
                 CompareOther ->
-                    let
-                        f =
-                            model.compareForm
-                    in
                     -- the fields start on what it is compared with, when that is on GitHub
-                    ( { model
-                        | compareOther = True
-                        , compareError = Nothing
-                        , compareForm =
-                            case Maybe.andThen .compare (currentParams model) of
-                                Just (GitHub g) ->
-                                    { f | owner = g.owner, repo = g.repo, ref = g.ref }
+                    onCurrent
+                        (\db p _ m ->
+                            ( setChanges db
+                                (\c ->
+                                    let
+                                        f =
+                                            c.compareForm
+                                    in
+                                    { c
+                                        | compareOther = True
+                                        , compareError = Nothing
+                                        , compareForm =
+                                            case p.compare of
+                                                Just (GitHub g) ->
+                                                    { f | owner = g.owner, repo = g.repo, ref = g.ref }
 
-                                _ ->
-                                    f
-                      }
-                    , Cmd.none
-                    )
+                                                _ ->
+                                                    f
+                                    }
+                                )
+                                m
+                            , Cmd.none
+                            )
+                        )
+                        model
 
         ToggleCompared i ->
-            case model.compared of
-                Just c ->
-                    ( { model
-                        | unticked =
-                            if List.member i model.unticked then
-                                -- ticking an edit ticks the edits it needs
-                                List.filter (\j -> not (List.member j (withDependencies c.changes.dependencies i))) model.unticked
+            editChanges
+                (\c ->
+                    case c.compared of
+                        Just { changes } ->
+                            { c
+                                | unticked =
+                                    if List.member i c.unticked then
+                                        -- ticking an edit ticks the edits it needs
+                                        List.filter (\j -> not (List.member j (withDependencies changes.dependencies i))) c.unticked
 
-                            else
-                                -- unticking it unticks the edits that need it
-                                Set.toList (Set.fromList (model.unticked ++ withDependents c.changes.dependencies i))
-                      }
-                    , Cmd.none
-                    )
+                                    else
+                                        -- unticking it unticks the edits that need it
+                                        Set.toList (Set.fromList (c.unticked ++ withDependents changes.dependencies i))
+                            }
 
-                Nothing ->
-                    ( model, Cmd.none )
+                        Nothing ->
+                            c
+                )
+                model
 
         BringIn ->
-            case ( model.compared, currentDb model ) of
-                ( Just c, Just db ) ->
-                    send (PApply AfterBringIn)
-                        [ ( "tag", E.string "BringIn" )
-                        , ( "db", E.string db )
-                        , ( "otherDb", E.string (Route.dbName c.with) )
-                        , ( "source", bridgeSource c.with )
-                        , ( "dropped", E.list E.int model.unticked )
-                        , ( "expected", E.int (List.length c.changes.edits) )
-                        ]
-                        model
+            onCurrent
+                (\db _ ws m ->
+                    case ws.changes.compared of
+                        Just c ->
+                            ask db
+                                (PApply AfterBringIn)
+                                "BringIn"
+                                [ ( "otherDb", E.string (Route.dbName c.with) )
+                                , ( "source", bridgeSource c.with )
+                                , ( "dropped", E.list E.int ws.changes.unticked )
+                                , ( "expected", E.int (List.length c.changes.edits) )
+                                ]
+                                m
 
-                _ ->
-                    ( model, Cmd.none )
+                        Nothing ->
+                            ( m, Cmd.none )
+                )
+                model
 
         AskRevert i ->
-            case model.changes of
-                Just c ->
-                    ( { model | confirmRevert = Just (withDependents c.dependencies i), changesError = Nothing }, Cmd.none )
-
-                Nothing ->
-                    ( model, Cmd.none )
+            editChanges
+                (\c ->
+                    { c
+                        | confirmRevert = Maybe.map (\own -> withDependents own.dependencies i) c.own
+                        , error = Nothing
+                    }
+                )
+                model
 
         CancelRevert ->
-            ( { model | confirmRevert = Nothing }, Cmd.none )
+            editChanges (\c -> { c | confirmRevert = Nothing }) model
 
         ConfirmRevert ->
-            case ( model.confirmRevert, model.changes, currentDb model ) of
-                ( Just indexes, Just c, Just db ) ->
-                    send (PApply AfterRevert)
-                        [ ( "tag", E.string "Revert" )
-                        , ( "db", E.string db )
-                        , ( "indexes", E.list E.int indexes )
-                        , ( "expected", E.int (List.length c.edits) )
-                        ]
-                        model
+            onCurrent
+                (\db _ ws m ->
+                    case ( ws.changes.confirmRevert, ws.changes.own ) of
+                        ( Just indexes, Just own ) ->
+                            ask db
+                                (PApply AfterRevert)
+                                "Revert"
+                                [ ( "indexes", E.list E.int indexes ), ( "expected", E.int (List.length own.edits) ) ]
+                                m
 
-                _ ->
-                    ( model, Cmd.none )
+                        _ ->
+                            ( m, Cmd.none )
+                )
+                model
 
         CopyLog log ->
             send (PDeliver "log") [ ( "tag", E.string "Copy" ), ( "text", E.string (changeLogMarkdown log) ) ] model
 
 
-history : String -> Model -> ( Model, Cmd Msg )
-history tag model =
-    case currentDb model of
-        Just db ->
-            send (PApply AfterPlain) [ ( "tag", E.string tag ), ( "db", E.string db ) ] model
+{-| What a source form names, opened or compared with. One that is open already is shown where
+it was left. -}
+useSource : FormPlace -> Source -> Model -> ( Model, Cmd Msg )
+useSource place source model =
+    case place of
+        StartForm ->
+            ( { model | error = Nothing }, Nav.pushUrl model.key (tabUrl model source) )
+
+        CompareForm ->
+            compareWith (Just source) model
+
+
+compareWith : Maybe Source -> Model -> ( Model, Cmd Msg )
+compareWith other model =
+    editChanges (\c -> { c | compareOther = False, compareError = Nothing }) model
+        |> andThen (setParams True (\p -> { p | compare = other }))
+
+
+{-| Sends the dialog's form to GitHub, once: not again while an answer is on its way -}
+sendDialog : Purpose -> String -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
+sendDialog purpose tag fields model =
+    if List.member purpose (Dict.values model.pending) then
+        ( model, Cmd.none )
+
+    else
+        send purpose (( "tag", E.string tag ) :: fields) { model | dialog = Maybe.map (setProgress Sending) model.dialog }
+
+
+isSave : TabPurpose -> Bool
+isSave p =
+    case p of
+        PSave _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| A review or a merge of a tab's pull request -}
+pullAction : String -> String -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
+pullAction db tag fields model =
+    case workspaceIn db model |> Maybe.andThen (.saved >> .pull) of
+        Just pr ->
+            sendDialog (InTab db PPullAction) tag (( "db", E.string db ) :: ( "repo", E.string pr.repo ) :: ( "number", E.int pr.number ) :: fields) model
 
         Nothing ->
             ( model, Cmd.none )
 
 
-openDialog : (T.Header -> Dialog) -> Model -> ( Model, Cmd Msg )
-openDialog make model =
-    case ( model.detail.header, currentDb model ) of
-        ( Just header, Just db ) ->
-            query PDialogUsers db T.usersSql [ E.string header.name ] { model | dialog = Just (make header) }
-
-        _ ->
-            ( model, Cmd.none )
+deliver : String -> String -> String -> List ( String, E.Value ) -> Model -> ( Model, Cmd Msg )
+deliver db what tag fields =
+    send (PDeliver what) (( "tag", E.string tag ) :: ( "db", E.string db ) :: fields)
 
 
-newSuggestions : String -> Model -> ( Model, Cmd Msg )
-newSuggestions text model =
+{-| Asks for the schema's example again, with a part of its state changed -}
+onExample : (ExampleState -> ExampleState) -> Model -> ( Model, Cmd Msg )
+onExample f =
+    onCurrent
+        (\db p ws model ->
+            case ws.schema of
+                Just page ->
+                    loadExample db p.seed (f page.example) model
+
+                Nothing ->
+                    ( model, Cmd.none )
+        )
+
+
+setDraft : Field -> Draft -> SchemaPage -> SchemaPage
+setDraft field draft page =
+    { page | drafts = Dict.insert (fieldKey field) draft page.drafts }
+
+
+dropDraft : Field -> SchemaPage -> SchemaPage
+dropDraft field page =
+    { page | drafts = Dict.remove (fieldKey field) page.drafts }
+
+
+{-| Opens or changes the picker, and asks for what it suggests -}
+pick : Picker -> Model -> ( Model, Cmd Msg )
+pick picker =
+    onHeader
+        (\db _ header model ->
+            setSchema db (\s -> { s | picker = Just picker }) model
+                |> suggest ForPicker db header.kind picker.relation header.name picker.text
+        )
+
+
+{-| Opens a dialog that says which schemas use one -}
+askUsers : String -> String -> Dialog -> Model -> ( Model, Cmd Msg )
+askUsers db name dialog model =
+    query PDialogUsers db T.usersSql [ E.string name ] { model | dialog = Just dialog }
+
+
+newSchema : String -> String -> String -> NewSchema
+newSchema db name kind =
+    { db = db, kind = kind, name = name, children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, primitive = Nothing, error = Nothing }
+
+
+newSuggestions : Model -> ( Model, Cmd Msg )
+newSuggestions model =
     case model.dialog of
         Just (NewDialog d) ->
             case newRelation d of
                 Just relation ->
-                    suggest ForNew d.kind relation "" text model
+                    suggest ForNew d.db d.kind relation "" d.query model
 
                 Nothing ->
                     ( model, Cmd.none )
@@ -3100,13 +3510,13 @@ constValue c =
 
 
 {-| The value a field shows when no draft is open, and the edit that sets it to the text -}
-fieldEdit : Model -> Field -> String -> Maybe ( String, Edit )
-fieldEdit model field text =
+fieldEdit : SchemaPage -> Field -> String -> Maybe ( String, Edit )
+fieldEdit page field text =
     let
         ownEnumConst name f c =
-            model.detail.enumConsts |> List.filter (\o -> o.source == name && o.field == f && o.const == c) |> List.head
+            page.enumConsts |> List.filter (\o -> o.source == name && o.field == f && o.const == c) |> List.head
     in
-    model.detail.header
+    headerOf page
         |> Maybe.andThen
             (\h ->
                 case field of
@@ -3125,7 +3535,7 @@ fieldEdit model field text =
                             |> Maybe.map (\o -> ( o.description, Edit.UpsertEnumConst h.name { field = f, const = constValue c, title = o.title, description = text } ))
 
                     FPattern prop ->
-                        ownPrimitive model h.name prop
+                        ownPrimitive page h.name prop
                             |> Maybe.map
                                 (\p ->
                                     let
@@ -3150,9 +3560,9 @@ fieldEdit model field text =
             )
 
 
-ownPrimitive : Model -> String -> String -> Maybe T.Primitive
-ownPrimitive model name prop =
-    model.detail.primitives |> List.filter (\p -> p.source == name && p.prop == prop) |> List.head
+ownPrimitive : SchemaPage -> String -> String -> Maybe T.Primitive
+ownPrimitive page name prop =
+    page.primitives |> List.filter (\p -> p.source == name && p.prop == prop) |> List.head
 
 
 toProperty : T.Primitive -> Edit.Property
@@ -3160,14 +3570,14 @@ toProperty p =
     { prop = p.prop, jsonType = p.jsonType, isArray = p.isArray, format = p.format, pattern = p.pattern, uniqueItems = p.uniqueItems, required = p.required }
 
 
-fieldValue : Model -> Field -> String
-fieldValue model field =
-    case Dict.get (fieldKey field) model.drafts of
+fieldValue : SchemaPage -> Field -> String
+fieldValue page field =
+    case Dict.get (fieldKey field) page.drafts of
         Just d ->
             d.text
 
         Nothing ->
-            fieldEdit model field "" |> Maybe.map Tuple.first |> Maybe.withDefault ""
+            fieldEdit page field "" |> Maybe.map Tuple.first |> Maybe.withDefault ""
 
 
 takeWhile : (a -> Bool) -> List a -> List a
@@ -3190,184 +3600,840 @@ capitalize s =
 
 
 {-| Where a rejected edit's reason shows: under its field, in its dialog or picker, or at
-the top. Nothing was applied, so there is nothing to undo. -}
-rejected : After -> String -> Model -> Model
-rejected after err model =
+the top, as when the schema it was made on is no longer shown. Nothing was applied, so there
+is nothing to undo. -}
+rejected : String -> After -> String -> Model -> Model
+rejected db after err model =
     let
-        withDialogError d =
-            case d of
-                RenameDialog r ->
-                    RenameDialog { r | error = Just err }
-
-                DeleteDialog r ->
-                    DeleteDialog { r | error = Just err }
-
-                NewDialog r ->
-                    NewDialog { r | error = Just err }
-
-                CloseWorkspaceDialog r ->
-                    CloseWorkspaceDialog r
-
-                SignInDialog r ->
-                    SignInDialog { r | error = Just err, checking = False }
-
-                SaveDialog r ->
-                    SaveDialog { r | error = Just err, saving = False }
-
-                PullDialog r ->
-                    PullDialog { r | error = Just err, opening = False }
-
-                ReviewDialog r ->
-                    ReviewDialog { r | error = Just err, sending = False }
-
-                MergeDialog r ->
-                    MergeDialog { r | error = Just err, sending = False }
-    in
-    case after of
-        AfterDraft key ->
-            { model | drafts = Dict.update key (Maybe.map (\d -> { d | error = Just err })) model.drafts }
-
-        AfterNewEnumConst field ->
-            { model
-                | drafts =
-                    Dict.update (fieldKey (FNewConst field))
-                        (\d -> Just { text = Maybe.withDefault "" (Maybe.map .text d), error = Just err })
-                        model.drafts
-            }
-
-        AfterPicker ->
-            { model | picker = Maybe.map (\p -> { p | error = Just err }) model.picker }
-
-        AfterRevert ->
-            { model | changesError = Just err }
-
-        AfterBringIn ->
-            { model | compareError = Just err }
-
-        AfterConstraint ->
-            { model | constraintForm = Maybe.map (\f -> { f | error = Just err }) model.constraintForm }
-
-        AfterPlain ->
+        atTop =
             { model | error = Just err }
 
-        _ ->
-            case model.dialog of
-                Just d ->
-                    { model | dialog = Just (withDialogError d) }
+        onPage name f =
+            if (workspaceIn db model |> Maybe.andThen .schema |> Maybe.map .name) == Just name then
+                setSchema db f model
 
-                Nothing ->
-                    { model | error = Just err }
+            else
+                { model | error = Just (name ++ " was not changed: " ++ err) }
+
+        inDialog =
+            if Maybe.andThen dialogDb model.dialog == Just db then
+                { model
+                    | dialog =
+                        Maybe.map
+                            (\dialog ->
+                                case dialog of
+                                    RenameDialog d ->
+                                        RenameDialog { d | error = Just err }
+
+                                    DeleteDialog d ->
+                                        DeleteDialog { d | error = Just err }
+
+                                    NewDialog d ->
+                                        NewDialog { d | error = Just err }
+
+                                    _ ->
+                                        dialog
+                            )
+                            model.dialog
+                }
+
+            else
+                atTop
+    in
+    case after of
+        AfterDraft name key ->
+            onPage name (\s -> { s | drafts = Dict.update key (Maybe.map (\d -> { d | error = Just err })) s.drafts })
+
+        AfterNewEnumConst name field ->
+            onPage name
+                (\s ->
+                    { s
+                        | drafts =
+                            Dict.update (fieldKey (FNewConst field))
+                                (\d -> Just { text = Maybe.withDefault "" (Maybe.map .text d), error = Just err })
+                                s.drafts
+                    }
+                )
+
+        AfterPicker name ->
+            onPage name (\s -> { s | picker = Maybe.map (\p -> { p | error = Just err }) s.picker })
+
+        AfterConstraint name ->
+            onPage name (\s -> { s | constraintForm = Maybe.map (\f -> { f | error = Just err }) s.constraintForm })
+
+        AfterRevert ->
+            setChanges db (\c -> { c | error = Just err }) model
+
+        AfterBringIn ->
+            setChanges db (\c -> { c | compareError = Just err }) model
+
+        AfterPlain ->
+            atTop
+
+        AfterRename _ ->
+            inDialog
+
+        AfterDelete ->
+            inDialog
+
+        AfterCreate _ ->
+            inDialog
 
 
-{-| An edit, undo or redo went in: the workspace's problems and history are current again,
-and what is on screen is reloaded -}
-applied : After -> D.Value -> Model -> ( Model, Cmd Msg )
-applied after value model =
+{-| An edit went in: the tab it was made in shows it, and its markers and counts follow -}
+applied : String -> After -> D.Value -> Model -> ( Model, Cmd Msg )
+applied db after value model =
     let
         problems =
             D.decodeValue (D.field "problems" (D.list T.problemDecoder)) value |> Result.withDefault []
 
-        counts =
-            D.decodeValue (D.field "history" (D.map2 Tuple.pair (D.field "undo" D.int) (D.field "redo" D.int))) value
-                |> Result.withDefault ( 0, 0 )
+        history =
+            D.decodeValue (D.field "history" (D.map2 (\u r -> { undo = u, redo = r }) (D.field "undo" D.int) (D.field "redo" D.int))) value
+                |> Result.withDefault { undo = 0, redo = 0 }
 
         updated =
-            case currentDb model of
-                Just db ->
-                    { model
-                        | workspaces =
-                            Dict.update db
-                                (Maybe.map (\ws -> { ws | problems = problemsByName problems, undo = Tuple.first counts, redo = Tuple.second counts }))
-                                model.workspaces
-                    }
+            setWorkspace db (\ws -> { ws | problems = problemsByName problems, history = history }) model
 
-                Nothing ->
-                    model
+        onPage name f =
+            refresh db
+                (setSchema db
+                    (\s ->
+                        if s.name == name then
+                            f s
 
-        go change m =
-            ( m, Nav.replaceUrl m.key (Route.toString (InWorkspace (currentSource m) (change (currentParamsOr m)))) )
+                        else
+                            s
+                    )
+                    updated
+                )
+
+        go push change =
+            refreshList db (closeDialogOf db updated) |> andThen (setParamsOf db push change)
     in
     (case after of
-        AfterDraft key ->
-            refresh
-                { updated
-                    | settling =
-                        case Dict.get key updated.drafts of
-                            Just d ->
-                                ( key, d.text ) :: updated.settling
+        AfterDraft name key ->
+            onPage name
+                (\s ->
+                    case Dict.get key s.drafts of
+                        Just d ->
+                            { s | settling = ( key, d.text ) :: s.settling }
 
-                            Nothing ->
-                                updated.settling
-                }
+                        Nothing ->
+                            s
+                )
 
-        AfterNewEnumConst field ->
-            refresh { updated | drafts = List.foldl (\f -> Dict.remove (fieldKey f)) updated.drafts [ FNewConst field, FNewTitle field, FNewDescription field ] }
+        AfterNewEnumConst name field ->
+            onPage name (\s -> List.foldl dropDraft s [ FNewConst field, FNewTitle field, FNewDescription field ])
+
+        AfterPicker name ->
+            onPage name (\s -> { s | picker = Nothing })
+
+        AfterConstraint name ->
+            onPage name (\s -> { s | constraintForm = Nothing })
 
         AfterRename name ->
-            go (\p -> { p | selected = Just name }) { updated | dialog = Nothing } |> andThen refreshList
+            go False (\p -> { p | selected = Just name })
 
         AfterDelete ->
-            go (\p -> { p | selected = Nothing }) { updated | dialog = Nothing } |> andThen refreshList
+            go False (\p -> { p | selected = Nothing })
 
         AfterCreate name ->
-            ( { updated | dialog = Nothing }
-            , Nav.pushUrl updated.key (Route.toString (InWorkspace (currentSource updated) (currentParamsOr updated |> (\p -> { p | selected = Just name, tab = Details }))))
-            )
-                |> andThen refreshList
-
-        AfterPicker ->
-            refresh { updated | picker = Nothing }
+            go True (\p -> { p | selected = Just name, tab = Details })
 
         AfterPlain ->
-            refresh updated
+            refresh db updated
 
         AfterRevert ->
-            refresh { updated | confirmRevert = Nothing }
+            refresh db (setChanges db (\c -> { c | confirmRevert = Nothing }) updated)
 
         AfterBringIn ->
-            refresh { updated | unticked = [], compareError = Nothing }
-
-        AfterConstraint ->
-            refresh { updated | constraintForm = Nothing }
+            refresh db (setChanges db (\c -> { c | unticked = [], compareError = Nothing }) updated)
     )
         -- the markers and the changed filter follow the changes, and a comparison follows both
-        |> andThen requestChanges
-        |> andThen requestCompare
+        |> andThen (requestChanges db)
+        |> andThen (requestCompare db)
 
 
-refreshList : Model -> ( Model, Cmd Msg )
-refreshList model =
-    case ( currentDb model, currentParams model ) of
-        ( Just db, Just p ) ->
-            let
-                list =
-                    model.list
+changesDecoder : D.Decoder Changes
+changesDecoder =
+    D.map3 Changes
+        (D.field "edits" (D.list D.value))
+        (D.field "dependencies" (D.list (D.list D.int)))
+        (D.field "log" (D.list D.string))
 
-                compiled =
-                    list.compiled
-            in
-            ( dropPending (\x -> x == PListPage || x == PListCount || x == PListRefresh) model, Cmd.none )
-                |> andThen (query PListCount db (T.countSql compiled.where_) compiled.params)
-                |> andThen (query PListRefresh db (T.pageSql compiled.where_ (max T.pageSize (List.length list.rows))) (compiled.params ++ [ E.string "" ]))
-                |> andThen (reloadListMembers db)
+
+respond : Purpose -> String -> D.Value -> Model -> ( Model, Cmd Msg )
+respond purpose tag value model =
+    let
+        err =
+            D.decodeValue (D.field "error" D.string) value |> Result.withDefault "The request failed"
+    in
+    if tag == "Nothing" then
+        ( model, Cmd.none )
+
+    else
+        case ( purpose, tag == "Failed" ) of
+            ( InTab db p, True ) ->
+                ( failedInTab db p err model |> settle db, Cmd.none )
+
+            ( InTab db p, False ) ->
+                answeredInTab db p value model |> Tuple.mapFirst (settle db)
+
+            ( _, True ) ->
+                ( failed purpose err model, Cmd.none )
+
+            ( _, False ) ->
+                answered purpose value model
+
+
+failed : Purpose -> String -> Model -> Model
+failed purpose err model =
+    let
+        gitHub =
+            model.gitHub
+    in
+    case purpose of
+        PForks ->
+            -- suggestions are a help: without them the fields still take any text
+            { model | gitHub = { gitHub | forks = Just [] } }
+
+        PRefs key ->
+            { model | gitHub = { gitHub | refs = Dict.insert key { branches = [], tags = [] } gitHub.refs } }
+
+        PPulls ->
+            { model | gitHub = { gitHub | pulls = Just (Err err) } }
+
+        PSignIn ->
+            case model.dialog of
+                Just (SignInDialog _) ->
+                    { model | dialog = Maybe.map (setProgress (Refused err)) model.dialog }
+
+                _ ->
+                    { model | error = Just err }
 
         _ ->
+            { model | status = Nothing, error = Just err }
+
+
+{-| A request about a tab failed: the reason shows where what was asked for would -}
+failedInTab : String -> TabPurpose -> String -> Model -> Model
+failedInTab db purpose err model =
+    let
+        -- in the dialog that sent it, if it is still open
+        inDialog isIt why =
+            case model.dialog of
+                Just dialog ->
+                    if dialogDb dialog == Just db && isIt dialog then
+                        { model | dialog = Just (setProgress (Refused err) dialog) }
+
+                    else
+                        { model | error = Just why }
+
+                Nothing ->
+                    { model | error = Just why }
+    in
+    case purpose of
+        POpen ->
+            setTab db (\tab -> { tab | file = CouldNotOpen err }) model
+
+        PListPage ->
+            setList db
+                (\l ->
+                    if l.state == Replacing then
+                        -- a failed search shows no rows from the one before
+                        { l | rows = [], count = Nothing, state = ListFailed err }
+
+                    else
+                        { l | state = ListFailed err }
+                )
+                model
+
+        PListRefresh ->
+            setList db (\l -> { l | state = ListFailed err }) model
+
+        PListCount ->
+            -- the page's query, which has the same condition, fails too and says why
+            model
+
+        PExample ->
+            setSchema db
+                (\s ->
+                    let
+                        example =
+                            s.example
+                    in
+                    { s | example = { example | error = Just err } }
+                )
+                model
+
+        PDefinition ->
+            setSchema db
+                (\s ->
+                    let
+                        definition =
+                            s.definition
+                    in
+                    { s | definition = { definition | error = Just err } }
+                )
+                model
+
+        PApply after ->
+            rejected db after (capitalize err) model
+
+        PChanges ->
+            setChanges db (\c -> { c | error = Just err }) model
+
+        PCompare _ ->
+            setChanges db (\c -> { c | compareError = Just err }) model
+
+        PSave _ ->
+            inDialog
+                (\d ->
+                    case d of
+                        SaveDialog _ ->
+                            True
+
+                        _ ->
+                            False
+                )
+                ("Could not save to GitHub: " ++ err)
+
+        POpenPull ->
+            inDialog
+                (\d ->
+                    case d of
+                        PullDialog _ ->
+                            True
+
+                        _ ->
+                            False
+                )
+                ("Could not open the pull request: " ++ err)
+
+        PPullAction ->
+            inDialog
+                (\d ->
+                    case d of
+                        ReviewDialog _ ->
+                            True
+
+                        MergeDialog _ ->
+                            True
+
+                        _ ->
+                            False
+                )
+                err
+
+        _ ->
+            { model | status = Nothing, error = Just err }
+
+
+answered : Purpose -> D.Value -> Model -> ( Model, Cmd Msg )
+answered purpose value model =
+    let
+        gitHub =
+            model.gitHub
+    in
+    case purpose of
+        PForks ->
+            ( { model
+                | gitHub =
+                    { gitHub
+                        | forks =
+                            D.decodeValue
+                                (D.field "forks"
+                                    (D.list
+                                        (D.map3 Fork (D.field "owner" D.string) (D.field "repo" D.string) (D.field "defaultBranch" D.string))
+                                    )
+                                )
+                                value
+                                |> Result.withDefault []
+                                |> Just
+                    }
+              }
+            , Cmd.none
+            )
+
+        PRefs key ->
+            ( { model
+                | gitHub =
+                    { gitHub
+                        | refs =
+                            Dict.insert key
+                                (D.decodeValue
+                                    (D.map2 (\b t -> { branches = b, tags = t })
+                                        (D.field "branches" (D.list D.string))
+                                        (D.field "tags" (D.list D.string))
+                                    )
+                                    value
+                                    |> Result.withDefault { branches = [], tags = [] }
+                                )
+                                gitHub.refs
+                    }
+              }
+            , Cmd.none
+            )
+
+        PPulls ->
+            ( { model
+                | gitHub =
+                    { gitHub
+                        | pulls =
+                            Just
+                                (D.decodeValue
+                                    (D.field "pulls"
+                                        (D.list
+                                            (D.map5 PullSummary
+                                                (D.field "number" D.int)
+                                                (D.field "title" D.string)
+                                                (D.field "author" D.string)
+                                                (D.field "head" D.string)
+                                                (D.field "draft" D.bool)
+                                            )
+                                        )
+                                    )
+                                    value
+                                    |> Result.mapError D.errorToString
+                                )
+                    }
+              }
+            , Cmd.none
+            )
+
+        PSignIn ->
+            let
+                user =
+                    D.decodeValue (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string)) value
+                        |> Result.toMaybe
+
+                ( dialog, next ) =
+                    case model.dialog of
+                        Just (SignInDialog d) ->
+                            ( Nothing, d.andThen )
+
+                        other ->
+                            ( other, Nothing )
+            in
+            -- the pull requests' bars learn whether one can merge
+            Dict.keys model.tabs
+                |> List.foldl (\db -> andThen (refreshPull db)) ( setUser user { model | dialog = dialog }, Cmd.none )
+                |> andThen
+                    (\m ->
+                        case next of
+                            Just msg ->
+                                update msg m
+
+                            Nothing ->
+                                ( m, Cmd.none )
+                    )
+
+        PDeliver how ->
+            ( { model
+                | status =
+                    Just
+                        (case how of
+                            "definition-copy" ->
+                                "Copied the definition."
+
+                            "definition-download" ->
+                                "Downloaded the definition."
+
+                            "copy" ->
+                                "Copied the whole example."
+
+                            "download" ->
+                                "Downloaded the whole example."
+
+                            "log" ->
+                                "Copied the change log."
+
+                            _ ->
+                                "Exported the taxonomy."
+                        )
+              }
+            , Cmd.none
+            )
+
+        PSignOut ->
+            ( model, Cmd.none )
+
+        PClose ->
+            ( model, Cmd.none )
+
+        InTab _ _ ->
+            -- answeredInTab's
             ( model, Cmd.none )
 
 
-currentSource : Model -> Source
-currentSource model =
-    case model.route of
-        InWorkspace source _ ->
-            source
+setUser : Maybe { login : String, name : String } -> Model -> Model
+setUser user model =
+    let
+        gitHub =
+            model.gitHub
+    in
+    { model | gitHub = { gitHub | user = user } }
 
-        _ ->
-            Bundled
+
+openedWorkspace : String -> D.Value -> Workspace
+openedWorkspace taxonomyRepo value =
+    let
+        field name decoder =
+            D.decodeValue (D.field name decoder) value |> Result.toMaybe
+    in
+    { saved =
+        { origin = Maybe.map2 (\c p -> { commit = c, path = p }) (field "commit" D.string) (field "path" D.string)
+        , branch = field "branch" (D.map2 (\r b -> { repo = r, branch = b }) (D.field "repo" D.string) (D.field "branch" D.string))
+        , pull = field "pull" pullInfoDecoder
+        , baseUnreadable = field "baseUnreadable" D.bool |> Maybe.withDefault False
+        }
+    , history = { undo = 0, redo = 0 }
+    , problems = field "problems" (D.list T.problemDecoder) |> Maybe.withDefault [] |> problemsByName
+    , overview = Nothing
+    , list = emptyList
+    , schema = Nothing
+    , changes = emptyChanges taxonomyRepo
+    }
 
 
-currentParamsOr : Model -> Params
-currentParamsOr model =
-    currentParams model |> Maybe.withDefault defaultParams
+{-| The answer to a request about a tab goes to that tab -}
+answeredInTab : String -> TabPurpose -> D.Value -> Model -> ( Model, Cmd Msg )
+answeredInTab db purpose value model =
+    let
+        only m =
+            ( m, Cmd.none )
+    in
+    case purpose of
+        POpen ->
+            setTab db (\tab -> { tab | file = Open (openedWorkspace model.gitHub.taxonomyRepo value) }) model
+                |> load db Nothing
+
+        PListCount ->
+            only (setList db (\l -> { l | count = rowsOf (D.field "n" D.int) value |> List.head }) model)
+
+        PListPage ->
+            let
+                page =
+                    rowsOf T.listRowDecoder value
+
+                replacing =
+                    (workspaceIn db model |> Maybe.map (.list >> .state)) == Just Replacing
+            in
+            ( setList db
+                (\l ->
+                    { l
+                        | rows =
+                            if replacing then
+                                page
+
+                            else
+                                l.rows ++ page
+                        , state = Ready
+                    }
+                )
+                model
+            , if replacing && model.page == OnTab db then
+                Task.attempt (\_ -> Ignored) (Dom.setViewportOf "schema-list" 0 0)
+
+              else
+                Cmd.none
+            )
+
+        PListRefresh ->
+            only (setList db (\l -> { l | rows = rowsOf T.listRowDecoder value, state = Ready }) model)
+
+        PListMembers name ->
+            only (setList db (\l -> { l | members = Dict.insert name (rowsOf T.listRowDecoder value) l.members }) model)
+
+        POverview ->
+            let
+                rows =
+                    rowsOf
+                        (D.map3 (\n k d -> ( n, k, d ))
+                            (D.field "name" D.string)
+                            (D.field "kind" D.string)
+                            (D.field "deprecated" (D.oneOf [ D.int, D.map (\b -> if b then 1 else 0) D.bool ]))
+                        )
+                        value
+            in
+            only
+                (setWorkspace db
+                    (\ws ->
+                        { ws
+                            | overview =
+                                Just
+                                    { kinds = Dict.fromList (List.map (\( n, k, _ ) -> ( n, k )) rows)
+                                    , deprecated = List.length (List.filter (\( _, _, d ) -> d /= 0) rows)
+                                    }
+                        }
+                    )
+                    model
+                )
+
+        PHeader ->
+            only
+                (setSchema db
+                    (\s -> { s | header = rowsOf T.headerDecoder value |> List.head |> Maybe.map Found |> Maybe.withDefault NoSuchSchema })
+                    model
+                )
+
+        PReferences ->
+            only (setSchema db (\s -> { s | references = rowsOf T.referenceDecoder value }) model)
+
+        PPrimitives ->
+            only (setSchema db (\s -> { s | primitives = rowsOf T.primitiveDecoder value }) model)
+
+        PEnumConsts ->
+            only (setSchema db (\s -> { s | enumConsts = rowsOf T.enumConstDecoder value }) model)
+
+        PUsers name ->
+            only
+                (setSchema db
+                    (\s ->
+                        let
+                            usedBy =
+                                s.usedBy
+                        in
+                        { s | usedBy = { usedBy | users = Dict.insert name (rowsOf T.userDecoder value) usedBy.users } }
+                    )
+                    model
+                )
+
+        PExample ->
+            let
+                path =
+                    D.list (D.oneOf [ D.string, D.map String.fromInt D.int ])
+
+                collapsed =
+                    D.decodeValue (D.field "collapsed" (D.list (D.map2 Tuple.pair (D.field "path" path) (D.field "schema" D.string)))) value
+                        |> Result.withDefault []
+            in
+            only
+                (setSchema db
+                    (\s ->
+                        let
+                            example =
+                                s.example
+                        in
+                        { s
+                            | example =
+                                { example
+                                    | value = D.decodeValue (D.field "value" T.jsonDecoder) value |> Result.toMaybe
+                                    , collapsed = Dict.fromList collapsed
+                                }
+                        }
+                    )
+                    model
+                )
+
+        PDefinition ->
+            let
+                lineLink =
+                    D.oneOf
+                        [ D.map DrillIn (D.field "in" D.string)
+                        , D.map GoTo (D.field "ref" D.string)
+                        ]
+
+                codeAndComment =
+                    D.map3 DefinitionLine (D.index 0 D.string) (D.index 1 D.string) (D.index 2 (D.nullable lineLink))
+            in
+            only
+                (setSchema db
+                    (\s ->
+                        let
+                            definition =
+                                s.definition
+                        in
+                        { s
+                            | definition =
+                                { definition
+                                    | lines = D.decodeValue (D.field "lines" (D.list codeAndComment)) value |> Result.withDefault []
+                                    , unfolded = Set.empty
+                                }
+                        }
+                    )
+                    model
+                )
+
+        PApply after ->
+            applied db after value model
+
+        PChanges ->
+            let
+                own =
+                    D.decodeValue changesDecoder value |> Result.withDefault { edits = [], dependencies = [], log = [] }
+
+                filtersChanged =
+                    Dict.get db model.tabs
+                        |> Maybe.map (.params >> .q >> Search.parse >> List.member Search.Changed)
+                        |> Maybe.withDefault False
+            in
+            setChanges db
+                (\c ->
+                    { c
+                        | own = Just own
+                        , changed = D.decodeValue (D.field "changed" (D.list D.string)) value |> Result.withDefault []
+                        , unsaved = D.decodeValue (D.field "unsaved" D.int) value |> Result.withDefault (List.length own.edits)
+                        , error = Nothing
+                    }
+                )
+                model
+                |> (if filtersChanged then
+                        refreshList db
+
+                    else
+                        only
+                   )
+
+        PCompare other ->
+            let
+                changes =
+                    D.decodeValue changesDecoder value |> Result.withDefault { edits = [], dependencies = [], log = [] }
+
+                same c =
+                    c.with == other && List.map (E.encode 0) c.changes.edits == List.map (E.encode 0) changes.edits
+            in
+            only
+                (setChanges db
+                    (\c ->
+                        { c
+                            | compared = Just { with = other, changes = changes }
+                            , compareError = Nothing
+
+                            -- what is unticked keeps only while the list stays the same
+                            , unticked =
+                                if Maybe.map same c.compared == Just True then
+                                    c.unticked
+
+                                else
+                                    []
+                        }
+                    )
+                    model
+                )
+
+        PSuggest for ->
+            only (suggestionsArrived db for False value model)
+
+        PSuggestMore for ->
+            only (suggestionsArrived db for True value model)
+
+        PDialogUsers ->
+            let
+                users =
+                    Just (rowsOf T.userDecoder value)
+            in
+            editDialog
+                (\dialog ->
+                    case dialog of
+                        RenameDialog d ->
+                            RenameDialog { d | users = users }
+
+                        DeleteDialog d ->
+                            DeleteDialog { d | users = users }
+
+                        _ ->
+                            dialog
+                )
+                model
+
+        PSave { onto } ->
+            case
+                ( D.decodeValue
+                    (D.map4 (\r b sha u -> { repo = r, branch = b, sha = sha, url = u })
+                        (D.field "repo" D.string)
+                        (D.field "branch" D.string)
+                        (D.field "sha" D.string)
+                        (D.field "url" D.string)
+                    )
+                    value
+                , Dict.get db model.tabs
+                )
+            of
+                ( Ok saved, Just tab ) ->
+                    let
+                        -- the workspace is now the branch it was saved on; a pull request's
+                        -- stays its pull request when the commit went onto its branch
+                        source =
+                            case ( tab.source, onto, String.split "/" saved.repo ) of
+                                ( Pull _, True, _ ) ->
+                                    tab.source
+
+                                ( _, _, [ owner, repo ] ) ->
+                                    GitHub { owner = owner, repo = repo, ref = saved.branch }
+
+                                _ ->
+                                    tab.source
+
+                        said =
+                            case model.dialog of
+                                Just (SaveDialog d) ->
+                                    if d.db == db then
+                                        { model | dialog = Just (SavedDialog { db = db, repo = saved.repo, branch = saved.branch, url = saved.url, message = d.message }) }
+
+                                    else
+                                        model
+
+                                _ ->
+                                    -- its dialog was closed while it ran
+                                    { model | status = Just ("Saved to " ++ saved.branch ++ " in " ++ saved.repo ++ ".") }
+                    in
+                    said
+                        |> setChanges db (\c -> { c | unsaved = 0 })
+                        |> setSaved db
+                            (\s ->
+                                { s
+                                    | origin = Just { commit = saved.sha, path = "Master-OB-OpenAPI.yaml" }
+                                    , branch = Just { repo = saved.repo, branch = saved.branch }
+                                    , pull =
+                                        if onto then
+                                            s.pull
+
+                                        else
+                                            Nothing
+                                    , baseUnreadable = s.baseUnreadable && onto
+                                }
+                            )
+                        |> moveWorkspace db source
+
+                _ ->
+                    only model
+
+        POpenPull ->
+            case D.decodeValue pullInfoDecoder value of
+                Ok pr ->
+                    let
+                        moved =
+                            closeDialogOf db model |> setSaved db (\s -> { s | pull = Just pr })
+                    in
+                    case String.split "/" pr.repo of
+                        [ owner, repo ] ->
+                            moveWorkspace db (Pull { owner = owner, repo = repo, number = pr.number }) moved
+
+                        _ ->
+                            only moved
+
+                Err _ ->
+                    only model
+
+        PPull ->
+            case D.decodeValue pullInfoDecoder value of
+                Ok pr ->
+                    only (setSaved db (\s -> { s | pull = Just pr }) model)
+
+                Err _ ->
+                    only model
+
+        PPullAction ->
+            case D.decodeValue pullInfoDecoder value of
+                Ok pr ->
+                    only (closeDialogOf db model |> setSaved db (\s -> { s | pull = Just pr }))
+
+                Err _ ->
+                    only model
+
+        PRename ->
+            requestChanges db model
 
 
 problemsByName : List T.Problem -> Dict String (List T.Problem)
@@ -3392,658 +4458,6 @@ searchLabel q =
 rowsOf : D.Decoder a -> D.Value -> List a
 rowsOf decoder value =
     D.decodeValue (D.field "rows" (D.list decoder)) value |> Result.withDefault []
-
-
-respond : Purpose -> String -> D.Value -> Model -> ( Model, Cmd Msg )
-respond purpose tag value model =
-    if tag == "Nothing" then
-        ( model, Cmd.none )
-
-    else if tag == "Failed" then
-        let
-            err =
-                D.decodeValue (D.field "error" D.string) value |> Result.withDefault "The request failed"
-        in
-        case purpose of
-            POpen db ->
-                ( { model | opening = Dict.update db (Maybe.map (\o -> { o | error = Just err })) model.opening }, Cmd.none )
-
-            PListPage ->
-                let
-                    list =
-                        model.list
-                in
-                ( { model
-                    | list =
-                        if list.replacing then
-                            -- a failed search shows no rows from the one before
-                            { list | rows = [], count = Nothing, loading = False, replacing = False, error = Just err }
-
-                        else
-                            { list | loading = False, error = Just err }
-                  }
-                , Cmd.none
-                )
-
-            PListCount ->
-                let
-                    list =
-                        model.list
-                in
-                ( { model | list = { list | error = Just err } }, Cmd.none )
-
-            PExample ->
-                let
-                    example =
-                        model.example
-                in
-                ( { model | example = { example | error = Just err } }, Cmd.none )
-
-            PDefinition ->
-                let
-                    definition =
-                        model.definition
-                in
-                ( { model | definition = { definition | error = Just err } }, Cmd.none )
-
-            PApply after ->
-                ( rejected after (capitalize err) model, Cmd.none )
-
-            PChanges ->
-                ( { model | changesError = Just err }, Cmd.none )
-
-            PCompare _ _ ->
-                ( { model | compareError = Just err }, Cmd.none )
-
-            PForks ->
-                -- suggestions are a help: without them the fields still take any text
-                ( { model | forks = Just [] }, Cmd.none )
-
-            PRefs key ->
-                ( { model | refs = Dict.insert key { branches = [], tags = [] } model.refs }, Cmd.none )
-
-            PSignIn ->
-                case model.dialog of
-                    Just (SignInDialog d) ->
-                        ( { model | dialog = Just (SignInDialog { d | checking = False, error = Just err }) }, Cmd.none )
-
-                    _ ->
-                        ( { model | error = Just err }, Cmd.none )
-
-            PSave ->
-                case model.dialog of
-                    Just (SaveDialog d) ->
-                        ( { model | dialog = Just (SaveDialog { d | saving = False, error = Just err }) }, Cmd.none )
-
-                    _ ->
-                        ( { model | error = Just ("Could not save to GitHub: " ++ err) }, Cmd.none )
-
-            POpenPull ->
-                case model.dialog of
-                    Just (PullDialog d) ->
-                        ( { model | dialog = Just (PullDialog { d | opening = False, error = Just err }) }, Cmd.none )
-
-                    _ ->
-                        ( { model | error = Just ("Could not open the pull request: " ++ err) }, Cmd.none )
-
-            PPullAction ->
-                case model.dialog of
-                    Just (ReviewDialog d) ->
-                        ( { model | dialog = Just (ReviewDialog { d | sending = False, error = Just err }) }, Cmd.none )
-
-                    Just (MergeDialog d) ->
-                        ( { model | dialog = Just (MergeDialog { d | sending = False, error = Just err }) }, Cmd.none )
-
-                    _ ->
-                        ( { model | error = Just err }, Cmd.none )
-
-            PPulls ->
-                ( { model | pulls = Just (Err err) }, Cmd.none )
-
-            PRename ->
-                ( { model | error = Just err }, Cmd.none )
-
-            _ ->
-                ( { model | status = Nothing, error = Just err }, Cmd.none )
-
-    else
-        case purpose of
-            POpen db ->
-                let
-                    problems =
-                        D.decodeValue (D.field "problems" (D.list T.problemDecoder)) value |> Result.withDefault []
-
-                    open o =
-                        { model
-                            | opening = Dict.remove db model.opening
-                            , workspaces =
-                                Dict.insert db
-                                    { source = o.source
-                                    , title = o.title
-                                    , problems = problemsByName problems
-                                    , undo = 0
-                                    , redo = 0
-                                    , changed = []
-                                    , changeCount = 0
-                                    , unsaved = 0
-                                    , origin =
-                                        D.decodeValue (D.map2 (\c f -> { commit = c, path = f }) (D.field "commit" D.string) (D.field "path" D.string)) value
-                                            |> Result.toMaybe
-                                    , branch =
-                                        D.decodeValue (D.field "branch" (D.map2 (\r b -> { repo = r, branch = b }) (D.field "repo" D.string) (D.field "branch" D.string))) value
-                                            |> Result.toMaybe
-                                    , pull = D.decodeValue (D.field "pull" pullInfoDecoder) value |> Result.toMaybe
-                                    , baseUnreadable = D.decodeValue (D.field "baseUnreadable" D.bool) value |> Result.withDefault False
-                                    }
-                                    model.workspaces
-                        }
-                in
-                case Dict.get db model.opening of
-                    Just o ->
-                        if currentDb model == Just db then
-                            sync Nothing (open o)
-
-                        else
-                            -- another tab is on screen, and stays there; this one loads its
-                            -- views when it is shown
-                            ( open o, Cmd.none )
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            PListCount ->
-                let
-                    list =
-                        model.list
-                in
-                ( { model | list = { list | count = rowsOf (D.field "n" D.int) value |> List.head } }, Cmd.none )
-
-            PSummary ->
-                let
-                    rows =
-                        rowsOf
-                            (D.map3 (\n k d -> ( n, k, d ))
-                                (D.field "name" D.string)
-                                (D.field "kind" D.string)
-                                (D.field "deprecated" (D.oneOf [ D.int, D.map (\b -> if b then 1 else 0) D.bool ]))
-                            )
-                            value
-                in
-                case currentDb model of
-                    Just db ->
-                        ( { model
-                            | summary =
-                                Just
-                                    { db = db
-                                    , kinds = Dict.fromList (List.map (\( n, k, _ ) -> ( n, k )) rows)
-                                    , deprecated = List.length (List.filter (\( _, _, d ) -> d /= 0) rows)
-                                    }
-                          }
-                        , Cmd.none
-                        )
-
-                    Nothing ->
-                        ( model, Cmd.none )
-
-            PListPage ->
-                let
-                    list =
-                        model.list
-
-                    page =
-                        rowsOf T.listRowDecoder value
-                in
-                if list.replacing then
-                    ( { model | list = { list | rows = page, loading = False, replacing = False } }
-                    , Task.attempt (\_ -> Ignored) (Dom.setViewportOf "schema-list" 0 0)
-                    )
-
-                else
-                    ( { model | list = { list | rows = list.rows ++ page, loading = False } }, Cmd.none )
-
-            PListRefresh ->
-                let
-                    list =
-                        model.list
-                in
-                ( { model | list = { list | rows = rowsOf T.listRowDecoder value, loading = False } }, Cmd.none )
-
-            PApply after ->
-                applied after value model
-
-            PCompare db other ->
-                let
-                    edits =
-                        D.decodeValue (D.field "edits" (D.list D.value)) value |> Result.withDefault []
-
-                    same =
-                        case model.compared of
-                            Just c ->
-                                c.db == db && c.with == other && List.map (E.encode 0) c.changes.edits == List.map (E.encode 0) edits
-
-                            Nothing ->
-                                False
-                in
-                ( { model
-                    | compared =
-                        Just
-                            { db = db
-                            , with = other
-                            , changes =
-                                { edits = edits
-                                , dependencies = D.decodeValue (D.field "dependencies" (D.list (D.list D.int))) value |> Result.withDefault []
-                                , log = D.decodeValue (D.field "log" (D.list D.string)) value |> Result.withDefault []
-                                }
-                            }
-                    , compareError = Nothing
-
-                    -- what is unticked keeps only while the list stays the same
-                    , unticked =
-                        if same then
-                            model.unticked
-
-                        else
-                            []
-                  }
-                , Cmd.none
-                )
-
-            PChanges ->
-                let
-                    edits =
-                        D.decodeValue (D.field "edits" (D.list D.value)) value |> Result.withDefault []
-
-                    changes =
-                        { edits = edits
-                        , dependencies = D.decodeValue (D.field "dependencies" (D.list (D.list D.int))) value |> Result.withDefault []
-                        , log = D.decodeValue (D.field "log" (D.list D.string)) value |> Result.withDefault []
-                        }
-
-                    changed =
-                        D.decodeValue (D.field "changed" (D.list D.string)) value |> Result.withDefault []
-
-                    unsaved =
-                        D.decodeValue (D.field "unsaved" D.int) value |> Result.withDefault (List.length edits)
-
-                    updated =
-                        case currentDb model of
-                            Just db ->
-                                { model
-                                    | workspaces =
-                                        Dict.update db (Maybe.map (\ws -> { ws | changed = changed, changeCount = List.length edits, unsaved = unsaved })) model.workspaces
-                                }
-
-                            Nothing ->
-                                model
-                in
-                ( { updated | changes = Just changes, changesError = Nothing }, Cmd.none )
-                    |> andThen
-                        (\m ->
-                            if List.member Search.Changed (Search.parse (currentParamsOr m).q) then
-                                refreshList m
-
-                            else
-                                ( m, Cmd.none )
-                        )
-
-            PSuggestMore for ->
-                suggestionsArrived for True value model
-
-            PSuggest (ForSearch prefix) ->
-                let
-                    found =
-                        rowsOf (D.map2 Tuple.pair (D.field "name" D.string) (D.field "kind" D.string)) value
-                in
-                ( { model | completions = List.map (\( n, k ) -> ( prefix ++ n, kindLabel k )) found, completionIndex = 0 }, Cmd.none )
-
-            PSuggest for ->
-                suggestionsArrived for False value model
-
-            PClose ->
-                ( model, Cmd.none )
-
-            PSignOut ->
-                ( model, Cmd.none )
-
-            PForks ->
-                ( { model
-                    | forks =
-                        D.decodeValue
-                            (D.field "forks"
-                                (D.list
-                                    (D.map3 Fork (D.field "owner" D.string) (D.field "repo" D.string) (D.field "defaultBranch" D.string))
-                                )
-                            )
-                            value
-                            |> Result.withDefault []
-                            |> Just
-                  }
-                , Cmd.none
-                )
-
-            PRefs key ->
-                ( { model
-                    | refs =
-                        Dict.insert key
-                            (D.decodeValue
-                                (D.map2 (\b t -> { branches = b, tags = t })
-                                    (D.field "branches" (D.list D.string))
-                                    (D.field "tags" (D.list D.string))
-                                )
-                                value
-                                |> Result.withDefault { branches = [], tags = [] }
-                            )
-                            model.refs
-                  }
-                , Cmd.none
-                )
-
-            PSignIn ->
-                let
-                    user =
-                        D.decodeValue (D.map2 (\l n -> { login = l, name = n }) (D.field "login" D.string) (D.field "name" D.string)) value
-                            |> Result.toMaybe
-
-                    next =
-                        case model.dialog of
-                            Just (SignInDialog d) ->
-                                d.andThen
-
-                            _ ->
-                                Nothing
-                in
-                -- the pull request bar learns whether one can merge
-                refreshPull { model | gitHub = user, dialog = Nothing }
-                    |> andThen
-                        (\m ->
-                            case next of
-                                Just msg ->
-                                    update msg m
-
-                                Nothing ->
-                                    ( m, Cmd.none )
-                        )
-
-            PSave ->
-                case
-                    ( D.decodeValue
-                        (D.map4 (\r b sha u -> { repo = r, branch = b, sha = sha, url = u })
-                            (D.field "repo" D.string)
-                            (D.field "branch" D.string)
-                            (D.field "sha" D.string)
-                            (D.field "url" D.string)
-                        )
-                        value
-                    , currentDb model
-                    , currentWorkspace model
-                    )
-                of
-                    ( Ok saved, Just db, Just ws ) ->
-                        let
-                            -- the workspace is now the branch it was saved on; a pull
-                            -- request's stays its pull request when the commit went onto its
-                            -- branch
-                            onto =
-                                case model.dialog of
-                                    Just (SaveDialog d) ->
-                                        d.onto
-
-                                    _ ->
-                                        False
-
-                            source =
-                                case ( ws.source, onto ) of
-                                    ( Pull _, True ) ->
-                                        ws.source
-
-                                    _ ->
-                                        case String.split "/" saved.repo of
-                                            [ owner, repo ] ->
-                                                GitHub { owner = owner, repo = repo, ref = saved.branch }
-
-                                            _ ->
-                                                ws.source
-
-                            dialog =
-                                case model.dialog of
-                                    Just (SaveDialog d) ->
-                                        Just (SaveDialog { d | saving = False, saved = Just { repo = saved.repo, branch = saved.branch, url = saved.url } })
-
-                                    other ->
-                                        other
-                        in
-                        ( { model
-                            | dialog = dialog
-                            , workspaces =
-                                Dict.insert db
-                                    { ws
-                                        | unsaved = 0
-                                        , origin = Just { commit = saved.sha, path = "Master-OB-OpenAPI.yaml" }
-                                        , branch = Just { repo = saved.repo, branch = saved.branch }
-                                        , pull =
-                                            if onto then
-                                                ws.pull
-
-                                            else
-                                                Nothing
-                                        , baseUnreadable = ws.baseUnreadable && onto
-                                    }
-                                    model.workspaces
-                          }
-                        , Cmd.none
-                        )
-                            |> andThen (moveWorkspace db source)
-
-                    _ ->
-                        ( model, Cmd.none )
-
-            POpenPull ->
-                case ( D.decodeValue pullInfoDecoder value, currentDb model, currentWorkspace model ) of
-                    ( Ok pr, Just db, Just ws ) ->
-                        let
-                            source =
-                                case String.split "/" pr.repo of
-                                    [ owner, repo ] ->
-                                        Pull { owner = owner, repo = repo, number = pr.number }
-
-                                    _ ->
-                                        ws.source
-                        in
-                        ( { model
-                            | dialog = Nothing
-                            , workspaces = Dict.insert db { ws | pull = Just pr } model.workspaces
-                          }
-                        , Cmd.none
-                        )
-                            |> andThen (moveWorkspace db source)
-
-                    _ ->
-                        ( model, Cmd.none )
-
-            PPull db ->
-                case D.decodeValue pullInfoDecoder value of
-                    Ok pr ->
-                        ( { model | workspaces = Dict.update db (Maybe.map (\ws -> { ws | pull = Just pr })) model.workspaces }, Cmd.none )
-
-                    Err _ ->
-                        ( model, Cmd.none )
-
-            PPullAction ->
-                case ( D.decodeValue pullInfoDecoder value, currentDb model ) of
-                    ( Ok pr, Just db ) ->
-                        ( { model
-                            | dialog = Nothing
-                            , workspaces = Dict.update db (Maybe.map (\ws -> { ws | pull = Just pr })) model.workspaces
-                          }
-                        , Cmd.none
-                        )
-
-                    _ ->
-                        ( model, Cmd.none )
-
-            PPulls ->
-                ( { model
-                    | pulls =
-                        Just
-                            (D.decodeValue
-                                (D.field "pulls"
-                                    (D.list
-                                        (D.map5 PullSummary
-                                            (D.field "number" D.int)
-                                            (D.field "title" D.string)
-                                            (D.field "author" D.string)
-                                            (D.field "head" D.string)
-                                            (D.field "draft" D.bool)
-                                        )
-                                    )
-                                )
-                                value
-                                |> Result.mapError D.errorToString
-                            )
-                  }
-                , Cmd.none
-                )
-
-            PRename ->
-                requestChanges model
-
-            PDialogUsers ->
-                let
-                    users =
-                        Just (rowsOf T.userDecoder value)
-                in
-                case model.dialog of
-                    Just (RenameDialog d) ->
-                        ( { model | dialog = Just (RenameDialog { d | users = users }) }, Cmd.none )
-
-                    Just (DeleteDialog d) ->
-                        ( { model | dialog = Just (DeleteDialog { d | users = users }) }, Cmd.none )
-
-                    _ ->
-                        ( model, Cmd.none )
-
-            PHeader ->
-                let
-                    detail =
-                        model.detail
-
-                    header =
-                        rowsOf T.headerDecoder value |> List.head
-                in
-                ( { model | detail = { detail | header = header, missing = header == Nothing } }, Cmd.none )
-
-            PReferences ->
-                let
-                    detail =
-                        model.detail
-                in
-                ( { model | detail = { detail | references = rowsOf T.referenceDecoder value } }, Cmd.none )
-
-            PPrimitives ->
-                let
-                    detail =
-                        model.detail
-                in
-                ( { model | detail = { detail | primitives = rowsOf T.primitiveDecoder value } }, Cmd.none )
-
-            PEnumConsts ->
-                let
-                    detail =
-                        model.detail
-                in
-                ( { model | detail = { detail | enumConsts = rowsOf T.enumConstDecoder value } }, Cmd.none )
-
-            PListMembers db name ->
-                let
-                    tree =
-                        model.listTree
-                in
-                if tree.db == db then
-                    ( { model | listTree = { tree | members = Dict.insert name (rowsOf T.listRowDecoder value) tree.members } }, Cmd.none )
-
-                else
-                    ( model, Cmd.none )
-
-            PUsers name ->
-                let
-                    usedBy =
-                        model.usedBy
-                in
-                ( { model | usedBy = { usedBy | users = Dict.insert name (rowsOf T.userDecoder value) usedBy.users } }, Cmd.none )
-
-            PExample ->
-                let
-                    example =
-                        model.example
-
-                    path =
-                        D.list (D.oneOf [ D.string, D.map String.fromInt D.int ])
-
-                    collapsed =
-                        D.decodeValue (D.field "collapsed" (D.list (D.map2 Tuple.pair (D.field "path" path) (D.field "schema" D.string)))) value
-                            |> Result.withDefault []
-                in
-                ( { model
-                    | example =
-                        { example
-                            | value = D.decodeValue (D.field "value" T.jsonDecoder) value |> Result.toMaybe
-                            , collapsed = Dict.fromList collapsed
-                        }
-                  }
-                , Cmd.none
-                )
-
-            PDefinition ->
-                let
-                    definition =
-                        model.definition
-
-                    lineLink =
-                        D.oneOf
-                            [ D.map DrillIn (D.field "in" D.string)
-                            , D.map GoTo (D.field "ref" D.string)
-                            ]
-
-                    codeAndComment =
-                        D.map3 DefinitionLine (D.index 0 D.string) (D.index 1 D.string) (D.index 2 (D.nullable lineLink))
-                in
-                ( { model
-                    | definition =
-                        { definition
-                            | lines = D.decodeValue (D.field "lines" (D.list codeAndComment)) value |> Result.withDefault []
-                            , unfolded = Set.empty
-                        }
-                  }
-                , Cmd.none
-                )
-
-            PDeliver how ->
-                ( { model
-                    | status =
-                        Just
-                            (case how of
-                                "definition-copy" ->
-                                    "Copied the definition."
-
-                                "definition-download" ->
-                                    "Downloaded the definition."
-
-                                "copy" ->
-                                    "Copied the whole example."
-
-                                "download" ->
-                                    "Downloaded the whole example."
-
-                                "log" ->
-                                    "Copied the change log."
-
-                                _ ->
-                                    "Exported the taxonomy."
-                            )
-                  }
-                , Cmd.none
-                )
-
 
 
 -- VIEW
@@ -4254,26 +4668,38 @@ restOfHeight =
 view : Model -> Browser.Document Msg
 view model =
     { title =
-        case currentWorkspace model of
-            Just ws ->
-                (currentParams model |> Maybe.andThen .selected |> Maybe.map (\s -> s ++ " · ") |> Maybe.withDefault "") ++ ws.title
+        case currentTab model of
+            Just ( _, tab ) ->
+                (case tab.file of
+                    Open _ ->
+                        tab.params.selected |> Maybe.map (\s -> s ++ " · ") |> Maybe.withDefault ""
+
+                    _ ->
+                        ""
+                )
+                    ++ tab.title
 
             Nothing ->
-                currentOpening model |> Maybe.map .title |> Maybe.withDefault "Orange Button Taxonomy Editor"
+                "Orange Button Taxonomy Editor"
     , body =
         [ -- no focus style of elm-ui's, which shows on a click too: index.html rings keyboard focus only
           layoutWith { options = [ focusStyle { borderColor = Nothing, backgroundColor = Nothing, shadow = Nothing } ] } [ height fill, Font.size 14, Font.family [ Font.typeface "system-ui", Font.sansSerif ], inFront (dialogView model) ]
             (column [ width fill, height fill, minHeightZero ]
                 [ topBar model
                 , notices model
-                , case ( model.route, currentWorkspace model ) of
-                    ( InWorkspace _ p, Just ws ) ->
-                        workspaceView model ws p
+                , case currentTab model of
+                    Just ( db, tab ) ->
+                        case tab.file of
+                            Open ws ->
+                                workspaceView model tab ws
 
-                    ( InWorkspace _ _, Nothing ) ->
-                        openingView (currentOpening model)
+                            CouldNotOpen why ->
+                                failedView db tab why
 
-                    _ ->
+                            Loading ->
+                                el [ padding 24, Font.color grey ] (text ("Importing " ++ tab.title ++ "…"))
+
+                    Nothing ->
                         el [ width fill, height fill, minHeightZero, scrollbarY ] (home model)
                 , workspaceTabs model
                 ]
@@ -4396,15 +4822,15 @@ topBar model =
                     Just ws ->
                         [ -- the edit group: nothing until there is something to take back or save
                           row [ spacing 8 ]
-                            [ if ws.undo + ws.redo > 0 then
-                                row [ spacing 4 ] [ historyButton Undo "Undo" ws.undo, historyButton Redo "Redo" ws.redo ]
+                            [ if ws.history.undo + ws.history.redo > 0 then
+                                row [ spacing 4 ] [ historyButton Undo "Undo" ws.history.undo, historyButton Redo "Redo" ws.history.redo ]
 
                               else
                                 none
-                            , if ws.unsaved > 0 then
+                            , if ws.changes.unsaved > 0 then
                                 button [] OpenSave "Save to GitHub…"
 
-                              else if ws.pull == Nothing && ws.branch /= Nothing then
+                              else if ws.saved.pull == Nothing && ws.saved.branch /= Nothing then
                                 button [] (OpenPullDialog "Update the taxonomy") "Open a pull request…"
 
                               else
@@ -4416,7 +4842,7 @@ topBar model =
                     Nothing ->
                         []
                )
-            ++ [ case model.gitHub of
+            ++ [ case model.gitHub.user of
                     Just user ->
                         row [ spacing 8 ]
                             [ el [ Font.color grey, htmlAttribute (Html.Attributes.id "signed-in-as") ] (text ("@" ++ user.login))
@@ -4434,33 +4860,7 @@ with a + after them to open a file. The bar is the last row of the page's column
 views above shrink to make room and nothing is drawn under it. -}
 workspaceTabs : Model -> Element Msg
 workspaceTabs model =
-    let
-        open ws =
-            { source = ws.source
-            , title = ws.title
-            , mark =
-                if ws.unsaved > 0 then
-                    text " ●"
-
-                else
-                    none
-            }
-
-        notOpen o =
-            { source = o.source
-            , title = o.title
-            , mark =
-                if o.error == Nothing then
-                    text " …"
-
-                else
-                    el [ Font.color red, htmlAttribute (Html.Attributes.title "Could not be opened") ] (text " !")
-            }
-
-        tabs =
-            Dict.union (Dict.map (\_ -> open) model.workspaces) (Dict.map (\_ -> notOpen) model.opening)
-    in
-    if Dict.isEmpty tabs then
+    if Dict.isEmpty model.tabs then
         none
 
     else
@@ -4475,13 +4875,13 @@ workspaceTabs model =
             , htmlAttribute (Html.Attributes.attribute "role" "navigation")
             , htmlAttribute (Html.Attributes.attribute "aria-label" "Workspaces")
             ]
-            (List.map (\( db, tab ) -> workspaceTab (currentDb model == Just db) db tab) (Dict.toList tabs)
+            (List.map (\( db, tab ) -> workspaceTab (model.page == OnTab db) db tab) (Dict.toList model.tabs)
                 ++ [ openFileTab ]
             )
 
 
 {-| One tab: its title, a mark for unsaved changes, loading or a failure, and its × -}
-workspaceTab : Bool -> String -> { source : Source, title : String, mark : Element Msg } -> Element Msg
+workspaceTab : Bool -> String -> Tab -> Element Msg
 workspaceTab active db tab =
     row
         ([ moveUp 1
@@ -4510,8 +4910,25 @@ workspaceTab active db tab =
                         []
                    )
             )
-            { url = Route.toString (InWorkspace tab.source defaultParams)
-            , label = row [] [ text tab.title, tab.mark ]
+            { -- where it was left
+              url = Route.toString (InWorkspace tab.source tab.params)
+            , label =
+                row []
+                    [ text tab.title
+                    , case tab.file of
+                        Open ws ->
+                            if ws.changes.unsaved > 0 then
+                                text " ●"
+
+                            else
+                                none
+
+                        Loading ->
+                            text " …"
+
+                        CouldNotOpen _ ->
+                            el [ Font.color red, htmlAttribute (Html.Attributes.title "Could not be opened") ] (text " !")
+                    ]
             }
         , Input.button
             [ paddingXY 6 2
@@ -4527,26 +4944,19 @@ workspaceTab active db tab =
         ]
 
 
-{-| What a tab shows until its file is open. A file from disk is not tried again: its text
-would only fail the same way. -}
-openingView : Maybe Opening -> Element Msg
-openingView opening =
+{-| What a tab shows when its file could not be opened. A file from disk is not tried again: its
+text would only fail the same way. -}
+failedView : String -> Tab -> String -> Element Msg
+failedView db tab why =
     column [ width fill, height fill, padding 24, spacing 16 ]
-        (case opening of
-            Just o ->
-                case ( o.error, o.source ) of
-                    ( Nothing, _ ) ->
-                        [ el [ Font.color grey ] (text ("Importing " ++ o.title ++ "…")) ]
+        [ couldNotOpen tab.title why
+        , case tab.source of
+            Local _ ->
+                button [] PickFile "Open a file…"
 
-                    ( Just err, Local _ ) ->
-                        [ couldNotOpen o.title err, button [] PickFile "Open a file…" ]
-
-                    ( Just err, _ ) ->
-                        [ couldNotOpen o.title err, button [] (OpenAgain o.source) "Try again" ]
-
-            Nothing ->
-                []
-        )
+            _ ->
+                button [] (OpenAgain db) "Try again"
+        ]
 
 
 couldNotOpen : String -> String -> Element Msg
@@ -4591,8 +5001,8 @@ notices model =
 
             Nothing ->
                 none
-        , case ( model.status, model.route ) of
-            ( Just status, InWorkspace _ _ ) ->
+        , case ( model.status, model.page ) of
+            ( Just status, OnTab _ ) ->
                 el [ paddingXY 16 6, Font.color grey ] (text status)
 
             _ ->
@@ -4620,11 +5030,11 @@ pullsView : Model -> Element Msg
 pullsView model =
     let
         ( owner, name ) =
-            taxonomyOwnerAndName model
+            taxonomyOwnerAndName model.gitHub
     in
     column [ spacing 8, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 }, htmlAttribute (Html.Attributes.id "open-pulls") ]
-        [ el [ Font.size 16, Font.semiBold ] (text ("Pull requests in " ++ model.taxonomyRepo))
-        , case model.pulls of
+        [ el [ Font.size 16, Font.semiBold ] (text ("Pull requests in " ++ model.gitHub.taxonomyRepo))
+        , case model.gitHub.pulls of
             Nothing ->
                 el [ Font.color grey, Font.size 12 ] (text "Asking GitHub…")
 
@@ -4639,7 +5049,7 @@ pullsView model =
                     (List.map
                         (\pr ->
                             link [ width fill, paddingXY 8 6, Border.rounded 4, mouseOver [ Background.color hairline ] ]
-                                { url = Route.toString (InWorkspace (Pull { owner = owner, repo = name, number = pr.number }) defaultParams)
+                                { url = tabUrl model (Pull { owner = owner, repo = name, number = pr.number })
                                 , label =
                                     row [ spacing 12, width fill ]
                                         [ el [ Font.color grey, Font.size 12 ] (text ("#" ++ String.fromInt pr.number))
@@ -4665,24 +5075,21 @@ sourceFormView : Model -> Element Msg
 sourceFormView model =
     column [ spacing 12, width fill, paddingEach { top = 12, bottom = 0, left = 0, right = 0 } ]
         [ el [ Font.size 16, Font.semiBold ] (text "From GitHub")
-        , sourceFields model "source" "Open"
+        , sourceFields StartForm model.gitHub model.startForm "source" "Open"
         , paragraph [ Font.color grey, Font.size 12 ]
             [ text "Suggestions are the taxonomy repository, its forks and you, when signed in. Paste a link to a GitHub branch into any field to fill all three, or a link to a pull request to open it." ]
         ]
 
 
-{-| The owner, repository and ref fields of model.sourceForm, with their suggestions, and
+{-| The owner, repository and ref fields of a source form, with their suggestions, and
 the button that opens or compares; ids start with the prefix -}
-sourceFields : Model -> String -> String -> Element Msg
-sourceFields model prefix action =
+sourceFields : FormPlace -> GitHubInfo -> SourceForm -> String -> String -> Element Msg
+sourceFields place gitHub f prefix action =
     let
-        f =
-            model.sourceForm
-
         field which id label w value =
             let
                 shown =
-                    shownSuggestions model which
+                    shownSuggestions gitHub f which
 
                 dropdown =
                     if List.isEmpty shown then
@@ -4711,7 +5118,7 @@ sourceFields model prefix action =
                                          , pointer
                                          , htmlAttribute (Html.Attributes.attribute "role" "option")
                                          , htmlAttribute (Html.Attributes.attribute "aria-selected" (if i == f.index then "true" else "false"))
-                                         , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( SourcePick which v, True )))
+                                         , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( SourcePick place which v, True )))
                                          ]
                                             ++ (if i == f.index then
                                                     [ Background.color orangeTint ]
@@ -4731,10 +5138,10 @@ sourceFields model prefix action =
                             |> D.andThen
                                 (\k ->
                                     if List.member k [ "ArrowDown", "ArrowUp", "Enter" ] then
-                                        D.succeed ( SourceKey which k, True )
+                                        D.succeed ( SourceKey place which k, True )
 
                                     else if k == "Escape" then
-                                        D.succeed ( SourceKey which k, False )
+                                        D.succeed ( SourceKey place which k, False )
 
                                     else
                                         D.fail "typing"
@@ -4748,10 +5155,10 @@ sourceFields model prefix action =
                     , htmlAttribute (Html.Attributes.attribute "autocomplete" "off")
                     , htmlAttribute (Html.Attributes.attribute "spellcheck" "false")
                     , htmlAttribute keys
-                    , Events.onFocus (SourceFocus which)
-                    , Events.onLoseFocus SourceBlur
+                    , Events.onFocus (SourceFocus place which)
+                    , Events.onLoseFocus (SourceBlur place)
                     ]
-                    { onChange = SourceInput which
+                    { onChange = SourceInput place which
                     , text = value
                     , placeholder = Nothing
                     , label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text label)
@@ -4762,49 +5169,49 @@ sourceFields model prefix action =
         [ field OwnerField (prefix ++ "-owner") "Owner" 170 f.owner
         , field RepoField (prefix ++ "-repo") "Repository" 220 f.repo
         , field RefField (prefix ++ "-ref") "Branch, tag or commit" 180 f.ref
-        , el [ alignBottom ] (primaryButton OpenGitHubSource action)
+        , el [ alignBottom ] (primaryButton (SourceSubmit place) action)
         ]
 
 
-workspaceView : Model -> Workspace -> Params -> Element Msg
-workspaceView model ws p =
+workspaceView : Model -> Tab -> Workspace -> Element Msg
+workspaceView model tab ws =
     column [ width fill, height fill, minHeightZero ]
-        [ case ws.pull of
+        [ case ws.saved.pull of
             Just pr ->
-                pullBar model ws pr
+                pullBar model.gitHub pr
 
             Nothing ->
                 none
         , row [ width fill, height fill, minHeightZero, clip ]
-            [ leftPanel model ws p
-            , rightPanel model ws p
+            [ leftPanel tab.params ws
+            , rightPanel model tab ws
             ]
         ]
 
 
 {-| The branch a save can commit onto: the workspace's, but for a pull request only when the
 person signed in opened it. Anyone else's edits go to a branch of their own. -}
-commitsOnto : Model -> Workspace -> Maybe { repo : String, branch : String }
-commitsOnto model ws =
-    case ws.pull of
+commitsOnto : GitHubInfo -> SavedState -> Maybe { repo : String, branch : String }
+commitsOnto gitHub saved =
+    case saved.pull of
         Just pr ->
-            if Maybe.map .login model.gitHub == Just pr.author then
-                ws.branch
+            if Maybe.map .login gitHub.user == Just pr.author then
+                saved.branch
 
             else
                 Nothing
 
         Nothing ->
-            ws.branch
+            saved.branch
 
 
 {-| A pull request workspace's bar: what it is, where it stands, and reviewing and merging
 it (design doc, GitHub integration, Pull requests) -}
-pullBar : Model -> Workspace -> PullInfo -> Element Msg
-pullBar model ws pr =
+pullBar : GitHubInfo -> PullInfo -> Element Msg
+pullBar gitHub pr =
     let
         mine =
-            Maybe.map .login model.gitHub == Just pr.author
+            Maybe.map .login gitHub.user == Just pr.author
 
         stateColor =
             case pr.state of
@@ -4867,7 +5274,7 @@ pullBar model ws pr =
 
           else
             none
-        , if pr.state == "open" && pr.canMerge && pr.mergeable == Just True && model.gitHub /= Nothing then
+        , if pr.state == "open" && pr.canMerge && pr.mergeable == Just True && gitHub.user /= Nothing then
             primaryButton OpenMerge "Merge…"
 
           else
@@ -4883,14 +5290,14 @@ pullBar model ws pr =
 {-| Filters as pills before the input; a list of completions under it while a word is
 being typed. The keys the list needs are kept from the input; so is Backspace when it
 takes back a pill. -}
-searchBox : Model -> Element Msg
-searchBox model =
+searchBox : ListPage -> Element Msg
+searchBox l =
     let
         box =
-            model.searchBox
+            l.searchBox
 
         shown =
-            visibleCompletions model
+            visibleCompletions l
 
         open =
             not (List.isEmpty shown)
@@ -4927,10 +5334,10 @@ searchBox model =
                  , paddingXY 12 6
                  , pointer
                  , htmlAttribute (Html.Attributes.attribute "role" "option")
-                 , htmlAttribute (Html.Attributes.attribute "aria-selected" (if i == model.completionIndex then "true" else "false"))
+                 , htmlAttribute (Html.Attributes.attribute "aria-selected" (if i == l.completionIndex then "true" else "false"))
                  , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( AcceptCompletion chosen, True )))
                  ]
-                    ++ (if i == model.completionIndex then
+                    ++ (if i == l.completionIndex then
                             [ Background.color orangeTint ]
 
                         else
@@ -5007,8 +5414,18 @@ searchBox model =
         )
 
 
-leftPanel : Model -> Workspace -> Params -> Element Msg
-leftPanel model ws p =
+{-| How many edits a workspace's changes are -}
+changeCount : Workspace -> Int
+changeCount ws =
+    ws.changes.own |> Maybe.map (.edits >> List.length) |> Maybe.withDefault 0
+
+
+leftPanel : Params -> Workspace -> Element Msg
+leftPanel p ws =
+    let
+        l =
+            ws.list
+    in
     column
         [ width (px 380)
         , height fill
@@ -5017,11 +5434,11 @@ leftPanel model ws p =
         , Border.color line
         ]
         [ column [ width fill, padding 12, spacing 8 ]
-            [ searchBox model
-            , crumbs model
+            [ searchBox l
+            , crumbs l.trail
             , row [ width fill, Font.color grey, Font.size 12 ]
                 [ text
-                    (case model.list.count of
+                    (case l.count of
                         Just n ->
                             String.fromInt n
                                 ++ (if n == 1 then
@@ -5035,8 +5452,8 @@ leftPanel model ws p =
                             "…"
                     )
                 , el [ alignRight, paddingXY 12 0 ]
-                    (if ws.changeCount > 0 then
-                        actionLink grey (ShowChanges True) ("Changes (" ++ String.fromInt ws.changeCount ++ ")")
+                    (if changeCount ws > 0 then
+                        actionLink grey (ShowChanges True) ("Changes (" ++ String.fromInt (changeCount ws) ++ ")")
 
                      else
                         -- no changes of its own: the view compares it with something else
@@ -5045,11 +5462,11 @@ leftPanel model ws p =
                     )
                 , el [ paddingXY 12 0 ] (actionLink grey OpenNew "+ New schema")
                 ]
-            , case model.list.error of
-                Just err ->
+            , case l.state of
+                ListFailed err ->
                     paragraph [ Font.color red ] [ text err ]
 
-                Nothing ->
+                _ ->
                     none
             ]
         , column
@@ -5068,9 +5485,9 @@ leftPanel model ws p =
                     )
                 )
             ]
-            (List.concatMap (listRows model ws p []) model.list.rows
+            (List.concatMap (listRows p ws []) l.rows
                 ++ [ -- not while new rows are about to replace the ones shown
-                     if model.list.loading && (List.isEmpty model.list.rows || List.member PListPage (Dict.values model.pending)) && not (model.list.replacing && not (List.isEmpty model.list.rows)) then
+                     if l.state == Extending || (List.isEmpty l.rows && List.member l.state [ Replacing, Refreshing ]) then
                         el [ padding 12, Font.color grey ] (text "Loading…")
 
                      else
@@ -5080,16 +5497,16 @@ leftPanel model ws p =
         ]
 
 
-crumbs : Model -> Element Msg
-crumbs model =
-    if List.isEmpty model.trail then
+crumbs : List Crumb -> Element Msg
+crumbs trail =
+    if List.isEmpty trail then
         none
 
     else
         wrappedRow [ spacing 6, Font.size 12 ]
             (List.indexedMap
                 (\i c -> el [ pointer, Font.color linkBlue, mouseOver [ Font.color linkHover ], Events.onClick (GoCrumb i) ] (text (c.label ++ " ›")))
-                model.trail
+                trail
             )
 
 
@@ -5118,24 +5535,21 @@ kindTitle kind =
 
 {-| A row of the list, and under an open object or array the rows of its members, indented
 a step for each level. The path is the row's and its open ancestors' names from the top. -}
-listRows : Model -> Workspace -> Params -> List String -> T.ListRow -> List (Element Msg)
-listRows model ws p parents r =
+listRows : Params -> Workspace -> List String -> T.ListRow -> List (Element Msg)
+listRows p ws parents r =
     let
         path =
             parents ++ [ r.name ]
-
-        tree =
-            model.listTree
 
         expandable =
             r.kind == "object" || r.kind == "array"
 
         open =
-            expandable && Just tree.db == currentDb model && Set.member path tree.open
+            expandable && Set.member path ws.list.open
 
         members =
             if open then
-                case Dict.get r.name tree.members of
+                case Dict.get r.name ws.list.members of
                     Just [] ->
                         [ el [ paddingEach { left = 12 + 16 * List.length path + 20, right = 12, top = 4, bottom = 4 }, Font.size 12, Font.color grey ]
                             (text
@@ -5149,7 +5563,7 @@ listRows model ws p parents r =
                         ]
 
                     Just rows ->
-                        List.concatMap (listRows model ws p path) rows
+                        List.concatMap (listRows p ws path) rows
 
                     Nothing ->
                         [ el [ paddingEach { left = 12 + 16 * List.length path + 20, right = 12, top = 4, bottom = 4 }, Font.size 12, Font.color grey ] (text "Loading…") ]
@@ -5242,7 +5656,7 @@ listRow ws p depth expandable open path r =
                    )
             )
             (nameWithKind r.name r.kind)
-        , if List.member r.name ws.changed then
+        , if List.member r.name ws.changes.changed then
             el [ Font.color orange, Font.size 12, htmlAttribute (Html.Attributes.title "changed") ] (text "●")
 
           else
@@ -5308,53 +5722,53 @@ nameWithKind name kind =
 -- Right panel
 
 
-rightPanel : Model -> Workspace -> Params -> Element Msg
-rightPanel model ws p =
+rightPanel : Model -> Tab -> Workspace -> Element Msg
+rightPanel model tab ws =
     column [ width fill, height fill, minHeightZero, scrollbarY, padding 24, spacing 16 ]
-        (if p.changes then
-            changesView model ws
+        (if tab.params.changes then
+            changesView model tab ws
 
          else
-         case ( p.selected, model.detail.header ) of
-            ( Nothing, _ ) ->
-                [ overview model ws ]
+            case ws.schema of
+                Nothing ->
+                    [ overview tab ws ]
 
-            ( Just name, Nothing ) ->
-                [ el [ Font.color grey ]
-                    (text
-                        (if model.detail.missing then
-                            "There is no schema named " ++ name ++ "."
+                Just page ->
+                    let
+                        ctx =
+                            { editing = model.editing, page = page }
+                    in
+                    case page.header of
+                        Asking ->
+                            [ el [ Font.color grey ] (text ("Loading " ++ page.name ++ "…")) ]
 
-                         else
-                            "Loading " ++ name ++ "…"
-                        )
-                    )
-                ]
+                        NoSuchSchema ->
+                            [ el [ Font.color grey ] (text ("There is no schema named " ++ page.name ++ ".")) ]
 
-            ( Just _, Just header ) ->
-                [ headerView model ws header
-                , tabBar model.editing p.tab
-                , case p.tab of
-                    Details ->
-                        details model header
+                        Found header ->
+                            [ headerView ctx ws header
+                            , tabBar model.editing tab.params.tab
+                            , case tab.params.tab of
+                                Details ->
+                                    details ctx header
 
-                    UsedBy ->
-                        usedByView model header.name
+                                UsedBy ->
+                                    usedByView ctx.page
 
-                    Example ->
-                        exampleView model header.name
+                                Example ->
+                                    exampleView ctx.page
 
-                    OpenApi ->
-                        definitionView model
-                ]
+                                OpenApi ->
+                                    definitionView ctx.page.definition
+                            ]
         )
 
 
 {-| With no schema chosen, what the file holds and what needs attention: its schemas by kind,
 then its warnings and problems by rule and kind. Every number opens the list of those
 schemas (design doc, Visual design) -}
-overview : Model -> Workspace -> Element Msg
-overview model ws =
+overview : Tab -> Workspace -> Element Msg
+overview tab ws =
     let
         all =
             Dict.values ws.problems |> List.concat
@@ -5363,7 +5777,7 @@ overview model ws =
             List.filter (\x -> x.severity == severity) all
 
         summary =
-            model.summary |> Maybe.andThen (\sm -> if Just sm.db == currentDb model then Just sm else Nothing)
+            ws.overview
 
         warnings =
             List.length (ofSeverity "soft")
@@ -5376,7 +5790,7 @@ overview model ws =
     in
     column [ width fill, spacing 32 ]
         [ column [ width fill, spacing 8 ]
-            [ el [ Font.size 24, Font.semiBold ] (text ws.title)
+            [ el [ Font.size 24, Font.semiBold ] (text tab.title)
             , paragraph []
                 ((case summary of
                     Just sm ->
@@ -5398,7 +5812,7 @@ overview model ws =
                             searchLink [ Font.color red ] "problems" (counted problems "problem" "problems")
                        , text ". Choose a schema from the list, or follow a number below."
                        ]
-                    ++ origin ws
+                    ++ origin tab.source ws.saved
                 )
             ]
         , case summary of
@@ -5412,12 +5826,12 @@ overview model ws =
             Nothing ->
                 el [ Font.color grey ] (text "Counting…")
         , countedSection "Changes"
-            ws.changeCount
-            [ if ws.changeCount == 0 then
+            (changeCount ws)
+            [ if changeCount ws == 0 then
                 el [ Font.color grey ] (text "No edits since it was opened.")
 
               else
-                row [ spacing 8 ] [ text ((if ws.changeCount == 1 then "One edit" else thousands ws.changeCount ++ " edits") ++ " since it was opened."), actionLink linkBlue (ShowChanges True) "Show the change log" ]
+                row [ spacing 8 ] [ text ((if changeCount ws == 1 then "One edit" else thousands (changeCount ws) ++ " edits") ++ " since it was opened."), actionLink linkBlue (ShowChanges True) "Show the change log" ]
             ]
         ]
 
@@ -5428,7 +5842,7 @@ overviewKinds =
     [ ( "element", "element" ), ( "item_type", "item type" ), ( "object", "object" ), ( "array", "array" ) ]
 
 
-kindsTable : Summary -> Element Msg
+kindsTable : Overview -> Element Msg
 kindsTable sm =
     let
         count k =
@@ -5496,7 +5910,7 @@ ruleInOverview rule =
 
 
 {-| Problems or warnings by rule and kind; nothing when there are none -}
-rulesTable : Summary -> String -> Color -> List T.Problem -> Maybe (Element Msg)
+rulesTable : Overview -> String -> Color -> List T.Problem -> Maybe (Element Msg)
 rulesTable sm title color found =
     if List.isEmpty found then
         Nothing
@@ -5597,9 +6011,9 @@ thousands n =
         go (String.fromInt n)
 
 
-origin : Workspace -> List (Element Msg)
-origin ws =
-        [ case ( ws.source, ws.origin ) of
+origin : Source -> SavedState -> List (Element Msg)
+origin source saved =
+        [ case ( source, saved.origin ) of
             ( GitHub g, Just o ) ->
                 text (" Opened from " ++ o.path ++ " in " ++ g.owner ++ "/" ++ g.repo ++ " at " ++ g.ref ++ " (" ++ String.left 7 o.commit ++ ").")
 
@@ -5616,7 +6030,7 @@ origin ws =
                         ++ " ("
                         ++ String.left 7 o.commit
                         ++ ")."
-                        ++ (if ws.baseUnreadable then
+                        ++ (if saved.baseUnreadable then
                                 " Its base holds no taxonomy the editor reads, so changes are counted from here."
 
                             else
@@ -5629,21 +6043,28 @@ origin ws =
         ]
 
 
-headerView : Model -> Workspace -> T.Header -> Element Msg
-headerView model ws header =
+{-| What the right panel's views of a schema need: the schema, and whether it is being edited -}
+type alias Context =
+    { editing : Bool
+    , page : SchemaPage
+    }
+
+
+headerView : Context -> Workspace -> T.Header -> Element Msg
+headerView ctx ws header =
     column [ width fill, spacing 12 ]
         [ row [ spacing 12, width fill ]
             [ el [ Font.size 24, Font.semiBold ] (text header.name)
-            , kindLine model header
+            , kindLine ctx header
             , if header.deprecated then
                 deprecatedTag
 
               else
                 none
-            , if model.editing then
+            , if ctx.editing then
                 row [ alignRight, spacing 12 ]
                     [ Input.checkbox [ Font.size 14 ]
-                        { onChange = \b -> ApplyEdit AfterPlain (Edit.SetDeprecated header.name b)
+                        { onChange = \b -> ApplyEdit (Edit.SetDeprecated header.name b)
                         , icon = Input.defaultCheckbox
                         , checked = header.deprecated
                         , label = Input.labelRight [] (text "Deprecated")
@@ -5655,16 +6076,16 @@ headerView model ws header =
               else
                 none
             ]
-        , if model.editing && header.kind == "element" then
-            adder model header AllOf "Add an item type"
+        , if ctx.editing && header.kind == "element" then
+            adder ctx header AllOf "Add an item type"
 
           else
             none
-        , if model.editing then
+        , if ctx.editing then
             -- out by the box's border and padding, so the text stays where it is read
             column [ width fill, spacing 6, moveLeft 7 ]
-                [ inPlaceField model "Description" "Add a description" [] FDescription
-                , inPlaceField model "Usage tips" "Add usage tips" [] FUsageTips
+                [ inPlaceField ctx "Description" "Add a description" [] FDescription
+                , inPlaceField ctx "Usage tips" "Add usage tips" [] FUsageTips
                 ]
 
           else
@@ -5716,12 +6137,12 @@ headerView model ws header =
 {-| The schema's kind in muted text beside its name; an element's item types follow it, so
 they are shown once (design doc, Visual design). Editing, each item type has a remove
 button, and the adder under the title row adds one. -}
-kindLine : Model -> T.Header -> Element Msg
-kindLine model header =
+kindLine : Context -> T.Header -> Element Msg
+kindLine ctx header =
     let
         itemTypes =
             if header.kind == "element" then
-                List.filter (\r -> r.relation == "allOf") model.detail.references
+                List.filter (\r -> r.relation == "allOf") ctx.page.references
 
             else
                 []
@@ -5729,7 +6150,7 @@ kindLine model header =
         itemType r =
             row [ spacing 2 ]
                 [ mutedLink ("in:" ++ header.name) r.name
-                , if model.editing then
+                , if ctx.editing then
                     Input.button
                         [ Font.color grey
                         , mouseOver [ Font.color ink ]
@@ -5739,7 +6160,7 @@ kindLine model header =
                         ]
                         { onPress =
                             Just
-                                (ApplyEdit AfterPlain
+                                (ApplyEdit
                                     (Edit.RemoveReference { parent = header.name, relation = AllOf, child = r.name })
                                 )
                         , label = text "×"
@@ -5827,9 +6248,9 @@ onKey key msg =
 
 {-| An input whose edit applies when it loses focus. A rejected edit keeps the text,
 outlined, with the reason under it and a Revert button; Escape reverts too. -}
-textField : Model -> Bool -> String -> Field -> Element Msg
-textField model multiline label field =
-    textFieldWith model
+textField : Context -> Bool -> String -> Field -> Element Msg
+textField ctx multiline label field =
+    textFieldWith ctx
         multiline
         (if label == "" then
             Input.labelHidden "value"
@@ -5844,9 +6265,9 @@ textField model multiline label field =
 
 {-| A field edited where its text is read: no label above it (screen readers have its name)
 and a faint box, so Edit mode moves nothing (design doc, Visual design) -}
-inPlaceField : Model -> String -> String -> List (Attribute Msg) -> Field -> Element Msg
-inPlaceField model label hint attrs =
-    textFieldWith model
+inPlaceField : Context -> String -> String -> List (Attribute Msg) -> Field -> Element Msg
+inPlaceField ctx label hint attrs =
+    textFieldWith ctx
         True
         (Input.labelHidden label)
         (Just (Input.placeholder [ Font.color grey ] (text hint)))
@@ -5856,10 +6277,10 @@ inPlaceField model label hint attrs =
 {-| A table cell edited in place: its text sits where the column's other text does, and its
 box shows only on hover or focus, so a table of them still reads as a table (design doc,
 Visual design) -}
-cellField : Model -> String -> Field -> Element Msg
-cellField model label field =
+cellField : Context -> String -> Field -> Element Msg
+cellField ctx label field =
     el [ width fill, moveLeft 7 ]
-        (textFieldWith model
+        (textFieldWith ctx
             False
             (Input.labelHidden label)
             Nothing
@@ -5874,11 +6295,11 @@ cellField model label field =
         )
 
 
-textFieldWith : Model -> Bool -> Input.Label Msg -> Maybe (Input.Placeholder Msg) -> List (Attribute Msg) -> Field -> Element Msg
-textFieldWith model multiline labelEl placeholder extra field =
+textFieldWith : Context -> Bool -> Input.Label Msg -> Maybe (Input.Placeholder Msg) -> List (Attribute Msg) -> Field -> Element Msg
+textFieldWith ctx multiline labelEl placeholder extra field =
     let
         err =
-            Dict.get (fieldKey field) model.drafts |> Maybe.andThen .error
+            Dict.get (fieldKey field) ctx.page.drafts |> Maybe.andThen .error
 
         attrs =
             [ width fill, paddingXY 8 6, Events.onLoseFocus (CommitDraft field), onKey "Escape" (RevertDraft field) ]
@@ -5893,10 +6314,10 @@ textFieldWith model multiline labelEl placeholder extra field =
     in
     column [ width fill, spacing 4 ]
         [ if multiline then
-            Input.multiline attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = placeholder, label = labelEl, spellcheck = True }
+            Input.multiline attrs { onChange = DraftChanged field, text = fieldValue ctx.page field, placeholder = placeholder, label = labelEl, spellcheck = True }
 
           else
-            Input.text attrs { onChange = DraftChanged field, text = fieldValue model field, placeholder = placeholder, label = labelEl }
+            Input.text attrs { onChange = DraftChanged field, text = fieldValue ctx.page field, placeholder = placeholder, label = labelEl }
         , case err of
             Just e ->
                 -- Revert first, where it stays in reach however long the reason
@@ -5907,7 +6328,7 @@ textFieldWith model multiline labelEl placeholder extra field =
         ]
 
 
-tabBar : Bool -> Tab -> Element Msg
+tabBar : Bool -> SchemaTab -> Element Msg
 tabBar editing current =
     row [ spacing 4, width fill, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
         (List.map
@@ -6011,7 +6432,7 @@ referenceAction : T.Header -> T.Reference -> Element Msg
 referenceAction header r =
     if r.via == header.name then
         rowAction red
-            (ApplyEdit AfterPlain
+            (ApplyEdit
                 (Edit.RemoveReference
                     { parent = header.name
                     , relation = Edit.relationFromString r.relation |> Maybe.withDefault AllOf
@@ -6053,8 +6474,8 @@ itemsAreChoice count current onChange =
 {-| An object's variants: a value of it is also one (oneOf) or at least one (anyOf) of these
 objects, its own and those it inherits. Editing, it gets more of its relation, or switches
 between the two; with none of its own, either can start the list. -}
-variantsSection : Model -> T.Header -> List T.Reference -> List T.Reference -> (List T.Reference -> Element Msg) -> Element Msg
-variantsSection model header own inherited refList =
+variantsSection : Context -> T.Header -> List T.Reference -> List T.Reference -> (List T.Reference -> Element Msg) -> Element Msg
+variantsSection ctx header own inherited refList =
     let
         ownRelation =
             List.head own |> Maybe.andThen (.relation >> Edit.relationFromString)
@@ -6090,13 +6511,13 @@ variantsSection model header own inherited refList =
                 Nothing ->
                     "Variants"
     in
-    if List.isEmpty lists && not model.editing then
+    if List.isEmpty lists && not ctx.editing then
         none
 
     else
         section title
             (lists
-                ++ (if not model.editing then
+                ++ (if not ctx.editing then
                         []
 
                     else
@@ -6110,31 +6531,31 @@ variantsSection model header own inherited refList =
                                         else
                                             OneOf
                                 in
-                                [ adder model header relation "Add a variant"
+                                [ adder ctx header relation "Add a variant"
                                 , actionLink linkBlue
-                                    (ApplyEdit AfterPlain (Edit.SetRelation { parent = header.name, from = relation, to = other }))
+                                    (ApplyEdit (Edit.SetRelation { parent = header.name, from = relation, to = other }))
                                     ("Make it " ++ String.toLower (relationLabel (Edit.relationToString other)))
                                 ]
 
                             Nothing ->
-                                [ adder model header OneOf "Add a variant: one of"
-                                , adder model header AnyOf "Add a variant: any of"
+                                [ adder ctx header OneOf "Add a variant: one of"
+                                , adder ctx header AnyOf "Add a variant: any of"
                                 ]
                    )
             )
 
 
 {-| Adding a reference: a link that opens a picker offering only allowed kinds -}
-adder : Model -> T.Header -> Relation -> String -> Element Msg
-adder model header relation label =
-    if not model.editing then
+adder : Context -> T.Header -> Relation -> String -> Element Msg
+adder ctx header relation label =
+    if not ctx.editing then
         none
 
     else
-        case model.picker of
+        case ctx.page.picker of
             Just picker ->
                 if picker.relation == relation then
-                    pickerView header picker
+                    pickerView picker
 
                 else
                     actionLink linkBlue (OpenPicker relation) ("+ " ++ label)
@@ -6143,8 +6564,8 @@ adder model header relation label =
                 actionLink linkBlue (OpenPicker relation) ("+ " ++ label)
 
 
-pickerView : T.Header -> Picker -> Element Msg
-pickerView header picker =
+pickerView : Picker -> Element Msg
+pickerView picker =
     column [ spacing 6, width (fill |> maximum 440), padding 12, Border.width 1, Border.color line, Border.rounded 6 ]
         [ Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), onKey "Escape" ClosePicker ]
             { onChange = PickerText
@@ -6161,7 +6582,7 @@ pickerView header picker =
                         , paddingXY 4 4
                         , pointer
                         , mouseOver [ Background.color wash ]
-                        , Events.onClick (ApplyEdit AfterPicker (Edit.AddReference { parent = header.name, relation = picker.relation, child = n }))
+                        , Events.onClick (PickSchema n)
                         , kindTitle k
                         ]
                         [ text n, mixedKindTag picker.suggestions k ]
@@ -6202,11 +6623,11 @@ suggestionBox id for =
     ]
 
 
-details : Model -> T.Header -> Element Msg
-details model header =
+details : Context -> T.Header -> Element Msg
+details ctx header =
     let
         refs =
-            model.detail.references
+            ctx.page.references
 
         own relation =
             List.filter (\r -> r.relation == relation && r.via == header.name) refs
@@ -6229,7 +6650,7 @@ details model header =
 
                               else
                                 none
-                            , if model.editing then
+                            , if ctx.editing then
                                 referenceAction header r
 
                               else
@@ -6253,15 +6674,15 @@ details model header =
         (case header.kind of
             "element" ->
                 -- its item types are in the header's kind line
-                [ valueCard model header ]
+                [ valueCard ctx header ]
 
             "item_type" ->
-                [ valueCard model header
-                , if List.isEmpty (refs |> List.filter (\r -> r.relation == "allOf")) && not model.editing then
+                [ valueCard ctx header
+                , if List.isEmpty (refs |> List.filter (\r -> r.relation == "allOf")) && not ctx.editing then
                     none
 
                   else
-                    section "Composes" [ refList (own "allOf" ++ inherited "allOf"), adder model header AllOf "Compose an item type" ]
+                    section "Composes" [ refList (own "allOf" ++ inherited "allOf"), adder ctx header AllOf "Compose an item type" ]
                 ]
 
             "object" ->
@@ -6273,19 +6694,19 @@ details model header =
                         parents
                   in
                   if List.isEmpty shown then
-                    if model.editing then
-                        adder model header AllOf "Inherit from an object"
+                    if ctx.editing then
+                        adder ctx header AllOf "Inherit from an object"
 
                     else
                         none
 
                   else
-                    section "All of" [ refList shown, adder model header AllOf "Inherit from an object" ]
+                    section "All of" [ refList shown, adder ctx header AllOf "Inherit from an object" ]
                 , column [ width fill, spacing 8, htmlAttribute (Html.Attributes.style "flex" "0 1 auto"), minHeightZero ]
                     [ countedHeading "Members" (List.length (own "properties" ++ inherited "properties"))
-                    , membersTable model header (adder model header Properties "Add a member") (own "properties" ++ inherited "properties")
+                    , membersTable ctx header (adder ctx header Properties "Add a member") (own "properties" ++ inherited "properties")
                     ]
-                , variantsSection model header (own "oneOf" ++ own "anyOf") (inherited "oneOf" ++ inherited "anyOf") refList
+                , variantsSection ctx header (own "oneOf" ++ own "anyOf") (inherited "oneOf" ++ inherited "anyOf") refList
                 ]
 
             _ ->
@@ -6299,10 +6720,10 @@ details model header =
                     count =
                         List.length (own (Edit.relationToString addRelation))
                 in
-                [ if model.editing then
+                [ if ctx.editing then
                     itemsAreChoice count
                         addRelation
-                        (\to -> ApplyEdit AfterPlain (Edit.SetRelation { parent = header.name, from = addRelation, to = to }))
+                        (\to -> ApplyEdit (Edit.SetRelation { parent = header.name, from = addRelation, to = to }))
 
                   else
                     none
@@ -6325,7 +6746,7 @@ details model header =
                         )
                         used
                     )
-                , adder model header addRelation "Add"
+                , adder ctx header addRelation "Add"
                 ]
         )
 
@@ -6335,8 +6756,8 @@ then objects, then arrays, each by name. The name links and reads as text until 
 with {} after an object's and [] after an array's; an inherited member names the object it
 comes from in grey. The value says what a document holds there ("string · 11 unit enumeration constants",
 "array of Warranty"). In Edit mode its own have a remove action, and the adder is last. -}
-membersTable : Model -> T.Header -> Element Msg -> List T.Reference -> Element Msg
-membersTable model header addMember members =
+membersTable : Context -> T.Header -> Element Msg -> List T.Reference -> Element Msg
+membersTable ctx header addMember members =
     let
         name =
             header.name
@@ -6390,7 +6811,7 @@ membersTable model header addMember members =
             , RuledColumn (fillPortion 3) "Value" (memberValue name)
             , RuledColumn (fillPortion 5) "Description" (\r -> oneLine [ Font.color grey ] (firstLineWhole r.description))
             ]
-                ++ (if model.editing then
+                ++ (if ctx.editing then
                         [ RuledColumn (px 110)
                             ""
                             (\r ->
@@ -6491,14 +6912,14 @@ memberValue name r =
 lineage already enumerates the field, new constants come from the narrowest inherited set,
 with their titles and descriptions; only then are they compatible. Otherwise any value of
 the field's type can be entered. -}
-enumerationEditor : Model -> String -> String -> String -> Element Msg
-enumerationEditor model name field jsonType =
+enumerationEditor : Context -> String -> String -> String -> Element Msg
+enumerationEditor ctx name field jsonType =
     let
         own =
-            List.filter (\o -> o.source == name && o.field == field) model.detail.enumConsts
+            List.filter (\o -> o.source == name && o.field == field) ctx.page.enumConsts
 
         inherited =
-            model.detail.enumConsts
+            ctx.page.enumConsts
                 |> List.filter (\o -> o.source /= name && o.field == field)
                 |> T.effectiveEnumerations
                 |> List.head
@@ -6515,16 +6936,16 @@ enumerationEditor model name field jsonType =
           else
             ruledTable
                 [ RuledColumn (px (codeWidth own)) "Constant" (\o -> mono (T.showConst o.const))
-                , RuledColumn (fillPortion 2) "Title" (\o -> cellField model "Title" (FEnumConstTitle field o.const))
-                , RuledColumn (fillPortion 3) "Description" (\o -> cellField model "Description" (FEnumConstDescription field o.const))
-                , RuledColumn (fillPortion 2) "Validation" (enumConstConstraints name field (constrainable model field))
-                , RuledColumn (px 70) "" (\o -> rowAction red (ApplyEdit AfterPlain (Edit.RemoveEnumConst name field (constValue o.const))) "Remove")
+                , RuledColumn (fillPortion 2) "Title" (\o -> cellField ctx "Title" (FEnumConstTitle field o.const))
+                , RuledColumn (fillPortion 3) "Description" (\o -> cellField ctx "Description" (FEnumConstDescription field o.const))
+                , RuledColumn (fillPortion 2) "Validation" (enumConstConstraints name field (constrainable ctx field))
+                , RuledColumn (px 70) "" (\o -> rowAction red (ApplyEdit (Edit.RemoveEnumConst name field (constValue o.const))) "Remove")
                 ]
                 own
-        , case model.constraintForm of
+        , case ctx.page.constraintForm of
             Just form ->
                 if form.field == field && List.member form.const ownConsts then
-                    constraintFormView model form
+                    constraintFormView ctx form
 
                 else
                     none
@@ -6546,7 +6967,7 @@ enumerationEditor model name field jsonType =
                         (List.map
                             (\o ->
                                 button [ Font.size 12, paddingXY 6 4 ]
-                                    (ApplyEdit AfterPlain (Edit.UpsertEnumConst name { field = field, const = constValue o.const, title = o.title, description = o.description }))
+                                    (ApplyEdit (Edit.UpsertEnumConst name { field = field, const = constValue o.const, title = o.title, description = o.description }))
                                     ("+ " ++ T.showConst o.const)
                             )
                             candidates
@@ -6555,9 +6976,9 @@ enumerationEditor model name field jsonType =
 
             Nothing ->
                 row [ spacing 8, width fill ]
-                    [ el [ width (fillPortion 1) ] (textField model False ("New " ++ field) (FNewConst field))
-                    , el [ width (fillPortion 2) ] (textField model False "Title" (FNewTitle field))
-                    , el [ width (fillPortion 3) ] (textField model False "Description" (FNewDescription field))
+                    [ el [ width (fillPortion 1) ] (textField ctx False ("New " ++ field) (FNewConst field))
+                    , el [ width (fillPortion 2) ] (textField ctx False "Title" (FNewTitle field))
+                    , el [ width (fillPortion 3) ] (textField ctx False "Description" (FNewDescription field))
                     , el [ alignBottom ] (button [] (AddFreeEnumConst field jsonType) "Add")
                     ]
         ]
@@ -6565,9 +6986,9 @@ enumerationEditor model name field jsonType =
 
 {-| The primitives an enumeration constant of field may constrain: the item type's others that have no
 format or pattern in the lineage, since the rules let only those take one per constant -}
-constrainable : Model -> String -> List String
-constrainable model field =
-    T.primitives model.detail.primitives
+constrainable : Context -> String -> List String
+constrainable ctx field =
+    T.primitives ctx.page.primitives
         |> List.map Tuple.first
         |> List.filter (\p -> p.prop /= field && p.format == Nothing && p.pattern == Nothing && p.jsonType == "string")
         |> List.map .prop
@@ -6588,7 +7009,7 @@ enumConstConstraints name field candidates o =
                 -- a long pattern is cut to the line, whole on hover
                 row [ width fill, spacing 6 ]
                     [ monoLine (T.showConstraints [ c ])
-                    , actionLink red (ApplyEdit AfterPlain (Edit.RemoveEnumConstProp name field (constValue o.const) c.prop)) "Remove"
+                    , actionLink red (ApplyEdit (Edit.RemoveEnumConstProp name field (constValue o.const) c.prop)) "Remove"
                     ]
             )
             o.constraints
@@ -6602,16 +7023,16 @@ enumConstConstraints name field candidates o =
         )
 
 
-constraintFormView : Model -> ConstraintForm -> Element Msg
-constraintFormView model form =
+constraintFormView : Context -> ConstraintForm -> Element Msg
+constraintFormView ctx form =
     let
         constrained =
-            model.detail.enumConsts
+            ctx.page.enumConsts
                 |> List.filter (\o -> o.field == form.field && o.const == form.const)
                 |> List.concatMap (.constraints >> List.map .prop)
 
         candidates =
-            constrainable model form.field |> List.filter (\p -> not (List.member p constrained))
+            constrainable ctx form.field |> List.filter (\p -> not (List.member p constrained))
     in
     column [ width fill, spacing 12, padding 12, Border.width 1, Border.color line, Border.rounded 6, htmlAttribute (Html.Attributes.attribute "aria-label" "New validation") ]
         [ paragraph [ Font.size 14 ] [ text ("When " ++ form.field ++ " is " ++ T.showConst form.const ++ ", require") ]
@@ -6720,9 +7141,9 @@ primitiveProps =
 
 
 {-| A new declaration: what the lineage already declares, or the usual shape of the prop -}
-newPrimitive : Model -> String -> T.Primitive
-newPrimitive model prop =
-    case T.primitives model.detail.primitives |> List.map Tuple.first |> List.filter (\p -> p.prop == prop) |> List.head of
+newPrimitive : Context -> String -> T.Primitive
+newPrimitive ctx prop =
+    case T.primitives ctx.page.primitives |> List.map Tuple.first |> List.filter (\p -> p.prop == prop) |> List.head of
         Just p ->
             p
 
@@ -6758,17 +7179,17 @@ usualPrimitive prop =
 format is enumeration; what it inherits shows in the table above and is edited on the item type it
 comes from. An inherited Value or Unit is listed too, saying it is declared here before it is
 given an enumeration here or its enumeration is narrowed. -}
-primitiveEditor : Model -> String -> Element Msg
-primitiveEditor model name =
+primitiveEditor : Context -> String -> Element Msg
+primitiveEditor ctx name =
     let
         own =
-            List.filter (\p -> p.source == name) model.detail.primitives
+            List.filter (\p -> p.source == name) ctx.page.primitives
 
         missing =
             List.filter (\prop -> not (List.member prop (List.map .prop own))) primitiveProps
 
         inheritedEnumerable =
-            T.primitives model.detail.primitives
+            T.primitives ctx.page.primitives
                 |> List.map Tuple.first
                 |> List.filter (\p -> enumerable p.prop && not (List.member p.prop (List.map .prop own)))
 
@@ -6779,7 +7200,7 @@ primitiveEditor model name =
                 ]
 
         others p =
-            List.filter (\d -> d.prop == p.prop && d.source /= name) model.detail.primitives
+            List.filter (\d -> d.prop == p.prop && d.source /= name) ctx.page.primitives
 
         names ds =
             List.intersperse (text " and ") (List.map (\d -> schemaLink ("in:" ++ name) d.source) ds)
@@ -6800,7 +7221,7 @@ primitiveEditor model name =
 
                           else
                             row [ Font.color grey, Font.size 12, spacing 4 ] (text "also declared by" :: names (others p))
-                        , el [ alignRight ] (actionLink red (ApplyEdit AfterPlain (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop))
+                        , el [ alignRight ] (actionLink red (ApplyEdit (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop))
                         ]
                     )
                 , smallRadio "Type"
@@ -6828,7 +7249,7 @@ primitiveEditor model name =
                       else
                         row [ Font.color grey, Font.size 12, spacing 4 ] (text "required anyway by" :: names requiredElsewhere)
                     ]
-                , formatEditor model name p
+                , formatEditor ctx name p
                 ]
 
         inheritedRow p =
@@ -6838,7 +7259,7 @@ primitiveEditor model name =
                     (text
                         ("Declare "
                             ++ p.prop
-                            ++ (if hasEnumeration model p.prop then
+                            ++ (if hasEnumeration ctx p.prop then
                                     " here to narrow its enumeration."
 
                                 else
@@ -6862,7 +7283,7 @@ primitiveEditor model name =
             wrappedRow [ spacing 6, paddingXY 0 4 ]
                 (el [ Font.color grey, Font.size 12 ] (text "Declare:")
                     :: List.map
-                        (\prop -> button [ Font.size 12, paddingXY 6 4 ] (SetPrimitive (toProperty (newPrimitive model prop))) ("+ " ++ prop))
+                        (\prop -> button [ Font.size 12, paddingXY 6 4 ] (SetPrimitive (toProperty (newPrimitive ctx prop))) ("+ " ++ prop))
                         missing
                 )
         , column [ width fill ] (List.map inheritedRow inheritedEnumerable)
@@ -6871,9 +7292,9 @@ primitiveEditor model name =
 
 {-| Whether a primitive with no enumeration constant, format or pattern shows the enumeration format: as chosen
 while the item type is open, else for a Unit, since units are almost always a set -}
-enumerationByDefault : String -> Model -> Bool
-enumerationByDefault prop model =
-    Dict.get prop model.enumerationChosen |> Maybe.withDefault (prop == "Unit")
+enumerationByDefault : String -> Context -> Bool
+enumerationByDefault prop ctx =
+    Dict.get prop ctx.page.enumerationChosen |> Maybe.withDefault (prop == "Unit")
 
 
 {-| Value and Unit may be enumerated -}
@@ -6882,19 +7303,19 @@ enumerable prop =
     prop == "Value" || prop == "Unit"
 
 
-hasEnumeration : Model -> String -> Bool
-hasEnumeration model prop =
-    List.any (\o -> o.field == prop) model.detail.enumConsts
+hasEnumeration : Context -> String -> Bool
+hasEnumeration ctx prop =
+    List.any (\o -> o.field == prop) ctx.page.enumConsts
 
 
 {-| How a primitive's values are limited: a pattern (empty for none), a date or date-time
 format, or an enumeration, which is offered as a format too. Enumeration constants, once there are any,
 fix the choice until they are removed. -}
-formatEditor : Model -> String -> T.Primitive -> Element Msg
-formatEditor model name p =
+formatEditor : Context -> String -> T.Primitive -> Element Msg
+formatEditor ctx name p =
     let
         enumConsts =
-            List.filter (\o -> o.field == p.prop) model.detail.enumConsts
+            List.filter (\o -> o.field == p.prop) ctx.page.enumConsts
 
         ownEnumConsts =
             List.filter (\o -> o.source == name) enumConsts
@@ -6908,7 +7329,7 @@ formatEditor model name p =
                     f
 
                 Nothing ->
-                    if enumerable p.prop && (not (List.isEmpty enumConsts) || (p.pattern == Nothing && enumerationByDefault p.prop model)) then
+                    if enumerable p.prop && (not (List.isEmpty enumConsts) || (p.pattern == Nothing && enumerationByDefault p.prop ctx)) then
                         "enumeration"
 
                     else
@@ -6966,7 +7387,7 @@ formatEditor model name p =
             [ -- enumeration constants fix the format until they are removed
               smallRadioWith "Validation" selected choices (\f -> f /= "enumeration" && not (List.isEmpty enumConsts)) choose
             , if selected == "pattern" && isString then
-                el [ width (fill |> maximum 480) ] (textField model False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
+                el [ width (fill |> maximum 480) ] (textField ctx False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
 
               else
                 none
@@ -6980,7 +7401,7 @@ formatEditor model name p =
 
                       else
                         none
-                    , enumerationEditor model name p.prop p.jsonType
+                    , enumerationEditor ctx name p.prop p.jsonType
                     ]
 
               else
@@ -6995,6 +7416,11 @@ dialogView model =
             none
 
         Just dialog ->
+            let
+                -- the workspace it is about
+                ws =
+                    dialogDb dialog |> Maybe.andThen (\db -> workspaceIn db model)
+            in
             el [ width fill, height fill, Background.color scrim ]
                 (column
                     [ centerX
@@ -7008,7 +7434,7 @@ dialogView model =
                     , htmlAttribute (Html.Attributes.attribute "role" "dialog")
                     , htmlAttribute (Html.Attributes.attribute "aria-modal" "true")
                     ]
-                    (dialogBody model dialog)
+                    (dialogBody model.gitHub ws dialog)
                 )
 
 
@@ -7057,25 +7483,43 @@ primaryButton =
     button [ Background.color ink, Font.color white, Border.color ink, mouseOver [ Background.color inkSoft ] ]
 
 
-dialogBody : Model -> Dialog -> List (Element Msg)
-dialogBody model dialog =
+{-| Closes a form sent to GitHub: Cancel, until it is sent. Then closing does not stop it. -}
+closeButton : Progress -> Element Msg
+closeButton progress =
+    button []
+        CloseDialog
+        (if progress == Sending then
+            "Close"
+
+         else
+            "Cancel"
+        )
+
+
+refusal : Progress -> Maybe String
+refusal progress =
+    case progress of
+        Refused why ->
+            Just why
+
+        _ ->
+            Nothing
+
+
+dialogBody : GitHubInfo -> Maybe Workspace -> Dialog -> List (Element Msg)
+dialogBody gitHub ws dialog =
     case dialog of
         RenameDialog d ->
             [ el [ Font.size 16, Font.semiBold ] (text ("Rename " ++ d.name))
             , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), onKey "Enter" ConfirmDialog ]
                 { onChange = DialogText, text = d.text, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "New name") }
             , usersSummary d.name d.users "they will refer to the new name."
-            , case model.detail.header of
-                Just h ->
-                    if h.kind == "item_type" then
-                        none
+            , if d.kind == "item_type" then
+                none
 
-                    else
-                        paragraph [ Font.size 12, Font.color amber ]
-                            [ text "Property names equal schema names, so every document that uses this one as a key must change too: a breaking change." ]
-
-                Nothing ->
-                    none
+              else
+                paragraph [ Font.size 12, Font.color amber ]
+                    [ text "Property names equal schema names, so every document that uses this one as a key must change too: a breaking change." ]
             , dialogError d.error
             , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", primaryButton ConfirmDialog "Rename" ]
             ]
@@ -7093,15 +7537,15 @@ dialogBody model dialog =
             , paragraph []
                 [ text "Paste a personal access token. The editor keeps it in this browser tab's memory only: it is gone when the page reloads or you sign out." ]
             , paragraph [ Font.color grey, Font.size 12 ]
-                [ text ("A fine-grained token needs access to " ++ model.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
+                [ text ("A fine-grained token needs access to " ++ gitHub.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
                 , newTabLink [ Font.color linkBlue ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
                 ]
             , Input.currentPassword [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), htmlAttribute (Html.Attributes.id "github-token"), onKey "Enter" SignIn ]
                 { onChange = SetToken, text = d.token, placeholder = Just (Input.placeholder [] (text "github_pat_…")), label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Token"), show = False }
-            , dialogError d.error
+            , dialogError (refusal d.progress)
             , row [ spacing 8, alignRight ]
-                [ button [] CloseDialog "Cancel"
-                , if d.checking then
+                [ closeButton d.progress
+                , if d.progress == Sending then
                     el [ paddingXY 12 6, Font.color grey ] (text "Checking…")
 
                   else
@@ -7109,98 +7553,92 @@ dialogBody model dialog =
                 ]
             ]
 
+        SavedDialog saved ->
+            [ el [ Font.size 16, Font.semiBold ] (text "Saved to GitHub")
+            , paragraph []
+                [ text "Committed to "
+                , newTabLink [ Font.color linkBlue, htmlAttribute (Html.Attributes.id "saved-branch-link") ] { url = saved.url, label = text saved.branch }
+                , text (" in " ++ saved.repo ++ ".")
+                , case Maybe.andThen (.saved >> .pull) ws of
+                    Just pr ->
+                        text (" Pull request #" ++ String.fromInt pr.number ++ " has the commit.")
+
+                    Nothing ->
+                        text " No pull request is open for it yet."
+                ]
+            , row [ spacing 8, alignRight ]
+                (case Maybe.andThen (.saved >> .pull) ws of
+                    Just _ ->
+                        [ primaryButton CloseDialog "Done" ]
+
+                    Nothing ->
+                        [ button [] CloseDialog "Done", primaryButton (OpenPullDialog saved.message) "Open a pull request…" ]
+                )
+            ]
+
         SaveDialog d ->
             let
-                ws =
-                    currentWorkspace model
+                onto =
+                    Maybe.andThen (.saved >> commitsOnto gitHub) ws
+
+                newBranchField =
+                    Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-branch") ]
+                        { onChange = SetSaveBranch, text = d.branch, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "New branch") }
             in
-            case d.saved of
-                Just saved ->
-                    [ el [ Font.size 16, Font.semiBold ] (text "Saved to GitHub")
-                    , paragraph []
-                        [ text "Committed to "
-                        , newTabLink [ Font.color linkBlue, htmlAttribute (Html.Attributes.id "saved-branch-link") ] { url = saved.url, label = text saved.branch }
-                        , text (" in " ++ saved.repo ++ ".")
-                        , case Maybe.andThen .pull ws of
-                            Just pr ->
-                                text (" Pull request #" ++ String.fromInt pr.number ++ " has the commit.")
+            [ el [ Font.size 16, Font.semiBold ] (text "Save to GitHub")
+            , paragraph []
+                [ text
+                    ("The workspace is committed as Master-OB-OpenAPI.yaml"
+                        ++ (if d.onto && onto /= Nothing then
+                                "."
 
-                            Nothing ->
-                                text " No pull request is open for it yet."
-                        ]
-                    , row [ spacing 8, alignRight ]
-                        (case Maybe.andThen .pull ws of
-                            Just _ ->
-                                [ primaryButton CloseDialog "Done" ]
+                            else
+                                (", on a new branch in " ++ gitHub.taxonomyRepo ++ " if you can write to it, or else in your fork.")
+                           )
+                        ++ (if Maybe.andThen (.saved >> .pull) ws /= Nothing then
+                                ""
 
-                            Nothing ->
-                                [ button [] CloseDialog "Done", primaryButton (OpenPullDialog d.message) "Open a pull request…" ]
-                        )
-                    ]
+                            else
+                                " No pull request is opened; that is a step of its own."
+                           )
+                    )
+                ]
+            , case onto of
+                Just b ->
+                    Input.radio [ spacing 8, htmlAttribute (Html.Attributes.id "save-onto") ]
+                        { onChange = SetSaveOnto
+                        , selected = Just d.onto
+                        , label = Input.labelHidden "Where to commit"
+                        , options =
+                            [ Input.option True (text ("Commit to " ++ b.branch ++ " in " ++ b.repo))
+                            , Input.option False (text "Commit to a new branch")
+                            ]
+                        }
 
                 Nothing ->
-                    let
-                        onto =
-                            Maybe.andThen (commitsOnto model) ws
+                    none
+            , if d.onto && onto /= Nothing then
+                none
 
-                        newBranchField =
-                            Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-branch") ]
-                                { onChange = SetSaveBranch, text = d.branch, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "New branch") }
-                    in
-                    [ el [ Font.size 16, Font.semiBold ] (text "Save to GitHub")
-                    , paragraph []
-                        [ text
-                            ("The workspace is committed as Master-OB-OpenAPI.yaml"
-                                ++ (if d.onto && onto /= Nothing then
-                                        "."
+              else
+                newBranchField
+            , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-message"), onKey "Enter" SaveToGitHub ]
+                { onChange = SetSaveMessage, text = d.message, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Commit message") }
+            , dialogError (refusal d.progress)
+            , row [ spacing 8, alignRight ]
+                [ closeButton d.progress
+                , if d.progress == Sending then
+                    el [ paddingXY 12 6, Font.color grey ] (text "Saving…")
 
-                                    else
-                                        (", on a new branch in " ++ model.taxonomyRepo ++ " if you can write to it, or else in your fork.")
-                                   )
-                                ++ (if Maybe.andThen .pull ws /= Nothing then
-                                        ""
-
-                                    else
-                                        " No pull request is opened; that is a step of its own."
-                                   )
-                            )
-                        ]
-                    , case onto of
-                        Just b ->
-                            Input.radio [ spacing 8, htmlAttribute (Html.Attributes.id "save-onto") ]
-                                { onChange = SetSaveOnto
-                                , selected = Just d.onto
-                                , label = Input.labelHidden "Where to commit"
-                                , options =
-                                    [ Input.option True (text ("Commit to " ++ b.branch ++ " in " ++ b.repo))
-                                    , Input.option False (text "Commit to a new branch")
-                                    ]
-                                }
-
-                        Nothing ->
-                            none
-                    , if d.onto && onto /= Nothing then
-                        none
-
-                      else
-                        newBranchField
-                    , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-message"), onKey "Enter" SaveToGitHub ]
-                        { onChange = SetSaveMessage, text = d.message, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Commit message") }
-                    , dialogError d.error
-                    , row [ spacing 8, alignRight ]
-                        [ button [] CloseDialog "Cancel"
-                        , if d.saving then
-                            el [ paddingXY 12 6, Font.color grey ] (text "Saving…")
-
-                          else
-                            primaryButton SaveToGitHub "Save"
-                        ]
-                    ]
+                  else
+                    primaryButton SaveToGitHub "Save"
+                ]
+            ]
 
         PullDialog d ->
             let
                 b =
-                    currentWorkspace model |> Maybe.andThen .branch
+                    Maybe.andThen (.saved >> .branch) ws
             in
             [ el [ Font.size 16, Font.semiBold ] (text "Open a pull request")
             , paragraph []
@@ -7208,16 +7646,16 @@ dialogBody model dialog =
                     ("A pull request from "
                         ++ (Maybe.map (\x -> x.branch ++ " in " ++ x.repo) b |> Maybe.withDefault "this branch")
                         ++ " into "
-                        ++ model.taxonomyRepo
+                        ++ gitHub.taxonomyRepo
                         ++ "'s default branch. Its description is the change log since the branch left it. Later saves to the branch become part of it."
                     )
                 ]
             , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "pull-title"), htmlAttribute (Html.Attributes.autofocus True), onKey "Enter" CreatePull ]
                 { onChange = SetPullTitle, text = d.title, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Title") }
-            , dialogError d.error
+            , dialogError (refusal d.progress)
             , row [ spacing 8, alignRight ]
-                [ button [] CloseDialog "Cancel"
-                , if d.opening then
+                [ closeButton d.progress
+                , if d.progress == Sending then
                     el [ paddingXY 12 6, Font.color grey ] (text "Opening…")
 
                   else
@@ -7238,10 +7676,10 @@ dialogBody model dialog =
                 , label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text (if approve then "Comment (optional)" else "What should change"))
                 , spellcheck = True
                 }
-            , dialogError d.error
+            , dialogError (refusal d.progress)
             , row [ spacing 8, alignRight ]
-                [ button [] CloseDialog "Cancel"
-                , if d.sending then
+                [ closeButton d.progress
+                , if d.progress == Sending then
                     el [ paddingXY 12 6, Font.color grey ] (text "Sending…")
 
                   else
@@ -7250,21 +7688,17 @@ dialogBody model dialog =
             ]
 
         MergeDialog d ->
-            let
-                ws =
-                    currentWorkspace model
-            in
-            case Maybe.andThen .pull ws of
+            case Maybe.andThen (.saved >> .pull) ws of
                 Just pr ->
                     [ el [ Font.size 16, Font.semiBold ] (text ("Merge pull request #" ++ String.fromInt pr.number ++ "?"))
                     , paragraph []
                         [ text
                             ("It merges "
-                                ++ (Maybe.andThen .origin ws |> Maybe.map (\o -> String.left 7 o.commit) |> Maybe.withDefault "the head")
+                                ++ (Maybe.andThen (.saved >> .origin) ws |> Maybe.map (\o -> String.left 7 o.commit) |> Maybe.withDefault "the head")
                                 ++ ", the commit open here, into "
                                 ++ pr.baseRef
                                 ++ ". If the branch has moved on since, GitHub refuses."
-                                ++ (if Maybe.map .unsaved ws |> Maybe.withDefault 0 |> (<) 0 then
+                                ++ (if Maybe.map (.changes >> .unsaved) ws |> Maybe.withDefault 0 |> (<) 0 then
                                         " Changes not saved here are not part of it."
 
                                     else
@@ -7272,10 +7706,10 @@ dialogBody model dialog =
                                    )
                             )
                         ]
-                    , dialogError d.error
+                    , dialogError (refusal d.progress)
                     , row [ spacing 8, alignRight ]
-                        [ button [] CloseDialog "Cancel"
-                        , if d.sending then
+                        [ closeButton d.progress
+                        , if d.progress == Sending then
                             el [ paddingXY 12 6, Font.color grey ] (text "Merging…")
 
                           else
@@ -7384,24 +7818,24 @@ dialogBody model dialog =
 
 {-| An element's or item type's value at a glance: its primitives merged over the lineage,
 and the enumeration constants in effect -}
-valueCard : Model -> T.Header -> Element Msg
-valueCard model header =
+valueCard : Context -> T.Header -> Element Msg
+valueCard ctx header =
     let
         name =
             header.name
 
         prims =
-            T.primitives model.detail.primitives
+            T.primitives ctx.page.primitives
 
         enumConsts =
-            T.effectiveEnumerations model.detail.enumConsts
+            T.effectiveEnumerations ctx.page.enumConsts
 
     in
     column [ width fill, spacing 32 ]
         [ -- the same line in Edit mode: the editor below has each primitive's own part
-          valueSummary header model.detail.primitives prims enumConsts
-        , if model.editing && header.kind == "item_type" then
-            primitiveEditor model name
+          valueSummary header ctx.page.primitives prims enumConsts
+        , if ctx.editing && header.kind == "item_type" then
+            primitiveEditor ctx name
 
           else
             column [ width fill, spacing 32 ] (List.map (enumerationTable header) enumConsts)
@@ -7631,25 +8065,25 @@ codeWidth values =
 
 {-| The primitives merged over an item type's lineage, while editing it: what each is, and
 the item types that declare it, where an inherited one is edited -}
-usedByView : Model -> String -> Element Msg
-usedByView model name =
+usedByView : SchemaPage -> Element Msg
+usedByView page =
     column [ width fill, spacing 12 ]
         [ row [ spacing 6, Font.size 12 ]
-            [ el [ pointer, Font.color linkBlue, mouseOver [ Font.color linkHover ], Events.onClick (Drill ("contains*:" ++ name) name) ]
-                (text ("List every schema that contains " ++ name ++ ", at any depth"))
+            [ el [ pointer, Font.color linkBlue, mouseOver [ Font.color linkHover ], Events.onClick (Drill ("contains*:" ++ page.name) page.name) ]
+                (text ("List every schema that contains " ++ page.name ++ ", at any depth"))
             ]
-        , case Dict.get name model.usedBy.users of
+        , case Dict.get page.name page.usedBy.users of
             Just [] ->
                 el [ Font.color grey ] (text "No schema uses this one.")
 
             _ ->
-                usersTree model name
+                usersTree page.usedBy page.name
         ]
 
 
-usersTree : Model -> String -> Element Msg
-usersTree model name =
-    case Dict.get name model.usedBy.users of
+usersTree : UsedByState -> String -> Element Msg
+usersTree usedBy name =
+    case Dict.get name usedBy.users of
         Nothing ->
             el [ Font.color grey ] (text "Loading…")
 
@@ -7659,7 +8093,7 @@ usersTree model name =
                     (\u ->
                         let
                             open =
-                                Set.member u.name model.usedBy.open
+                                Set.member u.name usedBy.open
                         in
                         column [ spacing 6 ]
                             [ row [ spacing 8 ]
@@ -7670,12 +8104,12 @@ usersTree model name =
                                 , kindTag u.kind
                                 ]
                             , if open then
-                                case Dict.get u.name model.usedBy.users of
+                                case Dict.get u.name usedBy.users of
                                     Just [] ->
                                         el [ paddingEach { left = 24, top = 0, right = 0, bottom = 0 }, Font.color grey, Font.size 12 ] (text "used by no other schema")
 
                                     _ ->
-                                        el [ paddingEach { left = 24, top = 0, right = 0, bottom = 0 } ] (usersTree model u.name)
+                                        el [ paddingEach { left = 24, top = 0, right = 0, bottom = 0 } ] (usersTree usedBy u.name)
 
                               else
                                 none
@@ -7689,11 +8123,11 @@ usersTree model name =
 -- Example
 
 
-exampleView : Model -> String -> Element Msg
-exampleView model name =
+exampleView : SchemaPage -> Element Msg
+exampleView page =
     let
         example =
-            model.example
+            page.example
     in
     column (width fill :: spacing 12 :: restOfHeight)
         [ wrappedRow [ spacing 12 ]
@@ -7714,7 +8148,7 @@ exampleView model name =
             ( Nothing, Just value ) ->
                 codeBox "example" (Deliver "copy") "Copy the whole example" <|
                     column [ Font.family [ Font.monospace ], Font.size 12, spacing 2 ]
-                        (jsonLines example.collapsed 0 [] Nothing ( name, False ) value True)
+                        (jsonLines example.collapsed 0 [] Nothing ( page.name, False ) value True)
 
             ( Nothing, Nothing ) ->
                 el [ Font.color grey ] (text "Generating…")
@@ -7724,12 +8158,8 @@ exampleView model name =
 -- YAML
 
 
-definitionView : Model -> Element Msg
-definitionView model =
-    let
-        definition =
-            model.definition
-    in
+definitionView : DefinitionState -> Element Msg
+definitionView definition =
     column (width fill :: spacing 12 :: restOfHeight)
         [ row [ spacing 12, width fill ]
             [ button [] (DeliverDefinition "download") "Download"
@@ -8182,11 +8612,11 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
 {-| The review before saving: the change log, and the edits, any of which can be taken back
 with the edits that depend on it. Compared with another taxonomy instead, the edits that
 would make the workspace match it, to bring in. -}
-changesView : Model -> Workspace -> List (Element Msg)
-changesView model ws =
+changesView : Model -> Tab -> Workspace -> List (Element Msg)
+changesView model tab ws =
     let
         p =
-            currentParamsOr model
+            tab.params
     in
     [ row [ width fill, spacing 12 ]
         [ el [ Font.size 24, Font.semiBold ]
@@ -8200,30 +8630,33 @@ changesView model ws =
             )
         , el [ alignRight ] (button [] (ShowChanges False) "Close")
         ]
-    , compareChooser model ws p
+    , compareChooser model tab ws
     ]
         ++ (case p.compare of
                 Just other ->
-                    comparedView model ws other
+                    comparedView tab.title (compareTitle model other) other ws.changes
 
                 Nothing ->
-                    ownChangesView model ws
+                    ownChangesView tab.title ws
            )
 
 
 {-| Compare with: the workspace's source (its own changes), the taxonomy repository's
 default branch, the other open workspaces, or any branch, tag, commit or pull request -}
-compareChooser : Model -> Workspace -> Params -> Element Msg
-compareChooser model ws p =
+compareChooser : Model -> Tab -> Workspace -> Element Msg
+compareChooser model tab ws =
     let
+        p =
+            tab.params
+
         ( owner, repo ) =
-            taxonomyOwnerAndName model
+            taxonomyOwnerAndName model.gitHub
 
         defaultBranch =
-            GitHub { owner = owner, repo = repo, ref = defaultBranchOf model owner repo |> Maybe.withDefault "main" }
+            GitHub { owner = owner, repo = repo, ref = defaultBranchOf model.gitHub owner repo |> Maybe.withDefault "main" }
 
         others =
-            (defaultBranch :: List.map .source (Dict.values model.workspaces))
+            (defaultBranch :: (Dict.values model.tabs |> List.filter (\x -> workspaceOf x /= Nothing) |> List.map .source))
                 ++ (case p.compare of
                         Just c ->
                             [ c ]
@@ -8231,7 +8664,7 @@ compareChooser model ws p =
                         Nothing ->
                             []
                    )
-                |> List.filter ((/=) ws.source)
+                |> List.filter ((/=) tab.source)
                 |> List.foldl
                     (\src acc ->
                         if List.member src acc then
@@ -8243,7 +8676,7 @@ compareChooser model ws p =
                     []
 
         selected =
-            case ( model.compareOther, p.compare ) of
+            case ( ws.changes.compareOther, p.compare ) of
                 ( True, _ ) ->
                     CompareOther
 
@@ -8263,10 +8696,9 @@ compareChooser model ws p =
                     :: List.map (\src -> Input.option (CompareWith src) (text (compareLabel model src))) others
                     ++ [ Input.option CompareOther (text "Another branch, tag, commit or pull request…") ]
             }
-        , if model.compareOther then
+        , if ws.changes.compareOther then
             column [ spacing 6, width fill, paddingEach { top = 0, bottom = 0, left = 32, right = 0 } ]
-                [ Element.map InCompareForm
-                    (sourceFields { model | sourceForm = model.compareForm, compareForm = model.sourceForm } "compare" "Compare")
+                [ sourceFields CompareForm model.gitHub ws.changes.compareForm "compare" "Compare"
                 , paragraph [ Font.color grey, Font.size 12 ]
                     [ text "Paste a link to a GitHub branch into any field to fill all three, or a link to a pull request to compare with it." ]
                 ]
@@ -8276,12 +8708,26 @@ compareChooser model ws p =
         ]
 
 
+{-| A source's tab, when its file is open -}
+openTabOf : Source -> Model -> Maybe Tab
+openTabOf source model =
+    Dict.get (Route.dbName source) model.tabs
+        |> Maybe.andThen
+            (\tab ->
+                if workspaceOf tab == Nothing then
+                    Nothing
+
+                else
+                    Just tab
+            )
+
+
 {-| What a comparison is with, in words: an open workspace by its tab's title -}
 compareTitle : Model -> Source -> String
 compareTitle model src =
-    case ( Dict.get (Route.dbName src) model.workspaces, src ) of
-        ( Just w, _ ) ->
-            w.title
+    case ( openTabOf src model, src ) of
+        ( Just tab, _ ) ->
+            tab.title
 
         ( Nothing, Local _ ) ->
             "a file that is no longer open"
@@ -8290,22 +8736,22 @@ compareTitle model src =
             "the bundled file"
 
         ( Nothing, GitHub g ) ->
-            gitHubTitle model g ++ " on GitHub"
+            gitHubTitle model.gitHub g ++ " on GitHub"
 
         ( Nothing, Pull _ ) ->
-            "pull request " ++ sourceTitle model src
+            "pull request " ++ sourceTitle model.gitHub src
 
 
 compareLabel : Model -> Source -> String
 compareLabel model src =
-    if Dict.member (Route.dbName src) model.workspaces then
+    if openTabOf src model /= Nothing then
         compareTitle model src ++ " (open)"
 
     else
         case src of
             GitHub g ->
-                if g.owner ++ "/" ++ g.repo == model.taxonomyRepo then
-                    g.ref ++ " of " ++ model.taxonomyRepo
+                if g.owner ++ "/" ++ g.repo == model.gitHub.taxonomyRepo then
+                    g.ref ++ " of " ++ model.gitHub.taxonomyRepo
 
                 else
                     compareTitle model src
@@ -8316,34 +8762,30 @@ compareLabel model src =
 
 {-| The edits that would make the workspace match the other taxonomy, with boxes to choose
 the ones to bring in -}
-comparedView : Model -> Workspace -> Source -> List (Element Msg)
-comparedView model ws other =
-    let
-        title =
-            compareTitle model other
-    in
-    [ fromTo ws.title title
+comparedView : String -> String -> Source -> ChangesPage -> List (Element Msg)
+comparedView own title other page =
+    [ fromTo own title
     , paragraph [ Font.color grey ]
-        [ text ("The edits that would make " ++ ws.title ++ " match " ++ title ++ ". Untick the ones to leave out; the edits that need one go with it.") ]
-    , case model.compareError of
+        [ text ("The edits that would make " ++ own ++ " match " ++ title ++ ". Untick the ones to leave out; the edits that need one go with it.") ]
+    , case page.compareError of
         Just e ->
             paragraph [ Font.color red ] [ text e ]
 
         Nothing ->
             none
     ]
-        ++ (case model.compared of
+        ++ (case page.compared of
                 Just c ->
-                    if c.db /= Route.dbName ws.source || c.with /= other then
+                    if c.with /= other then
                         [ el [ Font.color grey ] (text "Comparing…") ]
 
                     else if List.isEmpty c.changes.edits then
-                        [ el [ Font.color grey ] (text ("Nothing to bring in: " ++ ws.title ++ " matches " ++ title ++ ".")) ]
+                        [ el [ Font.color grey ] (text ("Nothing to bring in: " ++ own ++ " matches " ++ title ++ ".")) ]
 
                     else
                         let
                             ticked =
-                                List.length c.changes.edits - List.length model.unticked
+                                List.length c.changes.edits - List.length page.unticked
                         in
                         [ section "Change log"
                             [ column [ spacing 6, width fill ] (List.map (\sentence -> paragraph [] [ text ("• " ++ sentence) ]) c.changes.log)
@@ -8373,7 +8815,7 @@ comparedView model ws other =
                                             (Input.checkbox [ width fill ]
                                                 { onChange = \_ -> ToggleCompared i
                                                 , icon = Input.defaultCheckbox
-                                                , checked = not (List.member i model.unticked)
+                                                , checked = not (List.member i page.unticked)
                                                 , label = Input.labelRight [ width fill ] (paragraph [] [ text (describeEdit e) ])
                                                 }
                                             )
@@ -8384,7 +8826,7 @@ comparedView model ws other =
                         ]
 
                 Nothing ->
-                    if model.compareError == Nothing then
+                    if page.compareError == Nothing then
                         [ el [ Font.color grey ] (text "Comparing…") ]
 
                     else
@@ -8406,25 +8848,25 @@ fromTo from to =
 
 
 {-| The workspace's own changes, since it was opened -}
-ownChangesView : Model -> Workspace -> List (Element Msg)
-ownChangesView model ws =
+ownChangesView : String -> Workspace -> List (Element Msg)
+ownChangesView title ws =
     [ fromTo
-        (case ( ws.pull, ws.baseUnreadable ) of
+        (case ( ws.saved.pull, ws.saved.baseUnreadable ) of
             ( Just pr, False ) ->
                 "where its branch left " ++ pr.baseRef
 
             _ ->
                 "where it was opened"
         )
-        ws.title
-    , case model.changesError of
+        title
+    , case ws.changes.error of
         Just e ->
             paragraph [ Font.color red ] [ text e ]
 
         Nothing ->
             none
     ]
-        ++ (case model.changes of
+        ++ (case ws.changes.own of
                 Nothing ->
                     [ el [ Font.color grey ] (text "Comparing…") ]
 
@@ -8439,13 +8881,13 @@ ownChangesView model ws =
                             ]
                         , let
                             shown =
-                                model.showEdits || model.confirmRevert /= Nothing
+                                ws.changes.showEdits || ws.changes.confirmRevert /= Nothing
                           in
                           -- the log says it for the reader; the edits, one by one, are for taking one back
                           column [ width fill, spacing 8 ]
                             [ row [ spacing 12 ]
                                 [ countedHeading "Edits" (List.length c.edits)
-                                , if model.confirmRevert /= Nothing then
+                                , if ws.changes.confirmRevert /= Nothing then
                                     none
 
                                   else if shown then
@@ -8455,7 +8897,7 @@ ownChangesView model ws =
                                     actionLink linkBlue (ShowEdits True) "Show, to take one back"
                                 ]
                             , if shown then
-                                editsList model c
+                                editsList ws.changes.confirmRevert c
 
                               else
                                 none
@@ -8465,10 +8907,10 @@ ownChangesView model ws =
 
 
 {-| The workspace's own edits, each of which can be taken back with those that need it -}
-editsList : Model -> Changes -> Element Msg
-editsList model c =
+editsList : Maybe (List Int) -> Changes -> Element Msg
+editsList confirmRevert c =
     column [ width fill, spacing 8 ]
-      [ case model.confirmRevert of
+      [ case confirmRevert of
           Just indexes ->
               column [ spacing 8, padding 12, width fill, Border.width 1, Border.color amber, Border.rounded 6 ]
                   [ paragraph []
@@ -8491,7 +8933,7 @@ editsList model c =
               (\i e ->
                   let
                       marked =
-                          Maybe.map (List.member i) model.confirmRevert |> Maybe.withDefault False
+                          Maybe.map (List.member i) confirmRevert |> Maybe.withDefault False
                   in
                   row
                       [ width fill
