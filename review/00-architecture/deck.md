@@ -2,21 +2,17 @@
 
 ## Three layers {#layers}
 
-The editor has three layers, and each deck in `review/` follows one feature
-through them:
+The editor has three layers, and each deck in `review/` follows one feature through them:
 
-- **The core** (`core/`, squint): the taxonomy as SQLite tables, with import,
-  export, the rules, edits with undo, the diff and example generation. It runs
-  in Node for the tests and in the browser for the app.
-- **The bridge** (`bridge/`, squint): owns the SQLite databases in the browser
-  and answers requests from Elm.
-- **The app** (`src/`, Elm with elm-ui): views and state. It never touches
-  SQLite directly; it sends queries by name, and edits, through two ports.
+- **The core** (`core/`, squint): the taxonomy as SQLite tables, with import, export, the rules, edits with undo, the diff and example generation.
+  It runs in Node for the tests and in the browser for the app.
+- **The bridge** (`bridge/`, squint): owns the SQLite databases in the browser and answers requests from Elm.
+- **The app** (`src/`, Elm with elm-ui): views and state.
+  It never touches SQLite directly; it sends queries by name, and edits, through two ports.
 
 @code bridge/main.cljs
 
-The page starts here: Vite loads `bridge/main.cljs`, which starts Elm and
-wires its ports to `bridge/handle`.
+The page starts here: Vite loads `bridge/main.cljs`, which starts Elm and wires its ports to `bridge/handle`.
 
 @code src/Ports.elm
 
@@ -28,15 +24,13 @@ Every request carries an `id` and a `tag`.
 
 @code src/Request.elm::Request
 
-The type lists every request the app can make, and `encode` in the same module
-is the only code that writes their tags and field names. The compiler checks
-each call.
+The type lists every request the app can make, and `encode` in the same module is the only code that writes their tags and field names.
+The compiler checks each call.
 
 @code src/Model.elm::Purpose
 
-Elm remembers what each `id` was for in `pending`, as a `Purpose`. A request
-about a tab names the tab (`InTab`), and its answer goes to that tab, whatever
-is on screen when it comes.
+Elm remembers what each `id` was for in `pending`, as a `Purpose`.
+A request about a tab names the tab (`InTab`), and its answer goes to that tab, whatever is on screen when it comes.
 
 @code src/Requests.elm::send
 
@@ -44,9 +38,8 @@ is on screen when it comes.
 
 @code src/Main.elm::update.FromBridge
 
-When an answer comes back, `update` looks the id up: if the request is no
-longer pending (the user moved on, and a newer request replaced it), the
-answer is dropped. That is how a slow answer never overwrites a newer view.
+When an answer comes back, `update` looks the id up: if the request is no longer pending (the user moved on, and a newer request replaced it), the answer is dropped.
+That is how a slow answer never overwrites a newer view.
 
 ## The bridge answers {#handle}
 
@@ -61,49 +54,42 @@ All of them only read, so the only way to change a workspace is an edit.
 
 @code bridge/bridge.cljs::edit-result
 
-Edits, undo and redo go through the core's `edit` namespace and come back with
-the workspace's problems and undo/redo counts (`edit-result`).
+Edits, undo and redo go through the core's `edit` namespace and come back with the workspace's problems and undo/redo counts (`edit-result`).
 
 ## Workspaces {#workspaces}
 
 @code bridge/bridge.cljs::workspaces
 
-Each open file is a workspace: an in-memory SQLite database named by its
-source (`bundled`, `local-1` for the first file opened from disk, or a GitHub
-branch or pull request). The
-bridge keeps the text it was opened from too, for the Changes view (deck 07).
+Each open file is a workspace: an in-memory SQLite database named by its source (`bundled`, `local-1` for the first file opened from disk, or a GitHub branch or pull request).
+The bridge keeps the text it was opened from too, for the Changes view (deck 07).
 
 @code src/Model.elm::Workspace
 
-Elm's side of a workspace: what it knows of the file as a whole, and one part
-for each panel.
+Elm's side of a workspace: what it knows of the file as a whole, and one part for each panel.
 
 @code src/Model.elm::Tab
 
-A tab has a source, a title and the URL's params, and its file is loading,
-could not open, or is an open `Workspace` (`TabFile`). Everything a tab shows is
-in the tab, so tabs cannot mix (deck 05).
+A tab has a source, a title and the URL's params, and its file is loading, could not open, or is an open `Workspace` (`TabFile`).
+Everything a tab shows is in the tab, so tabs cannot mix (deck 05).
 
 ## The app's modules {#modules}
 
 @code src/Main.elm
 
-`Main` starts the app (`init`) and says what each message does (`update`). The
-rest is in modules, none of which import each other in a circle:
+`Main` starts the app (`init`) and says what each message does (`update`).
+The rest is in modules, none of which import each other in a circle:
 
-- `Model`: the types, the messages, and the functions that read and change one
-  tab's part.
+- `Model`: the types, the messages, and the functions that read and change one tab's part.
 - `Answers`: what each answer from the bridge does; `Answer` reads them, and one it cannot read is an error to show.
 - `Query`: what the panels ask of the core, by name.
-- `Requests`: asking for what a page shows, and opening, moving and closing
-  tabs.
+- `Requests`: asking for what a page shows, and opening, moving and closing tabs.
 - `Dialogs`, `Fields`, `Suggest` and `GitHub`: the logic of each of those.
 - `View`: the page, with one module under `src/View/` for each part of it.
 
 @code src/Answers.elm::respond
 
-Signing in goes on to what asked for it, through the app's `update`. `Main`
-imports `Answers`, so it hands `update` over as `resume`.
+Signing in goes on to what asked for it, through the app's `update`.
+`Main` imports `Answers`, so it hands `update` over as `resume`.
 
 # State lives in the URL
 
@@ -111,9 +97,8 @@ imports `Answers`, so it hands `update` over as `resume`.
 
 @code src/Route.elm::Params
 
-Everything you see is in the URL: the workspace, the search (`q`), the
-selected schema (`s`), the tab, the example's seed and `view=changes`. So
-Back and Forward work, and a link reopens the same view.
+Everything you see is in the URL: the workspace, the search (`q`), the selected schema (`s`), the tab, the example's seed and `view=changes`.
+So Back and Forward work, and a link reopens the same view.
 
 @code src/Route.elm::fromUrl
 
@@ -127,27 +112,23 @@ And writing one back.
 
 @code src/Requests.elm::setParams
 
-Messages that change what is shown do not load anything themselves: they
-change the URL (`setParams`).
+Messages that change what is shown do not load anything themselves: they change the URL (`setParams`).
 
 @code src/Requests.elm::show
 
-`show` puts what the URL names on screen: a tab that is open takes the URL's
-params, and a source without a tab gets one.
+`show` puts what the URL names on screen: a tab that is open takes the URL's params, and a source without a tab gets one.
 
 @code src/Requests.elm::load
 
-`load` compares a tab's new params with its old ones and loads what differs (the
-list when `q` changed, the detail when `s` changed, the tab's data). One path
-for clicks, Back and pasted links. A tab that comes back on screen has its
-params still, so it is where it was left.
+`load` compares a tab's new params with its old ones and loads what differs (the list when `q` changed, the detail when `s` changed, the tab's data).
+One path for clicks, Back and pasted links.
+A tab that comes back on screen has its params still, so it is where it was left.
 
 ## Refreshing in place {#refresh}
 
 @code src/Requests.elm::refresh
 
-After an edit, `refresh` reloads what is on screen without moving: the list
-reloads as many rows as it had, and the selected schema's queries run again.
+After an edit, `refresh` reloads what is on screen without moving: the list reloads as many rows as it had, and the selected schema's queries run again.
 
 @code src/Requests.elm::forget
 
@@ -159,40 +140,27 @@ reloads as many rows as it had, and the selected schema's queries run again.
 
 Each layer is tested where its guarantees live:
 
-- **The core** carries the correctness: import, export, the rules, edits,
-  undo, the diff and examples. Its tests are mostly fast-check properties
-  over the real taxonomy and over taxonomies that random edits make: a
-  round trip gives the same bytes, undoing everything gives the start back,
-  applying a diff gives the target exactly. Example tests pin down what a
-  property cannot name, such as each rule broken on purpose (deck 01) or
-  the change log's sentences (deck 03).
-- **Between the core and Elm**, a fixture of one edit of each kind is the
-  contract: the core applies it, Elm must encode it exactly (deck 02).
-- **Between Elm and the bridge**, a fixture of each request is the contract in
-  the same way (below).
-- **The Elm tests** cover the app's pure logic: URLs read back as the route
-  they wrote, and the search language and box as properties (deck 09).
-- **The browser tests** drive the built app as a person would, one story
-  per feature, and fail on any page error (deck 10). GitHub is always a
-  fake answering inside the page, so no test writes to a real repository
-  (deck 12).
-- `scripts/check_scales.mjs` runs first and fails on a spacing, radius or
-  colour off the design's scales (deck 05).
+- **The core** carries the correctness: import, export, the rules, edits, undo, the diff and examples.
+  Its tests are mostly fast-check properties over the real taxonomy and over taxonomies that random edits make: a round trip gives the same bytes, undoing everything gives the start back, applying a diff gives the target exactly.
+  Example tests pin down what a property cannot name, such as each rule broken on purpose (deck 01) or the change log's sentences (deck 03).
+- **Between the core and Elm**, a fixture of one edit of each kind is the contract: the core applies it, Elm must encode it exactly (deck 02).
+- **Between Elm and the bridge**, a fixture of each request is the contract in the same way (below).
+- **The Elm tests** cover the app's pure logic: URLs read back as the route they wrote, and the search language and box as properties (deck 09).
+- **The browser tests** drive the built app as a person would, one story per feature, and fail on any page error (deck 10).
+  GitHub is always a fake answering inside the page, so no test writes to a real repository (deck 12).
+- `scripts/check_scales.mjs` runs first and fails on a spacing, radius or colour off the design's scales (deck 05).
 
 @code core/test/taxonomy/helpers.cljs::fc-options
 
-Properties use a fixed seed, so a failure repeats; `FC_SEED=random` tries
-new cases and `FC_RUNS` runs more of them.
+Properties use a fixed seed, so a failure repeats; `FC_SEED=random` tries new cases and `FC_RUNS` runs more of them.
 
 ## Where the tests are {#tests}
 
 @code package.json
 
-- `npm test`: the core's tests (example tests and fast-check properties,
-  under `core/test/`), the bridge's, then the Elm tests (both in `tests/`).
+- `npm test`: the core's tests (example tests and fast-check properties, under `core/test/`), the bridge's, then the Elm tests (both in `tests/`).
 - `npm run test:e2e`: Playwright drives the built app (`e2e/`, deck 10).
-- `core/test/fixtures/edits.json` is shared: the core applies each edit, and
-  the Elm tests check that `Edit.encode` produces it exactly.
+- `core/test/fixtures/edits.json` is shared: the core applies each edit, and the Elm tests check that `Edit.encode` produces it exactly.
 
 @code playwright.config.mjs
 
@@ -210,18 +178,14 @@ Elm must write each one exactly.
 
 @code tests/bridge.test.mjs
 
-The real bridge runs them in Node, with a fake GitHub. Each must get the answer
-the fixture names, and the bridge must read every field sent and none that was
-not. So a name spelled differently on the two sides fails a test.
+The real bridge runs them in Node, with a fake GitHub.
+Each must get the answer the fixture names, and the bridge must read every field sent and none that was not.
+So a name spelled differently on the two sides fails a test.
 
 ## URLs read back {#route-tests}
 
 @code tests/RouteTest.elm::suite
 
-Since the URL is the state, `RouteTest` checks that each kind of workspace
-URL reads as its route and is written back the same: a branch whose ref has
-slashes, a pull request by its number, and what a workspace is compared
-with, for every kind of source. A URL that names nothing reads as
-`NotFound`, and a comparison with nothing readable is dropped, not an error.
-Different refs, and a pull request and a branch named like it, must be
-different databases.
+Since the URL is the state, `RouteTest` checks that each kind of workspace URL reads as its route and is written back the same: a branch whose ref has slashes, a pull request by its number, and what a workspace is compared with, for every kind of source.
+A URL that names nothing reads as `NotFound`, and a comparison with nothing readable is dropped, not an error.
+Different refs, and a pull request and a branch named like it, must be different databases.

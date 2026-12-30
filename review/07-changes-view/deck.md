@@ -4,19 +4,16 @@
 
 @code bridge/bridge.cljs::changes
 
-The Changes view does not keep its own record of what you did: it diffs the
-workspace against the file it was opened from (deck 03). So it shows the net
-change (an edit undone by hand does not appear), in the same edits a pull
-request would carry, and it can never drift from the database. It compares
-schemas only, which are all the editor edits.
+The Changes view does not keep its own record of what you did: it diffs the workspace against the file it was opened from (deck 03).
+So it shows the net change (an edit undone by hand does not appear), in the same edits a pull request would carry, and it can never drift from the database.
+It compares schemas only, which are all the editor edits.
 
 ## The base, imported once {#base}
 
 @code bridge/bridge.cljs::base-of
 
-The bridge keeps the text each workspace was opened from. The first time the
-changes are asked for, it imports that text again as the base and keeps it;
-a diff of the whole taxonomy then takes about 100 ms.
+The bridge keeps the text each workspace was opened from.
+The first time the changes are asked for, it imports that text again as the base and keeps it; a diff of the whole taxonomy then takes about 100 ms.
 
 @code bridge/bridge.cljs::workspaces
 
@@ -26,18 +23,15 @@ Closing the workspace closes its base too.
 
 @code src/Requests.elm::requestChanges
 
-The app asks for the changes after every edit, undo and redo, so the counts
-and markers are always current.
+The app asks for the changes after every edit, undo and redo, so the counts and markers are always current.
 
 @code src/Answers.elm::answeredInTab.PChanges
 
-The answer updates the workspace's count and changed names, and refreshes
-the list if it is showing the `changed` filter.
+The answer updates the workspace's count and changed names, and refreshes the list if it is showing the `changed` filter.
 
 @code bridge/bridge.cljs::changed-names
 
-The answer names the schemas changed by their names after the edits (a
-deleted schema is not listed, since there is nothing to show).
+The answer names the schemas changed by their names after the edits (a deleted schema is not listed, since there is nothing to show).
 
 # Showing them
 
@@ -45,8 +39,7 @@ deleted schema is not listed, since there is nothing to show).
 
 @code src/View/List.elm::listRow
 
-Changed schemas get an orange dot in the list, and the workspace's tab gets a
-dot while there are changes.
+Changed schemas get an orange dot in the list, and the workspace's tab gets a dot while there are changes.
 
 @code src/Query.elm::encodeFilter.Changed
 
@@ -60,14 +53,11 @@ The `changed` search filter lists them: the app sends the core their names.
 
 @code src/View/Changes.elm::changesView
 
-`view=changes` in the URL opens the view in the right panel, so Back closes
-it. Picking a schema in the list closes it too (`update.Select`). Above the
-list is Compare with (the last section): left on where the workspace was
-opened, it shows the change log, Copy as Markdown, and the count of edits.
-The log says it for the reader; the edits in words, each with Take back on
-hover, are folded under "Show, to take one back" (`editsList`), and open
-while a take-back is asked. A workspace with no changes still offers the
-view, as Compare… in the bar.
+`view=changes` in the URL opens the view in the right panel, so Back closes it.
+Picking a schema in the list closes it too (`update.Select`).
+Above the list is Compare with (the last section): left on where the workspace was opened, it shows the change log, Copy as Markdown, and the count of edits.
+The log says it for the reader; the edits in words, each with Take back on hover, are folded under "Show, to take one back" (`editsList`), and open while a take-back is asked.
+A workspace with no changes still offers the view, as Compare… in the bar.
 
 @code src/View/Changes.elm::describeEdit
 
@@ -83,15 +73,13 @@ Copy as Markdown, for a pull request description.
 
 @code src/Model.elm::Changes
 
-Taking back an edit also takes back every edit that depends on it: taking
-back the create of `TestPower` takes back its item types and the member that
-refers to it. The answer lists them for each edit (`neededBy`), worked out by the
-core with the same code that drops them (`links`, deck 03).
+Taking back an edit also takes back every edit that depends on it: taking back the create of `TestPower` takes back its item types and the member that refers to it.
+The answer lists them for each edit (`neededBy`), worked out by the core with the same code that drops them (`links`, deck 03).
 
 @code src/Main.elm::update.AskRevert
 
-The view highlights them all and asks first. While it asks, the list stays
-open even if it was folded (`editsList`), so the highlighted edits are in view.
+The view highlights them all and asks first.
+While it asks, the list stays open even if it was folded (`editsList`), so the highlighted edits are in view.
 
 ## Reverting is one edit {#revert}
 
@@ -101,11 +89,9 @@ The request carries how many edits the list showed.
 
 @code bridge/bridge.cljs::revert!
 
-If the diff no longer has that many, the indexes may point at other edits,
-so it refuses and asks you to look again. Otherwise `revert!` builds the goal
-(the source with the other changes applied), then applies the diff from the
-workspace to the goal as one Compound edit. So Undo brings everything back in
-one step.
+If the diff no longer has that many, the indexes may point at other edits, so it refuses and asks you to look again.
+Otherwise `revert!` builds the goal (the source with the other changes applied), then applies the diff from the workspace to the goal as one Compound edit.
+So Undo brings everything back in one step.
 
 # Comparing with another taxonomy
 
@@ -113,18 +99,14 @@ one step.
 
 @code src/View/Changes.elm::compareChooser
 
-The view compares the workspace with its source unless you choose something
-else: the taxonomy repository's default branch, another open workspace, or a
-branch, tag or commit named in the start screen's owner, repository and ref
-fields (`sourceFields`), which take a pasted pull request link too.
-The choice is `compare=` in the URL (`Route.sourcePath`), so Back and reload
-keep it. The markers, the `changed` filter and Changes (n) still count the
-workspace's own changes, whatever it is compared with.
+The view compares the workspace with its source unless you choose something else: the taxonomy repository's default branch, another open workspace, or a branch, tag or commit named in the start screen's owner, repository and ref fields (`sourceFields`), which take a pasted pull request link too.
+The choice is `compare=` in the URL (`Route.sourcePath`), so Back and reload keep it.
+The markers, the `changed` filter and Changes (n) still count the workspace's own changes, whatever it is compared with.
 
 @code src/Model.elm::FormPlace
 
-The fields are the start screen's, with their suggestions. Each message of a
-source form says which form it is about, the start screen's or Compare with's.
+The fields are the start screen's, with their suggestions.
+Each message of a source form says which form it is about, the start screen's or Compare with's.
 
 @code src/Main.elm::useSource
 
@@ -132,48 +114,41 @@ What the form names is then opened, or compared with.
 
 @code src/Requests.elm::requestCompare
 
-It is asked for when the comparison is shown and after every edit, like the
-changes. A file from disk sends no source: it can only be compared with while
-it is open.
+It is asked for when the comparison is shown and after every edit, like the changes.
+A file from disk sends no source: it can only be compared with while it is open.
 
 ## The other side {#other}
 
 @code bridge/bridge.cljs::other-of
 
-An open workspace is compared as it is now, edits and all. Anything else is
-read and imported once and kept with the workspace until it is compared with
-something else; closing the workspace closes it.
+An open workspace is compared as it is now, edits and all.
+Anything else is read and imported once and kept with the workspace until it is compared with something else; closing the workspace closes it.
 
 @code bridge/bridge.cljs::compare
 
-The list is the diff from the workspace to the other taxonomy: the edits that
-would make it match. That is a two-way diff, with no common base, so it also
-lists taking back this workspace's own changes that the other side lacks.
+The list is the diff from the workspace to the other taxonomy: the edits that would make it match.
+That is a two-way diff, with no common base, so it also lists taking back this workspace's own changes that the other side lacks.
 
 @code src/View/Changes.elm::fromTo
 
-So the two lists run opposite ways: its own changes from its source to the
-workspace, a comparison from the workspace to the other side. Each says so
-in a From → to line above it.
-Its change log has Copy as Markdown too: a release's change log is the
-previous release's tag, opened, compared with main.
+So the two lists run opposite ways: its own changes from its source to the workspace, a comparison from the workspace to the other side.
+Each says so in a From → to line above it.
+Its change log has Copy as Markdown too: a release's change log is the previous release's tag, opened, compared with main.
 
 ## Bringing edits in {#bring-in}
 
 @code src/Main.elm::update.ToggleCompared
 
-Here the edits are not folded under the log: ticking them is the choice to
-make. Every edit starts ticked. Unticking one unticks the edits that depend on it
-(`neededBy`); ticking one ticks the edits it needs
-(`needs`), so what is ticked always stands on its own. The list
-stays ticked as it is only while its edits stay the same.
+Here the edits are not folded under the log: ticking them is the choice to make.
+Every edit starts ticked.
+Unticking one unticks the edits that depend on it (`neededBy`); ticking one ticks the edits it needs (`needs`), so what is ticked always stands on its own.
+The list stays ticked as it is only while its edits stay the same.
 
 @code bridge/bridge.cljs::bring-in!
 
-Bring in sends the unticked indexes and how many edits were listed. As with
-Take back, a different count means the indexes may name other edits, so it
-refuses. Otherwise the kept edits go in as one Compound edit, which Undo
-takes back.
+Bring in sends the unticked indexes and how many edits were listed.
+As with Take back, a different count means the indexes may name other edits, so it refuses.
+Otherwise the kept edits go in as one Compound edit, which Undo takes back.
 
 # Tests
 
@@ -181,13 +156,9 @@ takes back.
 
 @code e2e/changes.spec.mjs
 
-`changes.spec.mjs` makes changes, checks the markers and the filter, the log
-and the clipboard, takes back a create with its dependents, and undoes that.
+`changes.spec.mjs` makes changes, checks the markers and the filter, the log and the clipboard, takes back a create with its dependents, and undoes that.
 
 @code e2e/compare.spec.mjs
 
-`compare.spec.mjs` compares the bundled file with a fake main: it unticks a
-create with the member that needs it, ticks the member back with the create,
-brings in the rest and undoes it, and reloads. Then it compares with a branch
-named in the fields, copies its change log, and compares with another open
-workspace after editing it.
+`compare.spec.mjs` compares the bundled file with a fake main: it unticks a create with the member that needs it, ticks the member back with the create, brings in the rest and undoes it, and reloads.
+Then it compares with a branch named in the fields, copies its change log, and compares with another open workspace after editing it.

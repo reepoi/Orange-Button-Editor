@@ -1,8 +1,6 @@
 # Review decks
 
-Slide decks that walk through the implementation, one feature each, for
-slopscoop.nvim: open a `deck.md` in Neovim,
-and moving through it shows each slide's code beside it.
+Slide decks that walk through the implementation, one feature each, for slopscoop.nvim: open a `deck.md` in Neovim, and moving through it shows each slide's code beside it.
 
 | Deck | Feature |
 |---|---|
@@ -31,9 +29,8 @@ Anchors name their code, so they follow it as it moves:
 | `core/test/taxonomy/edit_test.cljs::test.a-rejected-edit-*` | a test, by the start of its title |
 | `core/sql/triggers.sql::lineage_self..lineage_remove` | from one symbol to another |
 
-This needs the treesitter parsers for Clojure, Elm, SQL and JavaScript
-(`:TSInstall clojure elm sql javascript`). After the code changes, check that every anchor
-still resolves:
+This needs the treesitter parsers for Clojure, Elm, SQL and JavaScript (`:TSInstall clojure elm sql javascript`).
+After the code changes, check that every anchor still resolves:
 
 ```sh
 nvim --headless -u NONE -l review/check.lua path/to/slopscoop.nvim

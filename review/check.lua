@@ -1,5 +1,5 @@
--- Resolves every @code anchor of the review decks the way SlopScoop does, and reports the
--- ones that do not resolve and duplicate slide slugs. Run from the repository root:
+-- Resolves every @code anchor of the review decks the way SlopScoop does, and reports the ones that do not resolve and duplicate slide slugs.
+-- Run from the repository root:
 --
 --   nvim --headless -u NONE -l review/check.lua <path to slopscoop.nvim>
 --
