@@ -2,26 +2,33 @@
   "The open workspaces, and the only code that sets what one holds: a request that changes a
   workspace says here what happened to it."
   (:require ["../core/out/taxonomy/import.mjs" :as import]
+            ["../core/out/taxonomy/export.mjs" :as export]
             ["../core/out/taxonomy/model.mjs" :as model]
             [github :as github]))
 
 ;; A file: a taxonomy's text, and that text as a database, imported on first use
 
 (defn- file
-  "conn is the text's database, when it is imported already"
+  "conn is the text's database, when it is imported already. :conn holds a promise of it, so
+  requests that need it at once share one import."
   [text conn]
-  {:text text :conn conn})
+  {:text text :conn (when conn (js/Promise.resolve conn))})
 
-(defn ^:async conn-of
-  "The file's database"
+(defn- ^:async import-conn [f]
+  (try (:db (js-await (import/import-yaml (:text f))))
+       (catch :default e
+         ;; the next request tries again
+         (aset f "conn" nil)
+         (throw e))))
+
+(defn conn-of
+  "A promise of the file's database"
   [f]
-  (or (:conn f)
-      (let [conn (:db (js-await (import/import-yaml (:text f))))]
-        (aset f "conn" conn)
-        conn)))
+  (when-not (:conn f) (aset f "conn" (import-conn f)))
+  (:conn f))
 
 (defn- close-file! [f]
-  (some-> f :conn .close))
+  (some-> f :conn (.then #(.close %) (fn [_] nil))))
 
 ;; Workspaces
 
@@ -38,6 +45,7 @@
   :branch {:repo :branch} the branch a save can commit to, :pull {:repo :number :author} its
     pull request
   :unsaved how many changes it holds that are not saved, as last counted; nil after an edit
+  :edits how many times it was edited, which tells a save whether it was while the save ran
   :other {:db :conn} what it is compared with, when that is not an open workspace: imported
     once, and kept until it is compared with something else"
   (js/Map.))
@@ -75,7 +83,7 @@
   (.delete opening db)
   (some-> (find-open db) close-all!)
   (.set workspaces db {:conn conn :saved (file text nil) :base (when base-conn (file baseText base-conn))
-                       :model nil :kind kind :github github :branch branch
+                       :model nil :edits 0 :kind kind :github github :branch branch
                        :pull (when pull (pull-of pull))}))
 
 (defn close! [db]
@@ -124,7 +132,19 @@
   to be counted again"
   [w]
   (aset w "model" nil)
-  (aset w "unsaved" nil))
+  (aset w "unsaved" nil)
+  (aset w "edits" (inc (:edits w))))
+
+(defn taken-in!
+  "After a save brought in what others made: the model no longer matches, but nothing the
+  person did is new"
+  [w]
+  (aset w "model" nil))
+
+(defn exported
+  "The text to save, of the workspace or of conn in its place, and the edits it was made after"
+  [w conn]
+  {:text (export/export-yaml conn "sugared") :edits (:edits w)})
 
 (defn counted! [w unsaved] (aset w "unsaved" unsaved))
 
@@ -135,11 +155,12 @@
   (aset w "other" {:db db :conn conn}))
 
 (defn saved-onto!
-  "Saved on the branch it is on: the exported text is its saved state, at the new commit"
-  [w text {:keys [repo branch sha]}]
+  "Saved on the branch it is on: what was exported is its saved state, at the new commit. An
+  edit made since is not in it, so what is unsaved is then still to be counted."
+  [w {:keys [text edits]} {:keys [repo branch sha]}]
   (close-file! (:saved w))
   (aset w "saved" (file text nil))
-  (aset w "unsaved" 0)
+  (when (= edits (:edits w)) (aset w "unsaved" 0))
   (aset w "github" {:repo repo :sha sha :path github/taxonomy-file})
   (aset w "branch" {:repo repo :branch branch}))
 
@@ -150,8 +171,8 @@
 (defn saved-as-new!
   "Saved on a new branch. A pull request's workspace becomes that branch's: its changes are
   measured from the commit, as any branch's are."
-  [w text commit]
-  (saved-onto! w text commit)
+  [w saved commit]
+  (saved-onto! w saved commit)
   (measure-from! w nil)
   (aset w "pull" nil))
 

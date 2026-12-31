@@ -34,8 +34,10 @@
   each depends on, the change log, and the names of the schemas changed"
   [w]
   (let [base (js-await (workspace/conn-of (workspace/measured-from w)))
+        saved (js-await (workspace/conn-of (:saved w)))
+        ;; nothing waits from here on, so both are of the workspace as it is now
         edits (diff/diff base (:conn w))
-        unsaved (if (:base w) (count (diff/diff (js-await (workspace/conn-of (:saved w))) (:conn w))) (count edits))]
+        unsaved (if (:base w) (count (diff/diff saved (:conn w))) (count edits))]
     (workspace/counted! w unsaved)
     (assoc (listed edits (kind-in [(:conn w) base]))
            :changed (changed-names edits)
@@ -46,18 +48,19 @@
   one edit, which undo can bring back. The goal is the source with the other changes; the
   edits that turn the workspace into it are applied together."
   [w indexes expected]
-  (let [base (js-await (workspace/conn-of (workspace/measured-from w)))
-        edits (diff/diff base (:conn w))]
-    (if (not= expected (count edits))
-      {:ok false :error "The changes have changed since they were listed; look at them again." :problems []}
-      (let [goal (:db (js-await (import/import-yaml (:text (workspace/measured-from w)))))]
-        (try
-          (let [kept (:kept (diff/drop-edits edits indexes))
-                built (diff/apply-diff! goal kept)]
+  (let [from (workspace/measured-from w)
+        base (js-await (workspace/conn-of from))
+        goal (:db (js-await (import/import-yaml (:text from))))]
+    ;; nothing waits from here on, so an edit is before all of it or after
+    (try
+      (let [edits (diff/diff base (:conn w))]
+        (if (not= expected (count edits))
+          {:ok false :error "The changes have changed since they were listed; look at them again." :problems []}
+          (let [built (diff/apply-diff! goal (:kept (diff/drop-edits edits indexes)))]
             (if-not (:ok built)
               {:ok false :error (str "The other changes do not stand without these: " (:error built)) :problems []}
-              (diff/apply-diff! (:conn w) (diff/diff (:conn w) goal))))
-          (finally (.close goal)))))))
+              (diff/apply-diff! (:conn w) (diff/diff (:conn w) goal))))))
+      (finally (.close goal)))))
 
 (defn ^:async other-of
   "The database a workspace is compared with: the open workspace named other-db, as it is

@@ -2,7 +2,6 @@
   "Saving a workspace to GitHub: onto its branch, or on a new one with its changes replayed on
   main as it is now; and opening a pull request from it."
   (:require ["../core/out/taxonomy/import.mjs" :as import]
-            ["../core/out/taxonomy/export.mjs" :as export]
             ["../core/out/taxonomy/diff.mjs" :as diff]
             ["../core/out/taxonomy/changelog.mjs" :as changelog]
             ["../core/out/taxonomy/replay.mjs" :as replay]
@@ -58,18 +57,18 @@
   [w branch message]
   (let [start (js-await (github/new-branch-start (:github w)))
         replayed (when (:main start) (js-await (on-main w start)))
-        text (export/export-yaml (if replayed (:db replayed) (:conn w)) "sugared")
+        exported (workspace/exported w (if replayed (:db replayed) (:conn w)))
         brought (when replayed (replay/difference (:conn w) (:db replayed)))]
     (some-> replayed :db .close)
-    (let [r (js-await (github/commit-new! start branch text message))]
+    (let [r (js-await (github/commit-new! start branch (:text exported) message))]
       (when brought
         (let [taken (replay/take-in! (:conn w) brought)]
-          (workspace/edited! w)
+          (workspace/taken-in! w)
           (when-not (:ok taken)
             ;; only an edit made while the save ran can be in its way
             (throw (js/Error. (str "The save itself was made, on " branch " in " (:repo r) ", but what you changed while it ran does not fit it. Open "
                                    branch " to go on from there."))))))
-      (workspace/saved-as-new! w text r)
+      (workspace/saved-as-new! w exported r)
       (assoc r :theirs (or (:theirs replayed) 0)))))
 
 (defn ^:async save-onto!
@@ -79,9 +78,9 @@
   ;; own
   (when (and (:pull w) (not= (:author (:pull w)) (github/signed-in)))
     (throw (js/Error. (str "Only " (:author (:pull w)) ", who opened the pull request, commits to its branch here. Save to a new branch instead."))))
-  (let [text (export/export-yaml (:conn w) "sugared")
-        r (js-await (github/commit-onto! (:branch w) (:sha (:github w)) text message))]
-    (workspace/saved-onto! w text r)
+  (let [exported (workspace/exported w (:conn w))
+        r (js-await (github/commit-onto! (:branch w) (:sha (:github w)) (:text exported) message))]
+    (workspace/saved-onto! w exported r)
     (assoc r :theirs 0)))
 
 (defn- pull-request-body

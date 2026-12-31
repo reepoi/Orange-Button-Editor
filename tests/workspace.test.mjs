@@ -89,3 +89,57 @@ test("a file closed while it loads does not open", async () => {
   await ok(opening, "Nothing");
   assert.equal(app.workspace.find_open("w"), undefined);
 });
+
+// An edit made while GitHub is still answering a save. It is not in the commit.
+function editDuringSave() {
+  let edited = false;
+  app.meanwhile = async (method, path) => {
+    if (edited || method !== "POST" || !path.endsWith("/git/commits")) return;
+    edited = true;
+    await ok(describe("Edited while saving."), "Applied");
+  };
+  return () => assert.ok(edited, "nothing was edited during the save");
+}
+
+test("an edit made while a save onto its branch runs is not saved", async () => {
+  await open(pullSource);
+  await ok(describe("Edited."), "Applied");
+  const wasEdited = editDuringSave();
+  await ok(saveOnto(), "Saved");
+  wasEdited();
+  assert.equal(unsaved(), true);
+  assert.equal((await ok(send("Changes"), "Changes")).unsaved, 1);
+});
+
+test("an edit made while a save on a new branch runs is not saved", async () => {
+  await open({ kind: "bundled" });
+  await ok(send("Apply", { edit: { tag: "SetDescription", id: "Device", text: "Edited." } }), "Applied");
+  const wasEdited = editDuringSave();
+  await ok(saveNew(), "Saved");
+  wasEdited();
+  assert.equal(unsaved(), true);
+  assert.equal((await ok(send("Changes"), "Changes")).unsaved, 1);
+});
+
+test("requests that need the saved file at once import it once", async () => {
+  await open({ kind: "bundled" });
+  const { saved } = app.workspace.find_open("w");
+  const [a, b] = await Promise.all([app.workspace.conn_of(saved), app.workspace.conn_of(saved)]);
+  assert.equal(a, b);
+});
+
+test("an edit made while a take-back runs is kept, or the take-back refused, whenever it comes", async () => {
+  await open({ kind: "bundled" });
+  const outcomes = new Set();
+  for (const ticks of [0, 1, 2, 4, 8, 16]) {
+    await ok(describe(`Edited ${ticks}.`), "Applied");
+    const reverting = send("Revert", { indexes: [0], expected: 1 });
+    for (let i = 0; i < ticks; i++) await null;
+    await ok(send("Apply", { edit: { tag: "SetDescription", id: "Device", text: `Kept ${ticks}.` } }), "Applied");
+    outcomes.add((await reverting).tag);
+    const { rows } = await ok(send("Query", { query: { tag: "Header", schema: "Device" } }), "Rows");
+    assert.equal(rows[0].description, `Kept ${ticks}.`, `after ${ticks} ticks`);
+    while ((await send("Undo")).tag === "Applied");
+  }
+  assert.deepEqual([...outcomes].sort(), ["Applied", "Failed"]);
+});
