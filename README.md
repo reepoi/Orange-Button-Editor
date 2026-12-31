@@ -14,7 +14,7 @@ taxonomy core (`core/`, see its README), which holds the taxonomy in SQLite comp
 WebAssembly. Vite bundles them.
 
 ```bash
-npm ci && npm --prefix core ci
+npm ci
 npm run dev      # builds the core and the bridge, then serves the app with Vite
 npm run build    # the static site, in dist/
 npm test         # the core's tests, the bridge's, then the Elm tests

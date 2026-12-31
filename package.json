@@ -4,18 +4,28 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "core": "npm --prefix core run build",
+    "core": "cd core && squint compile && node out/embed_sql.mjs",
     "dev": "npm run core && squint compile && vite",
     "build": "npm run core && squint compile && vite build",
     "preview": "vite preview",
-    "test": "node scripts/check_scales.mjs && npm --prefix core test && squint compile && node --test 'tests/*.test.mjs' && node out/elm_fixtures.mjs && elm-test --compiler node_modules/.bin/elm",
-    "test:e2e": "npm run build && playwright test"
+    "test": "node scripts/check_scales.mjs && npm run test:core && squint compile && node --test 'tests/*.test.mjs' && node out/elm_fixtures.mjs && elm-test --compiler node_modules/.bin/elm",
+    "test:core": "npm run core && cd core && node --test --test-concurrency=1 'out/taxonomy/*_test.mjs'",
+    "test:e2e": "npm run build && playwright test",
+    "roundtrip": "npm run core && node core/out/roundtrip.mjs"
+  },
+  "dependencies": {
+    "@sqlite.org/sqlite-wasm": "3.55.0-build1",
+    "js-yaml": "^4.1.0",
+    "randexp": "^0.5.3",
+    "squint-cljs": "0.16.217"
   },
   "devDependencies": {
     "@playwright/test": "1.66.0",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
     "elm": "^0.19.3-0",
     "elm-test": "^0.19.3-0",
-    "squint-cljs": "^0.16.217",
+    "fast-check": "^4.0.0",
     "vite": "^8.4.2",
     "vite-plugin-elm": "^4.0.0"
   }

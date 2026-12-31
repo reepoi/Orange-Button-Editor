@@ -19,7 +19,7 @@
       ^:async (fn []
         (assert/equal (js-await (h/round-trip h/master-text)) h/master-text
                       (str "Master-OB-OpenAPI.yaml is not in the canonical format; "
-                           "rewrite it with npm run roundtrip -- ../Master-OB-OpenAPI.yaml ../Master-OB-OpenAPI.yaml"))))
+                           "rewrite it with npm run roundtrip -- Master-OB-OpenAPI.yaml Master-OB-OpenAPI.yaml"))))
 
 (test "the export keeps every schema and reference of the file it imports"
       ^:async (fn []

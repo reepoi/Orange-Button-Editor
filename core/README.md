@@ -17,12 +17,14 @@ src/taxonomy/      db (connection, SQL functions), import, export, checks,
 test/taxonomy/     example tests and fast-check properties
 ```
 
+Its packages and scripts are in the root `package.json`; run these from the root:
+
 ```sh
-npm install
-npm test                                  # 30 cases per property, fixed seed
-FC_RUNS=2000 FC_SEED=random npm test      # a longer run with a fresh seed
-npm run roundtrip -- ../Master-OB-OpenAPI.yaml out.yaml   # import, report problems, export
+npm ci
+npm run test:core                              # 30 cases per property, fixed seed
+FC_RUNS=2000 FC_SEED=random npm run test:core  # a longer run with a fresh seed
+npm run roundtrip -- Master-OB-OpenAPI.yaml out.yaml   # import, report problems, export
 ```
 
-`npm run build` compiles to `out/` and embeds `sql/*.sql` as strings in
+`npm run core` compiles to `out/` and embeds `sql/*.sql` as strings in
 `out/taxonomy/sql_files.mjs`, so the same SQL runs in Node and in the browser bundle.

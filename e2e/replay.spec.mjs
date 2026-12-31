@@ -3,7 +3,7 @@
 // undone. GitHub is a fake; what it is sent is what is checked.
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
-import yaml from "../core/node_modules/js-yaml/dist/js-yaml.mjs";
+import yaml from "js-yaml";
 
 // a save here reads the whole file twice, which takes seconds while other tests run beside it
 test.beforeEach(({ page }) => page.setDefaultTimeout(15000));

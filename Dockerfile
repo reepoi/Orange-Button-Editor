@@ -4,12 +4,11 @@ FROM node:24 AS build
 # Set the working directory inside the container
 WORKDIR /app
 
-# Copy package.json and package-lock.json of the app and of the core to the working directory
+# Copy package.json and package-lock.json to the working directory
 COPY package*.json ./
-COPY core/package*.json ./core/
 
 # Install the dependencies
-RUN npm ci && npm --prefix core ci
+RUN npm ci
 
 # Copy the rest of the application code to the working directory
 COPY . .

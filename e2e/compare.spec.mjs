@@ -3,7 +3,7 @@
 // is a fake answering in the page (page.route). The steps run in order on one page.
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
-import yaml from "../core/node_modules/js-yaml/dist/js-yaml.mjs";
+import yaml from "js-yaml";
 
 test.describe.configure({ mode: "serial" });
 

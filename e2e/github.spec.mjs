@@ -4,7 +4,7 @@
 // one page, each building on the last.
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
-import yaml from "../core/node_modules/js-yaml/dist/js-yaml.mjs";
+import yaml from "js-yaml";
 
 test.describe.configure({ mode: "serial" });
 
