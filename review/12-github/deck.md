@@ -11,7 +11,7 @@ It is set at build time, and defaults to a fork while saving is tested.
 
 For now a person pastes a personal access token; sign-in through the token-exchange function comes later.
 The bridge checks it by asking GitHub whose it is, and keeps it, with the login and name.
-It never reaches Elm.
+Elm has it only while it is typed into the sign-in form, and drops it with the form; no answer from the bridge carries it.
 
 @code bridge/github.cljs::keep!
 

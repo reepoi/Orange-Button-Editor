@@ -106,7 +106,7 @@ The markers, the `changed` filter and Changes (n) still count the workspace's ow
 @code src/Model.elm::FormPlace
 
 The fields are the start screen's, with their suggestions.
-Each message of a source form says which form it is about, the start screen's or Compare with's.
+`InSourceForm` says which form its messages are about, the start screen's or Compare with's.
 
 @code src/Update/SourceForm.elm::useSource
 

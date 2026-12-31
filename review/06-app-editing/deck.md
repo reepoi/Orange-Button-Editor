@@ -222,8 +222,8 @@ Workspaces live only in the page.
 
 @code bridge/main.cljs::window.addEventListener.beforeunload
 
-With any edit in effect, the browser asks before leaving.
-(The dot on a workspace's tab is the Changes view's: it shows while the workspace differs from its file, deck 07.)
+While any workspace has changes not saved to GitHub, the browser asks before leaving.
+(The dot on a workspace's tab is the Changes view's: it counts the same unsaved changes, deck 07.)
 
 # Tests
 

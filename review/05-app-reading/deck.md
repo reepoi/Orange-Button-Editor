@@ -207,7 +207,7 @@ After an edit the open ones load again; the old rows stay until they arrive.
 @code src/Requests.elm::loadDetail
 
 Selecting a schema runs four queries at once: the header, its references, its primitives over the lineage and its enumeration constants over the lineage.
-Each answer fills its part of `detail` as it arrives.
+Each answer fills its part of the tab's `schema` (a `SchemaPage`) as it arrives.
 
 @code core/src/taxonomy/queries.cljs::queries
 

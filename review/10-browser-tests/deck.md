@@ -78,11 +78,15 @@ A file opens while another is still loading, a failure stays in its tab with Try
 
 @code e2e/github.spec.mjs
 
-`github`: a pasted token, opening a branch and a file in the old JSON format, saving to a branch and as a pull request through a fork, and reviewing and merging one, and a reload that keeps the sign-in until Sign out, against a fake GitHub that records what the editor sent (deck 12).
+`github`: a pasted token, opening a branch and a file in the old JSON format, saving to a branch, through a fork too, opening a pull request from it, reviewing and merging one, and a reload that keeps the sign-in until Sign out, against a fake GitHub that records what the editor sent (deck 12).
 
 @code e2e/replay.spec.mjs
 
 `replay`: a save on a newer main keeps what was merged since, and a change that clashes with it is not saved (deck 12).
+
+@code e2e/unreadable.spec.mjs
+
+`unreadable`: an answer the editor cannot read is an error that says so, never an empty result, and what GitHub has already done is not offered again.
 
 @code e2e/compare.spec.mjs
 
