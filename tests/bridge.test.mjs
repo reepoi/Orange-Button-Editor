@@ -47,9 +47,7 @@ fixtures.forEach(({ name, request, answer }, id) => {
 });
 
 test("the fixtures hold every request the bridge answers", () => {
-  const source = fs.readFileSync(`${root}bridge/bridge.cljs`, "utf8");
-  const handled = source.slice(source.indexOf("(case (.-tag req)")).matchAll(/^(?: {8}|.*\(case \(\.-tag req\)\n {8})"(\w+)"/gm);
-  assert.deepEqual([...new Set([...handled].map(m => m[1]))].sort(), [...new Set(fixtures.map(f => f.request.tag))].sort());
+  assert.deepEqual(Object.keys(app.bridge.handlers).sort(), [...new Set(fixtures.map(f => f.request.tag))].sort());
 });
 
 test("the fixtures hold every query the core answers", () => {

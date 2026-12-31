@@ -33,7 +33,7 @@
   :base for a pull request, the file where its branch left the base
   :model the taxonomy read into maps for examples and resolved definitions, kept until the
     next edit
-  :kind the kind of source it was opened from, as source-text reads it
+  :kind the kind of source it was opened from, as read-source reads it
   :github for a GitHub source the repository, commit and file it came from or was saved as
   :branch {:repo :branch} the branch a save can commit to, :pull {:repo :number :author} its
     pull request
