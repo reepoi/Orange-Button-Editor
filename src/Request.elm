@@ -33,9 +33,10 @@ type TabRequest
     | Undo
     | Redo
     | Changes
-    | Revert { indexes : List Int, expected : Int }
+      -- listed is the edits the indexes are of, as the person saw them: it is refused if they have changed
+    | Revert { indexes : List Int, listed : List E.Value }
     | Compare Source
-    | BringIn { from : Source, dropped : List Int, expected : Int }
+    | BringIn { from : Source, dropped : List Int, listed : List E.Value }
     | Example { schema : String, seed : Int, depth : Int, open : List (List String) }
       -- all of it, however deep: a few megabytes, which stay out of Elm
     | DeliverExample Delivery { schema : String, seed : Int }
@@ -140,14 +141,14 @@ aboutTab request =
         Changes ->
             ( "Changes", [] )
 
-        Revert { indexes, expected } ->
-            ( "Revert", [ ( "indexes", E.list E.int indexes ), ( "expected", E.int expected ) ] )
+        Revert { indexes, listed } ->
+            ( "Revert", [ ( "indexes", E.list E.int indexes ), ( "listed", E.list identity listed ) ] )
 
         Compare other ->
             ( "Compare", otherFields other )
 
-        BringIn { from, dropped, expected } ->
-            ( "BringIn", otherFields from ++ [ ( "dropped", E.list E.int dropped ), ( "expected", E.int expected ) ] )
+        BringIn { from, dropped, listed } ->
+            ( "BringIn", otherFields from ++ [ ( "dropped", E.list E.int dropped ), ( "listed", E.list identity listed ) ] )
 
         Example { schema, seed, depth, open } ->
             ( "Example", exampleFields schema seed (E.int depth) open E.null )

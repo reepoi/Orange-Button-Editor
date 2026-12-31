@@ -443,7 +443,7 @@ update msg model =
                         Just c ->
                             ask db
                                 (PApply AfterBringIn)
-                                (Request.BringIn { from = c.with, dropped = ws.changes.unticked, expected = List.length c.changes.edits })
+                                (Request.BringIn { from = c.with, dropped = ws.changes.unticked, listed = c.changes.edits })
                                 m
 
                         Nothing ->
@@ -471,7 +471,7 @@ update msg model =
                         ( Just indexes, Just own ) ->
                             ask db
                                 (PApply AfterRevert)
-                                (Request.Revert { indexes = indexes, expected = List.length own.edits })
+                                (Request.Revert { indexes = indexes, listed = own.edits })
                                 m
 
                         _ ->

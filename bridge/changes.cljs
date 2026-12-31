@@ -43,18 +43,24 @@
            :changed (changed-names edits)
            :unsaved unsaved)))
 
+(defn- same-edits?
+  "Whether the edits are the ones listed, so an index into either means the same change"
+  [edits listed]
+  (= (js/JSON.stringify edits) (js/JSON.stringify listed)))
+
 (defn ^:async revert!
   "Takes back the changes at the given indexes, and every change that depends on them, as
   one edit, which undo can bring back. The goal is the source with the other changes; the
-  edits that turn the workspace into it are applied together."
-  [w indexes expected]
+  edits that turn the workspace into it are applied together. Refused when the changes are no
+  longer the ones listed."
+  [w indexes listed]
   (let [from (workspace/measured-from w)
         base (js-await (workspace/conn-of from))
         goal (:db (js-await (import/import-yaml (:text from))))]
     ;; nothing waits from here on, so an edit is before all of it or after
     (try
       (let [edits (diff/diff base (:conn w))]
-        (if (not= expected (count edits))
+        (if-not (same-edits? edits listed)
           {:ok false :error "The changes have changed since they were listed; look at them again." :problems []}
           (let [built (diff/apply-diff! goal (:kept (diff/drop-edits edits indexes)))]
             (if-not (:ok built)
@@ -86,9 +92,9 @@
 
 (defn ^:async bring-in!
   "Applies the comparison's edits but the dropped ones, and those that depend on them, as one
-  edit, which undo takes back. Refused when either side changed since the edits were listed."
-  [w other-db from dropped expected]
+  edit, which undo takes back. Refused when they are no longer the ones listed."
+  [w other-db from dropped listed]
   (let [edits (diff/diff (:conn w) (js-await (other-of w other-db from)))]
-    (if (not= expected (count edits))
+    (if-not (same-edits? edits listed)
       {:ok false :error "One side has changed since the edits were listed; look at them again." :problems []}
       (diff/apply-diff! (:conn w) (:kept (diff/drop-edits edits dropped))))))

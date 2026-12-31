@@ -301,6 +301,12 @@ failedInTab db purpose err model =
             { model | status = Nothing, error = Just err }
 
 
+{-| Whether two lists hold the same edits, so an index into either means the same one -}
+sameEdits : Changes -> Changes -> Bool
+sameEdits a b =
+    List.map (E.encode 0) a.edits == List.map (E.encode 0) b.edits
+
+
 {-| Whether the dialog on screen is the one that sent a request about this tab -}
 sentByDialog : String -> TabPurpose -> Model -> Bool
 sentByDialog db purpose model =
@@ -635,7 +641,24 @@ answeredInTab db purpose value model =
             in
             reading Answer.ownChanges
                 (\{ own, changed, unsaved } ->
-                    setChanges db (\c -> { c | own = Just own, changed = changed, unsaved = unsaved, error = Nothing }) model
+                    setChanges db
+                        (\c ->
+                            { c
+                                | own = Just own
+                                , changed = changed
+                                , unsaved = unsaved
+                                , error = Nothing
+
+                                -- its indexes are into the list it was asked on
+                                , confirmRevert =
+                                    if Maybe.map (sameEdits own) c.own == Just True then
+                                        c.confirmRevert
+
+                                    else
+                                        Nothing
+                            }
+                        )
+                        model
                         |> (if filtersChanged then
                                 refreshList db
 
@@ -649,7 +672,7 @@ answeredInTab db purpose value model =
                 (\changes ->
                     let
                         same c =
-                            c.with == other && List.map (E.encode 0) c.changes.edits == List.map (E.encode 0) changes.edits
+                            c.with == other && sameEdits changes c.changes
                     in
                     only
                         (setChanges db

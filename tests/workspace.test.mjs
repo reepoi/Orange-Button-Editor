@@ -133,7 +133,8 @@ test("an edit made while a take-back runs is kept, or the take-back refused, whe
   const outcomes = new Set();
   for (const ticks of [0, 1, 2, 4, 8, 16]) {
     await ok(describe(`Edited ${ticks}.`), "Applied");
-    const reverting = send("Revert", { indexes: [0], expected: 1 });
+    const { edits } = await ok(send("Changes"), "Changes");
+    const reverting = send("Revert", { indexes: [0], listed: edits });
     for (let i = 0; i < ticks; i++) await null;
     await ok(send("Apply", { edit: { tag: "SetDescription", id: "Device", text: `Kept ${ticks}.` } }), "Applied");
     outcomes.add((await reverting).tag);
@@ -142,4 +143,38 @@ test("an edit made while a take-back runs is kept, or the take-back refused, whe
     while ((await send("Undo")).tag === "Applied");
   }
   assert.deepEqual([...outcomes].sort(), ["Applied", "Failed"]);
+});
+
+// Lists as long as the ones the person looked at, with other edits in them
+const describeIn = (db, id, text) => send("Apply", { db, edit: { tag: "SetDescription", id, text } });
+const description = async (db, id) =>
+  (await ok(send("Query", { db, query: { tag: "Header", schema: id } }), "Rows")).rows[0].description;
+
+test("a take-back is refused when another change has taken the place of the one listed", async () => {
+  await open({ kind: "bundled" });
+  await ok(describe("Listed."), "Applied");
+  const { edits } = await ok(send("Changes"), "Changes");
+  await ok(send("Undo"), "Applied");
+  await ok(describeIn("w", "Device", "Not listed."), "Applied");
+  assert.match((await ok(send("Revert", { indexes: [0], listed: edits }), "Failed")).error, /changes have changed/);
+  assert.equal(await description("w", "Device"), "Not listed.");
+  const now = (await ok(send("Changes"), "Changes")).edits;
+  await ok(send("Revert", { indexes: [0], listed: now }), "Applied");
+  assert.notEqual(await description("w", "Device"), "Not listed.");
+});
+
+test("bringing in is refused when the other side holds another change than the one listed", async () => {
+  await open({ kind: "bundled" });
+  await ok(send("Open", { db: "other", source: { kind: "bundled" } }), "Opened");
+  await ok(describeIn("other", "ACInput", "Listed."), "Applied");
+  const other = { otherDb: "other", source: { kind: "bundled" } };
+  const { edits } = await ok(send("Compare", other), "Compared");
+  await ok(send("Undo", { db: "other" }), "Applied");
+  await ok(describeIn("other", "Device", "Not listed."), "Applied");
+  assert.match((await ok(send("BringIn", { ...other, dropped: [], listed: edits }), "Failed")).error, /One side has changed/);
+  assert.notEqual(await description("w", "Device"), "Not listed.");
+  const now = (await ok(send("Compare", other), "Compared")).edits;
+  await ok(send("BringIn", { ...other, dropped: [], listed: now }), "Applied");
+  assert.equal(await description("w", "Device"), "Not listed.");
+  await ok(send("Close", { db: "other" }), "Closed");
 });

@@ -114,13 +114,13 @@
    "Changes" ^:async (fn [req] (assoc (js-await (changes/changes (workspace-of req))) :tag "Changes"))
    "Revert" ^:async (fn [req]
                       (let [w (workspace-of req)]
-                        (edit-result w (js-await (changes/revert! w (.-indexes req) (.-expected req))))))
+                        (edit-result w (js-await (changes/revert! w (.-indexes req) (.-listed req))))))
    ;; source is null for a file that is no longer open, which cannot be read again
    "Compare" ^:async (fn [req]
                        (assoc (js-await (changes/compare (workspace-of req) (.-otherDb req) (.-source req))) :tag "Compared"))
    "BringIn" ^:async (fn [req]
                        (let [w (workspace-of req)]
-                         (edit-result w (js-await (changes/bring-in! w (.-otherDb req) (.-source req) (.-dropped req) (.-expected req))))))
+                         (edit-result w (js-await (changes/bring-in! w (.-otherDb req) (.-source req) (.-dropped req) (.-listed req))))))
 
    "Save" save
    "OpenPull" ^:async (fn [req] (assoc (js-await (saving/open-pull! (workspace-of req) (.trim (.-title req)))) :tag "Pull"))
