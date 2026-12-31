@@ -14,7 +14,8 @@ The site is static files in a private S3 bucket behind CloudFront.
 This is done once, with Terraform 1.17 and administrator access to the OB Alliance's AWS account.
 
 1. Check which account you are signed in to: `aws sts get-caller-identity`.
-2. Make the roles, the certificate and the state bucket:
+2. Make the roles, the certificate and the state bucket.
+   The bucket does not exist yet, so first comment out the `backend "s3"` block in `infra/bootstrap/main.tf`:
 
    ```bash
    cd infra/bootstrap
@@ -23,8 +24,13 @@ This is done once, with Terraform 1.17 and administrator access to the OB Allian
    ```
 
    If it says that GitHub's OIDC provider already exists, apply again with `-var create_github_provider=false`.
-3. Keep `infra/bootstrap/terraform.tfstate` somewhere safe and private.
-   It is not in git, and it is needed to change any of this later.
+3. Put the `backend "s3"` block back, and move the state from your computer into the bucket:
+
+   ```bash
+   terraform init -migrate-state -backend-config="bucket=oballiance-terraform-state-<account number>"
+   ```
+
+   When `terraform plan` then says "No changes", delete the local `terraform.tfstate` and `terraform.tfstate.backup`.
 4. At Wix, add the CNAME record that `terraform output certificate_record` shows, and leave it there, because the certificate renews through it.
    Wix may add `.oballiance.org` to the name itself; if so, leave that part out.
    Until it is there, `use_hostname = false` in `infra/dev/main.tf` serves the site at CloudFront's own address only, and steps 6 to 8 work without it.
@@ -60,7 +66,13 @@ terraform plan -lock=false
 `modules/site/csp.txt` is the site's Content-Security-Policy.
 `vite preview` sends it too, so the browser tests run under it.
 
-A change to `bootstrap/` or `modules/access/` is applied by hand, as in step 2.
+A change to `bootstrap/` or `modules/access/` is applied by hand, by an AWS administrator:
+
+```bash
+cd infra/bootstrap
+terraform init -backend-config="bucket=oballiance-terraform-state-<account number>"
+terraform apply
+```
 
 `.github/actions/infra/` is what the plan and deploy jobs share: it installs Terraform and Babashka, which runs `ci.clj`, and signs in to AWS.
 Their versions are set there, and Babashka's checksum is beside it in `babashka.sha256`.

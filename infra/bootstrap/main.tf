@@ -1,6 +1,6 @@
 # Applied by hand, by an AWS administrator, before GitHub Actions can deploy anything: the bucket
-# that holds the other configs' state, GitHub's sign-in to AWS, and each environment's
-# certificate and roles. Its own state is local (see infra/README.md).
+# that holds Terraform's state, GitHub's sign-in to AWS, and each environment's certificate and
+# roles. Its own state is in that bucket too, where GitHub's roles cannot read it.
 
 terraform {
   required_version = "~> 1.17.0"
@@ -10,6 +10,15 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.75"
     }
+  }
+
+  # The bucket is given at init, as its name holds the AWS account's number. In a new AWS
+  # account there is no bucket yet: see infra/README.md.
+  backend "s3" {
+    key          = "ob-editor/bootstrap.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
   }
 }
 
