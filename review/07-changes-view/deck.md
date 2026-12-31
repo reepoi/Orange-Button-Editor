@@ -108,7 +108,7 @@ The markers, the `changed` filter and Changes (n) still count the workspace's ow
 The fields are the start screen's, with their suggestions.
 Each message of a source form says which form it is about, the start screen's or Compare with's.
 
-@code src/Main.elm::useSource
+@code src/Update/SourceForm.elm::useSource
 
 What the form names is then opened, or compared with.
 

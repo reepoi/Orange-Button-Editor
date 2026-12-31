@@ -77,14 +77,14 @@ Everything a tab shows is in the tab, so tabs cannot mix (deck 05).
 
 @code src/Main.elm
 
-`Main` starts the app (`init`) and says what each message does (`update`).
+`Main` starts the app (`init`) and says what each message does (`update`), or hands it to the module it belongs to.
 The rest is in modules, none of which import each other in a circle:
 
 - `Model`: the types, the messages, and the functions that read and change one tab's part.
 - `Answers`: what each answer from the bridge does; `Answer` reads them, and one it cannot read is an error to show.
 - `Query`: what the panels ask of the core, by name.
 - `Requests`: asking for what a page shows, and opening, moving and closing tabs.
-- `Update.Dialog`: what each dialog message does. `Msg` carries them as one, `InDialog`.
+- `Update.Dialog`, `Update.Editor` and `Update.SourceForm`: what the messages of each do. `Msg` carries each group as one: `InDialog`, `InEditor` and `InSourceForm`.
 - `Dialogs`, `Fields`, `Suggest` and `GitHub`: the logic of each of those.
 - `View`: the page, with one module under `src/View/` for each part of it.
 

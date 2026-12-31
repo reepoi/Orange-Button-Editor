@@ -53,7 +53,7 @@ The bridge turns SQLite's few common errors into plain sentences first.
 
 ## Edit mode {#edit-mode}
 
-@code src/Main.elm::update.ToggleEditing
+@code src/Update/Editor.elm::update.ToggleEditing
 
 Reading is the default; the Edit button turns on the editing controls on the same page, so nothing moves when you start editing.
 Editing happens in Details, so Edit opens that tab.
@@ -79,7 +79,7 @@ Drafts are part of the schema's page (`SchemaPage`), so choosing another schema 
 The field applies the draft when it loses focus.
 A rejected edit keeps the text, outlined, with a Revert button and the reason beside it, clamped to three lines; Escape reverts too.
 
-@code src/Main.elm::update.CommitDraft
+@code src/Update/Editor.elm::update.CommitDraft
 
 Committing builds the field's edit.
 
@@ -93,7 +93,7 @@ A draft whose edit went in stays on screen until the schema has reloaded, so the
 
 ## Adding a reference {#picker}
 
-@code src/Main.elm::update.OpenPicker
+@code src/Update/Editor.elm::update.OpenPicker
 
 "+ Add a member" (or an item type, or array items) opens a picker.
 
@@ -205,7 +205,7 @@ Otherwise any value of the field's type can be typed, and `parseConst` reads it 
 
 ## Undo and redo {#history}
 
-@code src/Main.elm::update.Undo
+@code src/Update/Editor.elm::update.Undo
 
 Undo and Redo go through the same path as an edit, so the screen refreshes the same way.
 

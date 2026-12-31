@@ -19,7 +19,7 @@ Turning off Array also clears Unique items; choosing a type other than string cl
 
 `toProperty` turns a row from the query into the edit's shape.
 
-@code src/Main.elm::update.SetPrimitive
+@code src/Update/Editor.elm::update.SetPrimitive
 
 The message carries the whole new declaration.
 
@@ -103,7 +103,7 @@ The form's state lives in the model: the enumeration constant (field and const),
 
 The form.
 
-@code src/Main.elm::update.SubmitConstraint
+@code src/Update/Editor.elm::update.SubmitConstraint
 
 Submitting applies the edit; the form closes when it goes in, or shows the reason when it does not.
 
