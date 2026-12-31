@@ -4,7 +4,8 @@
 ;;   bb infra/ci.clj upload dist   uploads the built site
 ;;   bb infra/ci.clj check dist    waits until CloudFront serves that build
 (ns ci
-  (:require [babashka.fs :as fs]
+  (:require [babashka.cli :as cli]
+            [babashka.fs :as fs]
             [babashka.http-client :as http]
             [babashka.process :as p]
             [clojure.string :as str]))
@@ -84,10 +85,17 @@
                     (Thread/sleep 10000)
                     (recur (dec tries))))))))
 
+(def usage "Usage: bb infra/ci.clj plan | upload <dist> | check <dist>")
+
+(defn- on-dist [f] (fn [{:keys [opts]}] (f (:dist opts))))
+
+(def commands
+  (let [dist {:args->opts [:dist] :require [:dist] :coerce {:dist :string} :restrict true}]
+    [{:cmds ["plan"] :restrict true :fn (fn [_] (plan))}
+     (assoc dist :cmds ["upload"] :fn (on-dist upload))
+     (assoc dist :cmds ["check"] :fn (on-dist check))
+     {:cmds [] :fn (fn [_] (fail usage))}]))
+
 (when (= *file* (System/getProperty "babashka.file"))
-  (let [[command dist] *command-line-args*]
-    (case command
-      "plan" (plan)
-      "upload" (upload dist)
-      "check" (check dist)
-      (fail "Usage: bb infra/ci.clj plan | upload <dist> | check <dist>"))))
+  (cli/dispatch commands *command-line-args*
+                {:error-fn (fn [{:keys [msg]}] (fail msg "\n" usage))}))
