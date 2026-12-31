@@ -46,6 +46,8 @@ test("kind: offers every kind, any included, unless there is a kind pill already
   // the kind:element pill leaves no kind to offer
   await expect(list).toHaveCount(0);
   await page.getByRole("button", { name: "Remove kind:element" }).click();
+  // the app gives the box its focus back; typed before that, the colon can land in front
+  await expect(box).toBeFocused();
   await box.pressSequentially(":");
   await value("kind:");
   await list.getByText("kind:any", { exact: true }).waitFor();
