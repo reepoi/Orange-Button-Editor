@@ -184,6 +184,11 @@
 (defn- signed-in! []
   (when-not (session/login) (throw (js/Error. "Sign in to GitHub to save."))))
 
+(defn- refused-as?
+  "Whether GitHub refused a branch for this reason, of the several it answers 422 for"
+  [e reason]
+  (and (= 422 (.-status e)) (.includes (.-message e) reason)))
+
 (defn ^:async commit-onto!
   "Commits text as the taxonomy file on a branch, on top of the commit parent, the one the
   workspace was opened from or last saved as. If the branch has moved on since, GitHub
@@ -193,7 +198,7 @@
   (let [sha (js-await (commit-file repo parent text message))]
     (try (js-await (request "PATCH" (str "/repos/" repo "/git/refs/heads/" (enc branch)) #js {:sha sha :force false}))
          (catch :default e
-           (throw (if (= 422 (.-status e))
+           (throw (if (refused-as? e "not a fast forward")
                     (js/Error. (str branch " in " repo " has commits this workspace does not have. Save to a new branch instead, or open "
                                     branch " again to work on top of them."))
                     e))))
@@ -223,7 +228,7 @@
   (let [sha (js-await (commit-file repo sha text message))]
     (try (js-await (request "POST" (str "/repos/" repo "/git/refs") #js {:ref (str "refs/heads/" branch) :sha sha}))
          (catch :default e
-           (throw (if (= 422 (.-status e))
+           (throw (if (refused-as? e "already exists")
                     (js/Error. (str "A branch named " branch " already exists in " repo ". Choose another name."))
                     e))))
     {:repo repo :branch branch :sha sha :url (tree-url repo branch)}))

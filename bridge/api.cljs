@@ -31,6 +31,9 @@
         _ (when body (aset headers "Content-Type" "application/json"))
         res (js-await (js/fetch (str "https://api.github.com" path)
                                 #js {:method method :headers headers
+                                     ;; GitHub lets an answer be kept for a minute, in which a
+                                     ;; pull request may be merged: ask whether it still holds
+                                     :cache "no-cache"
                                      :body (when body (js/JSON.stringify body))}))
         text (js-await (.text res))]
     (if (.-ok res)

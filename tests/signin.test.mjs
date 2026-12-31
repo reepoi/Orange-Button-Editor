@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
-import { awaits_QMARK_ as awaits, initial, step } from "../out/signin.mjs";
+import { awaits_QMARK_ as awaits, initial, step, works_QMARK_ as works } from "../out/signin.mjs";
 
 const session = (token, more = {}) => ({ token, login: "tester", name: "", expiresAt: 1e9, signIn: "first", ...more });
 const signedIn = token => ({ is: "in", session: session(token) });
@@ -49,6 +49,13 @@ test("an older token than the one here is not taken", () => {
 test("a session about to expire is not shared", () => {
   assert.deepEqual(does(step(signedIn("a"), { type: "heard-want", now: 0 })), ["share"]);
   assert.deepEqual(does(step(signedIn("a"), { type: "heard-want", now: 1e9 - 1000 })), []);
+});
+
+test("a token about to expire works until it does", () => {
+  assert.equal(works(session("a"), 1e9 - 1), true);
+  assert.equal(works(session("a"), 1e9), false);
+  assert.equal(works(session("a", { expiresAt: null }), 1e9), true);
+  assert.equal(works(null, 0), false);
 });
 
 test("Elm is told only when who is signed in changes, and not of what it asked for", () => {

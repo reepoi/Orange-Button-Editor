@@ -141,6 +141,18 @@ test("a token about to expire is renewed before it is used", async ({ page }) =>
   await expect(who(page)).toHaveText("@tester");
 });
 
+test("a token about to expire is still used when it cannot be renewed", async ({ page, context }) => {
+  gh.expiresIn = 200;
+  await open(page);
+  await signIn(page);
+  await context.route(/\/auth\/refresh$/, route => json(route, 502, { error: "unavailable", message: "Sign-in is not working right now." }));
+  const listed = page.waitForRequest(r => /\/pulls\?/.test(r.url()) && r.method() === "GET");
+  await page.goto("/");
+  expect((await (await listed).allHeaders()).authorization).toBe(`Bearer ${token()}`);
+  await expect(page.locator("#open-pulls")).not.toContainText("Could not");
+  await expect(who(page)).toHaveText("@tester");
+});
+
 test("a new tab signs in from the cookie when no other is open", async ({ page, context }) => {
   await open(page);
   await signIn(page);

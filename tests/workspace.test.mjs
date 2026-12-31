@@ -228,3 +228,19 @@ test("an edit that is refused, or an undo of nothing, leaves what is unsaved as 
   await ok(send("Undo"), "Nothing");
   assert.equal(unsaved(), true);
 });
+
+test("a branch GitHub refuses is said to be there already, or to have moved on, only when it is", async () => {
+  const refuse = (method, message) => {
+    app.meanwhile = async (m, path) => (m === method && path.includes("/git/refs") ? { status: 422, body: { message } } : null);
+  };
+  await open({ kind: "github", owner: "bob", repo: "Taxonomy", ref: "units" });
+  await ok(describe("Edited."), "Applied");
+  refuse("POST", "Reference already exists");
+  assert.match((await ok(saveNew(), "Failed")).error, /A branch named mine already exists/);
+  refuse("POST", "refs/heads/a..b is not a valid ref name.");
+  assert.match((await ok(saveNew(), "Failed")).error, /^GitHub refused it: .*not a valid ref name/);
+  refuse("PATCH", "Update is not a fast forward");
+  assert.match((await ok(saveOnto(), "Failed")).error, /has commits this workspace does not have/);
+  refuse("PATCH", "Reference does not exist");
+  assert.match((await ok(saveOnto(), "Failed")).error, /^GitHub refused it: Reference does not exist/);
+});

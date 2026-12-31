@@ -47,11 +47,17 @@ function signIn() {
 
 export async function start() {
   // main is the taxonomy on main when it is not the bundled one;
-  // meanwhile(method, path, body) runs before GitHub answers, for what happens while a request waits
+  // meanwhile(method, path, body) runs before GitHub answers, for what happens while a request waits;
+  // it may give a {status, body} to answer instead
   const app = { delivered: [], main: null, meanwhile: null };
   globalThis.fetch = async (input, options) => {
     const url = new URL(input, "http://app");
-    if (url.host === "api.github.com") await app.meanwhile?.(options.method, url.pathname, options.body);
+    if (url.host === "api.github.com") {
+      // GitHub lets a browser keep an answer for a minute, which would then be out of date
+      assert.equal(options.cache, "no-cache");
+      const refusal = await app.meanwhile?.(options.method, url.pathname, options.body);
+      if (refusal) return new Response(JSON.stringify(refusal.body), { status: refusal.status });
+    }
     const body = url.pathname.startsWith("/auth/") ? { token: "t", expiresIn: 28800 }
       : url.host !== "api.github.com" ? taxonomy
       : url.pathname.endsWith("/pulls") ? (options.method === "POST" ? pull : [pull])

@@ -18,6 +18,11 @@
   (let [ends (:expiresAt session)]
     (and (some? ends) (< (- ends now) 300000))))
 
+(defn works?
+  "Whether there is a session whose token has not ended by now"
+  [session now]
+  (and (some? session) (or (nil? (:expiresAt session)) (< now (:expiresAt session)))))
+
 (defn initial
   "The state of a tab that kept session, or nil, from before a reload. current is the ID of
   the browser's sign-in, or nil: if the session is of another, someone signed out, and maybe in

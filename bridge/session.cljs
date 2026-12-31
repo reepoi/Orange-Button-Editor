@@ -137,12 +137,15 @@
 
 (defn ^:async request
   "One API call as whoever is signed in (see api/call). The sign-in is renewed when its
-  token is about to expire, or when GitHub refuses it, as another tab's renewal may have ended
+  token is about to expire, though one that cannot be renewed is used while it works, or when GitHub refuses it, as another tab's renewal may have ended
   it; then the call is made once more."
   ([method path] (request method path nil nil))
   ([method path body] (request method path body nil))
   ([method path body accept]
-   (when (signin/expiring? (session) (js/Date.now)) (js-await (renew! (session))))
+   (when (signin/expiring? (session) (js/Date.now))
+     (try (js-await (renew! (session)))
+          (catch :default e
+            (when-not (signin/works? (session) (js/Date.now)) (throw e)))))
    (let [used (session)]
      (try (js-await (api/call (:token used) method path body accept))
           (catch :default e
