@@ -3,6 +3,7 @@ module Requests exposing
     , applyEdit
     , ask
     , closeWorkspace
+    , compareWith
     , forEdit
     , forget
     , isPending
@@ -23,7 +24,6 @@ module Requests exposing
     , send
     , setParams
     , setParamsOf
-    , setSourceField
     , settle
     , show
     , stamp
@@ -178,19 +178,6 @@ andThen f ( model, cmd ) =
             f model
     in
     ( next, Cmd.batch [ cmd, cmd2 ] )
-
-
-setSourceField : SourceField -> String -> SourceForm -> SourceForm
-setSourceField field value f =
-    case field of
-        OwnerField ->
-            { f | owner = value }
-
-        RepoField ->
-            { f | repo = value }
-
-        RefField ->
-            { f | ref = value }
 
 
 {-| The taxonomy repository's forks, asked for once, when an owner or repository field is
@@ -829,3 +816,10 @@ takeWhile keep xs =
 
         [] ->
             []
+
+
+{-| Compares the tab on screen with another taxonomy, or with where it was opened -}
+compareWith : Maybe Source -> Model -> ( Model, Cmd Msg )
+compareWith other model =
+    editChanges (\c -> { c | compareOther = False, compareError = Nothing }) model
+        |> andThen (setParams True (\p -> { p | compare = other }))

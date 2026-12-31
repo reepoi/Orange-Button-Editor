@@ -113,7 +113,7 @@ sourceFields place gitHub f prefix action =
                                          , pointer
                                          , htmlAttribute (Html.Attributes.attribute "role" "option")
                                          , htmlAttribute (Html.Attributes.attribute "aria-selected" (if i == f.index then "true" else "false"))
-                                         , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( SourcePick place which v, True )))
+                                         , htmlAttribute (Html.Events.preventDefaultOn "mousedown" (D.succeed ( SourcePick which v, True )))
                                          ]
                                             ++ (if i == f.index then
                                                     [ Background.color orangeTint ]
@@ -133,10 +133,10 @@ sourceFields place gitHub f prefix action =
                             |> D.andThen
                                 (\k ->
                                     if List.member k [ "ArrowDown", "ArrowUp", "Enter" ] then
-                                        D.succeed ( SourceKey place which k, True )
+                                        D.succeed ( SourceKey which k, True )
 
                                     else if k == "Escape" then
-                                        D.succeed ( SourceKey place which k, False )
+                                        D.succeed ( SourceKey which k, False )
 
                                     else
                                         D.fail "typing"
@@ -150,22 +150,23 @@ sourceFields place gitHub f prefix action =
                     , htmlAttribute (Html.Attributes.attribute "autocomplete" "off")
                     , htmlAttribute (Html.Attributes.attribute "spellcheck" "false")
                     , htmlAttribute keys
-                    , Events.onFocus (SourceFocus place which)
-                    , Events.onLoseFocus (SourceBlur place)
+                    , Events.onFocus (SourceFocus which)
+                    , Events.onLoseFocus SourceBlur
                     ]
-                    { onChange = SourceInput place which
+                    { onChange = SourceInput which
                     , text = value
                     , placeholder = Nothing
                     , label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text label)
                     }
                 )
     in
-    wrappedRow [ spacing 12 ]
-        [ field OwnerField (prefix ++ "-owner") "Owner" 170 f.owner
-        , field RepoField (prefix ++ "-repo") "Repository" 220 f.repo
-        , field RefField (prefix ++ "-ref") "Branch, tag or commit" 180 f.ref
-        , el [ alignBottom ] (primaryButton (SourceSubmit place) action)
-        ]
+    Element.map (InSourceForm place) <|
+        wrappedRow [ spacing 12 ]
+            [ field OwnerField (prefix ++ "-owner") "Owner" 170 f.owner
+            , field RepoField (prefix ++ "-repo") "Repository" 220 f.repo
+            , field RefField (prefix ++ "-ref") "Branch, tag or commit" 180 f.ref
+            , el [ alignBottom ] (primaryButton SourceSubmit action)
+            ]
 
 
 {-| A pull request workspace's bar: what it is, where it stands, and reviewing and merging

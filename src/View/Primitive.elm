@@ -16,7 +16,7 @@ import Set
 import Taxonomy as T
 import View.Fields exposing (Context, cellField, textField)
 import View.Palette exposing (..)
-import View.Parts exposing (RuledColumn, actionLink, button, codeWidth, countedHeading, dialogError, firstLineWhole, mono, monoLine, oneLine, onKey, primaryButton, rowAction, ruledTable, schemaLink, smallCheck, smallRadio, smallRadioWith)
+import View.Parts exposing (RuledColumn, actionLink, button, codeWidth, countedHeading, dialogError, editMsg, firstLineWhole, mono, monoLine, oneLine, onKey, primaryButton, rowAction, ruledTable, schemaLink, smallCheck, smallRadio, smallRadioWith)
 
 
 {-| An item type's own enumeration constants of one field, editable in place. When something in its
@@ -50,13 +50,13 @@ enumerationEditor ctx name field jsonType =
                 , RuledColumn (fillPortion 2) "Title" (\o -> cellField ctx "Title" (FEnumConstTitle field o.const))
                 , RuledColumn (fillPortion 3) "Description" (\o -> cellField ctx "Description" (FEnumConstDescription field o.const))
                 , RuledColumn (fillPortion 2) "Validation" (enumConstConstraints name field (constrainable ctx field))
-                , RuledColumn (px 70) "" (\o -> rowAction red (ApplyEdit (Edit.RemoveEnumConst name field (constValue o.const))) "Remove")
+                , RuledColumn (px 70) "" (\o -> rowAction red (editMsg (Edit.RemoveEnumConst name field (constValue o.const))) "Remove")
                 ]
                 own
         , case ctx.page.constraintForm of
             Just form ->
                 if form.field == field && List.member form.const ownConsts then
-                    constraintFormView ctx form
+                    Element.map InEditor (constraintFormView ctx form)
 
                 else
                     none
@@ -78,7 +78,7 @@ enumerationEditor ctx name field jsonType =
                         (List.map
                             (\o ->
                                 button [ Font.size 12, paddingXY 6 4 ]
-                                    (ApplyEdit (Edit.UpsertEnumConst name { field = field, const = constValue o.const, title = o.title, description = o.description }))
+                                    (editMsg (Edit.UpsertEnumConst name { field = field, const = constValue o.const, title = o.title, description = o.description }))
                                     ("+ " ++ T.showConst o.const)
                             )
                             candidates
@@ -90,7 +90,7 @@ enumerationEditor ctx name field jsonType =
                     [ el [ width (fillPortion 1) ] (textField ctx False ("New " ++ field) (FNewConst field))
                     , el [ width (fillPortion 2) ] (textField ctx False "Title" (FNewTitle field))
                     , el [ width (fillPortion 3) ] (textField ctx False "Description" (FNewDescription field))
-                    , el [ alignBottom ] (button [] (AddFreeEnumConst field jsonType) "Add")
+                    , el [ alignBottom ] (button [] (InEditor (AddFreeEnumConst field jsonType)) "Add")
                     ]
         ]
 
@@ -120,13 +120,13 @@ enumConstConstraints name field candidates o =
                 -- a long pattern is cut to the line, whole on hover
                 row [ width fill, spacing 6 ]
                     [ monoLine (T.showConstraints [ c ])
-                    , actionLink red (ApplyEdit (Edit.RemoveEnumConstProp name field (constValue o.const) c.prop)) "Remove"
+                    , actionLink red (editMsg (Edit.RemoveEnumConstProp name field (constValue o.const) c.prop)) "Remove"
                     ]
             )
             o.constraints
             ++ (case free of
                     first :: _ ->
-                        [ actionLink linkBlue (OpenConstraint field o.const first) "+ Validation" ]
+                        [ actionLink linkBlue (InEditor (OpenConstraint field o.const first)) "+ Validation" ]
 
                     [] ->
                         []
@@ -134,7 +134,7 @@ enumConstConstraints name field candidates o =
         )
 
 
-constraintFormView : Context -> ConstraintForm -> Element Msg
+constraintFormView : Context -> ConstraintForm -> Element EditorMsg
 constraintFormView ctx form =
     let
         constrained =
@@ -227,7 +227,7 @@ primitiveEditor ctx name =
         primRow p =
             let
                 set q =
-                    SetPrimitive (toProperty q)
+                    InEditor (SetPrimitive (toProperty q))
 
                 requiredElsewhere =
                     List.filter .required (others p)
@@ -240,7 +240,7 @@ primitiveEditor ctx name =
 
                           else
                             row [ Font.color grey, Font.size 12, spacing 4 ] (text "also declared by" :: names (others p))
-                        , el [ alignRight ] (actionLink red (ApplyEdit (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop))
+                        , el [ alignRight ] (actionLink red (editMsg (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop))
                         ]
                     )
                 , smallRadio "Type"
@@ -302,7 +302,7 @@ primitiveEditor ctx name =
             wrappedRow [ spacing 6, paddingXY 0 4 ]
                 (el [ Font.color grey, Font.size 12 ] (text "Declare:")
                     :: List.map
-                        (\prop -> button [ Font.size 12, paddingXY 6 4 ] (SetPrimitive (toProperty (newPrimitive ctx prop))) ("+ " ++ prop))
+                        (\prop -> button [ Font.size 12, paddingXY 6 4 ] (InEditor (SetPrimitive (toProperty (newPrimitive ctx prop)))) ("+ " ++ prop))
                         missing
                 )
         , column [ width fill ] (List.map inheritedRow inheritedEnumerable)
@@ -404,7 +404,7 @@ formatEditor ctx name p =
     else
         column [ width fill, spacing 8 ]
             [ -- enumeration constants fix the format until they are removed
-              smallRadioWith "Validation" selected choices (\f -> f /= "enumeration" && not (List.isEmpty enumConsts)) choose
+              smallRadioWith "Validation" selected choices (\f -> f /= "enumeration" && not (List.isEmpty enumConsts)) (InEditor << choose)
             , if selected == "pattern" && isString then
                 el [ width (fill |> maximum 480) ] (textField ctx False ("Pattern of " ++ p.prop ++ " (empty for none)") (FPattern p.prop))
 

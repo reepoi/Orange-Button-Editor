@@ -134,7 +134,7 @@ topBar model =
                         [ -- the edit group: nothing until there is something to take back or save
                           row [ spacing 8 ]
                             [ if ws.history.undo + ws.history.redo > 0 then
-                                row [ spacing 4 ] [ historyButton Undo "Undo" ws.history.undo, historyButton Redo "Redo" ws.history.redo ]
+                                row [ spacing 4 ] [ historyButton (InEditor Undo) "Undo" ws.history.undo, historyButton (InEditor Redo) "Redo" ws.history.redo ]
 
                               else
                                 none

@@ -776,14 +776,10 @@ type Msg
     | OpenBundled
     | PickFile
     | InDialog DialogMsg
+    | InSourceForm FormPlace SourceFormMsg
+    | InEditor EditorMsg
     | CloseWorkspace String
     | OpenAgain String
-    | SourceInput FormPlace SourceField String
-    | SourceFocus FormPlace SourceField
-    | SourceBlur FormPlace
-    | SourceKey FormPlace SourceField String
-    | SourcePick FormPlace SourceField String
-    | SourceSubmit FormPlace
     | SignOut
     | RefreshPull
     | FilePicked File
@@ -794,7 +790,6 @@ type Msg
     | RemovePill Int
     | CloseCompletions
     | ListScrolled Scroll
-    | SuggestionsScrolled Scroll
     | Select String
     | Drill String String
     | SearchFor String
@@ -815,7 +810,30 @@ type Msg
     | ExportYaml Request.Form
     | ToggleExportMenu
     | DismissError
-    | ToggleEditing
+    | ShowChanges Bool
+    | ShowEdits Bool
+    | ChooseCompare CompareChoice
+    | ToggleCompared Int
+    | BringIn
+    | AskRevert Int
+    | ConfirmRevert
+    | CancelRevert
+    | CopyLog (List String)
+
+
+{-| Filling in a source form, wherever it is (Update.SourceForm) -}
+type SourceFormMsg
+    = SourceInput SourceField String
+    | SourceFocus SourceField
+    | SourceBlur
+    | SourceKey SourceField String
+    | SourcePick SourceField String
+    | SourceSubmit
+
+
+{-| Editing the schema on screen, and Undo and Redo (Update.Editor) -}
+type EditorMsg
+    = ToggleEditing
     | DraftChanged Field String
     | CommitDraft Field
     | RevertDraft Field
@@ -832,16 +850,8 @@ type Msg
     | Redo
     | OpenPicker Relation
     | PickerText String
+    | PickerScrolled Scroll
     | ClosePicker
-    | ShowChanges Bool
-    | ShowEdits Bool
-    | ChooseCompare CompareChoice
-    | ToggleCompared Int
-    | BringIn
-    | AskRevert Int
-    | ConfirmRevert
-    | CancelRevert
-    | CopyLog (List String)
 
 
 {-| Opening the dialogs, and what one does while it is open (Update.Dialog) -}

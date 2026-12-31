@@ -19,7 +19,7 @@ import Set
 import Taxonomy as T exposing (kindLabel)
 import View.Fields exposing (Context, inPlaceField)
 import View.Palette exposing (..)
-import View.Parts exposing (RuledColumn, actionLink, button, countedHeading, disclosure, firstLineWhole, kindSuffix, kindTag, minHeightZero, oneLine, pickerView, quietButton, relationLabel, restOfHeight, rowAction, ruledHeader, ruledRows, schemaLink, section, suffixHtml)
+import View.Parts exposing (RuledColumn, actionLink, button, countedHeading, disclosure, editMsg, firstLineWhole, kindSuffix, kindTag, minHeightZero, oneLine, pickerView, quietButton, relationLabel, restOfHeight, rowAction, ruledHeader, ruledRows, schemaLink, section, suffixHtml)
 import View.Primitive exposing (valueCard)
 
 
@@ -69,7 +69,7 @@ headerView ctx ws header =
             , if ctx.editing then
                 row [ alignRight, spacing 12 ]
                     [ Input.checkbox [ Font.size 14 ]
-                        { onChange = \b -> ApplyEdit (Edit.SetDeprecated header.name b)
+                        { onChange = \b -> editMsg (Edit.SetDeprecated header.name b)
                         , icon = Input.defaultCheckbox
                         , checked = header.deprecated
                         , label = Input.labelRight [] (text "Deprecated")
@@ -165,7 +165,7 @@ kindLine ctx header =
                         ]
                         { onPress =
                             Just
-                                (ApplyEdit
+                                (editMsg
                                     (Edit.RemoveReference { parent = header.name, relation = AllOf, child = r.name })
                                 )
                         , label = text "×"
@@ -232,7 +232,7 @@ tabBar editing current =
             ++ [ el [ alignRight, paddingXY 0 4 ]
                     (button
                         []
-                        ToggleEditing
+                        (InEditor ToggleEditing)
                         (if editing then
                             "Done"
 
@@ -250,7 +250,7 @@ referenceAction : T.Header -> T.Reference -> Element Msg
 referenceAction header r =
     if r.via == header.name then
         rowAction red
-            (ApplyEdit
+            (editMsg
                 (Edit.RemoveReference
                     { parent = header.name
                     , relation = Edit.relationFromString r.relation |> Maybe.withDefault AllOf
@@ -351,7 +351,7 @@ variantsSection ctx header own inherited refList =
                                 in
                                 [ adder ctx header relation "Add a variant"
                                 , actionLink linkBlue
-                                    (ApplyEdit (Edit.SetRelation { parent = header.name, from = relation, to = other }))
+                                    (editMsg (Edit.SetRelation { parent = header.name, from = relation, to = other }))
                                     ("Make it " ++ String.toLower (relationLabel (Edit.relationToString other)))
                                 ]
 
@@ -373,13 +373,13 @@ adder ctx header relation label =
         case ctx.page.picker of
             Just picker ->
                 if picker.relation == relation then
-                    pickerView picker
+                    Element.map InEditor (pickerView picker)
 
                 else
-                    actionLink linkBlue (OpenPicker relation) ("+ " ++ label)
+                    actionLink linkBlue (InEditor (OpenPicker relation)) ("+ " ++ label)
 
             Nothing ->
-                actionLink linkBlue (OpenPicker relation) ("+ " ++ label)
+                actionLink linkBlue (InEditor (OpenPicker relation)) ("+ " ++ label)
 
 
 details : Context -> T.Header -> Element Msg
@@ -482,7 +482,7 @@ details ctx header =
                 [ if ctx.editing then
                     itemsAreChoice count
                         addRelation
-                        (\to -> ApplyEdit (Edit.SetRelation { parent = header.name, from = addRelation, to = to }))
+                        (\to -> editMsg (Edit.SetRelation { parent = header.name, from = addRelation, to = to }))
 
                   else
                     none

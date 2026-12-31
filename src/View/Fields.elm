@@ -79,7 +79,7 @@ textFieldWith ctx multiline labelEl placeholder extra field =
             Dict.get (fieldKey field) ctx.page.drafts |> Maybe.andThen .error
 
         attrs =
-            [ width fill, paddingXY 8 6, Events.onLoseFocus (CommitDraft field), onKey "Escape" (RevertDraft field) ]
+            [ width fill, paddingXY 8 6, Events.onLoseFocus (InEditor (CommitDraft field)), onKey "Escape" (InEditor (RevertDraft field)) ]
                 ++ extra
                 ++ (case err of
                         Just _ ->
@@ -91,14 +91,14 @@ textFieldWith ctx multiline labelEl placeholder extra field =
     in
     column [ width fill, spacing 4 ]
         [ if multiline then
-            Input.multiline attrs { onChange = DraftChanged field, text = fieldValue ctx.page field, placeholder = placeholder, label = labelEl, spellcheck = True }
+            Input.multiline attrs { onChange = InEditor << DraftChanged field, text = fieldValue ctx.page field, placeholder = placeholder, label = labelEl, spellcheck = True }
 
           else
-            Input.text attrs { onChange = DraftChanged field, text = fieldValue ctx.page field, placeholder = placeholder, label = labelEl }
+            Input.text attrs { onChange = InEditor << DraftChanged field, text = fieldValue ctx.page field, placeholder = placeholder, label = labelEl }
         , case err of
             Just e ->
                 -- Revert first, where it stays in reach however long the reason
-                row [ spacing 8, Font.size 12, width fill ] [ el [ alignTop ] (button [] (RevertDraft field) "Revert"), clamped 3 [ Font.color red ] e ]
+                row [ spacing 8, Font.size 12, width fill ] [ el [ alignTop ] (button [] (InEditor (RevertDraft field)) "Revert"), clamped 3 [ Font.color red ] e ]
 
             Nothing ->
                 none

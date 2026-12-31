@@ -8,6 +8,7 @@ module View.Parts exposing
     , countedHeading
     , countedSection
     , dialogError
+    , editMsg
     , disclosure
     , firstLineWhole
     , kindSuffix
@@ -43,6 +44,7 @@ module View.Parts exposing
 kind tags and pickers.
 -}
 
+import Edit exposing (Edit)
 import Element exposing (..)
 import Element.Background as Background
 import Element.Border as Border
@@ -295,7 +297,7 @@ rowAction color msg label =
     el [ htmlAttribute (Html.Attributes.class "row-action") ] (actionLink color msg label)
 
 
-pickerView : Picker -> Element Msg
+pickerView : Picker -> Element EditorMsg
 pickerView picker =
     column [ spacing 6, width (fill |> maximum 440), padding 12, Border.width 1, Border.color line, Border.rounded 6 ]
         [ Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), onKey "Escape" ClosePicker ]
@@ -304,7 +306,7 @@ pickerView picker =
             , placeholder = Just (Input.placeholder [] (text "Type part of a name"))
             , label = Input.labelHidden "Schema"
             }
-        , column (suggestionBox "picker-options" SuggestionsScrolled)
+        , column (suggestionBox "picker-options" PickerScrolled)
             (List.map
                 (\( n, k ) ->
                     row
@@ -354,13 +356,13 @@ suggestionBox id onScroll =
     ]
 
 
-smallRadio : String -> String -> List ( String, String ) -> (String -> Msg) -> Element Msg
+smallRadio : String -> String -> List ( String, String ) -> (String -> msg) -> Element msg
 smallRadio label selected choices onChange =
     smallRadioWith label selected choices (\_ -> False) onChange
 
 
 {-| A radio row whose unavailable choices are greyed out: they stay to say what there is -}
-smallRadioWith : String -> String -> List ( String, String ) -> (String -> Bool) -> (String -> Msg) -> Element Msg
+smallRadioWith : String -> String -> List ( String, String ) -> (String -> Bool) -> (String -> msg) -> Element msg
 smallRadioWith label selected choices disabled onChange =
     let
         dot off state =
@@ -420,6 +422,12 @@ smallCheck : String -> Bool -> (Bool -> Msg) -> Element Msg
 smallCheck label checked onChange =
     Input.checkbox [ Font.size 12 ]
         { onChange = onChange, icon = Input.defaultCheckbox, checked = checked, label = Input.labelRight [] (text label) }
+
+
+{-| What a control that makes an edit sends -}
+editMsg : Edit -> Msg
+editMsg =
+    InEditor << ApplyEdit
 
 
 dialogError : Maybe String -> Element msg
