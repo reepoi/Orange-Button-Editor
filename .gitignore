@@ -10,3 +10,8 @@ elm-stuff
 /test-results
 /playwright-report
 .nrepl-port
+
+# Terraform
+.terraform/
+*.tfstate*
+*.tfplan

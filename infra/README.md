@@ -1,0 +1,64 @@
+# Deploying the editor
+
+Pushes to `elm-rewrite` in `reepoi/Orange-Button-Editor` deploy to https://obeditordev.oballiance.org, once the tests pass (`.github/workflows/dev.yaml`).
+The site is static files in a private S3 bucket behind CloudFront.
+
+| Folder | What it makes | Who applies it |
+| --- | --- | --- |
+| `bootstrap/` | The bucket for Terraform's state, GitHub's sign-in to AWS, the certificate, and the roles GitHub Actions uses | An AWS administrator, by hand |
+| `dev/` | The dev site | GitHub Actions |
+| `modules/` | The parts that `bootstrap/` and `dev/` are made of | |
+
+## Setting up
+
+This is done once, with Terraform 1.17 and administrator access to the OB Alliance's AWS account.
+
+1. Check which account you are signed in to: `aws sts get-caller-identity`.
+2. Make the roles, the certificate and the state bucket:
+
+   ```bash
+   cd infra/bootstrap
+   terraform init
+   terraform apply
+   ```
+
+   If it says that GitHub's OIDC provider already exists, apply again with `-var create_github_provider=false`.
+3. Keep `infra/bootstrap/terraform.tfstate` somewhere safe and private.
+   It is not in git, and it is needed to change any of this later.
+4. At Wix, add the CNAME record that `terraform output certificate_record` shows, and leave it there, because the certificate renews through it.
+   Wix may add `.oballiance.org` to the name itself; if so, leave that part out.
+5. Wait until the certificate is issued:
+
+   ```bash
+   aws acm list-certificates --region us-east-1 --certificate-statuses ISSUED
+   ```
+
+6. On GitHub, make an environment named `dev` (Settings, Environments), and under Deployment branches allow only `elm-rewrite`.
+   To approve each deploy, add yourself there as a required reviewer.
+7. On GitHub, set the three variables that `terraform output github_variables` shows (Settings, Secrets and variables, Actions, Variables), as repository variables.
+   Until they are set, the workflow only runs the tests.
+8. Push to `elm-rewrite`, or run the last workflow again.
+   The deploy's summary shows the CloudFront address.
+9. At Wix, add a CNAME record from `obeditordev` to that address.
+
+## Changing the infrastructure
+
+Edit `dev/` or `modules/site/` and open a pull request into `elm-rewrite` from a branch of the same repository.
+The workflow run's summary shows the plan.
+The merge applies it.
+
+To plan locally with your own AWS sign-in:
+
+```bash
+cd infra/dev
+terraform init -backend-config="bucket=<TF_STATE_BUCKET>"
+terraform plan -lock=false
+```
+
+`modules/site/csp.txt` is the site's Content-Security-Policy.
+`vite preview` sends it too, so the browser tests run under it.
+
+A change to `bootstrap/` or `modules/access/` is applied by hand, as in step 2.
+
+The workflow downloads Babashka, which runs `ci.clj`, and checks it against `babashka.sha256`.
+To change its version, set `BABASHKA_VERSION` in the workflow, and in `babashka.sha256` the file name and the checksum published with that release.

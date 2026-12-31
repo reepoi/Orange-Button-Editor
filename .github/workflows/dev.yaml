@@ -1,0 +1,132 @@
+# Tests every pull request and push, and deploys pushes to elm-rewrite to
+# https://obeditordev.oballiance.org (see infra/README.md). Until the repository has the variables
+# that infra/README.md sets, only the tests run.
+name: Dev site
+
+on:
+  push:
+    branches: [elm-rewrite]
+  pull_request:
+    branches: [elm-rewrite]
+
+permissions:
+  contents: read
+
+env:
+  TERRAFORM_VERSION: 1.17.3
+  BABASHKA_VERSION: 1.13.230 # its checksum is in infra/babashka.sha256
+  TF_IN_AUTOMATION: "true"
+
+jobs:
+  unit:
+    name: Core, bridge and Elm tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  browser:
+    name: Build and browser tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VITE_TAXONOMY_REPO: reepoi/Orange-Button-Taxonomy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
+      # what was tested is what is deployed
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results
+          path: test-results
+          retention-days: 7
+
+  plan:
+    name: Terraform plan
+    # A pull request from a fork gets no AWS sign-in, and so no plan
+    if: >-
+      github.event_name == 'pull_request' && vars.DEV_PLAN_ROLE_ARN != ''
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      # Babashka, checked against infra/babashka.sha256
+      - run: curl -fsSLO --retry 3 "https://github.com/babashka/babashka/releases/download/v$BABASHKA_VERSION/babashka-$BABASHKA_VERSION-linux-amd64.tar.gz"
+      - run: sha256sum --check infra/babashka.sha256
+      - run: sudo tar -xzf "babashka-$BABASHKA_VERSION-linux-amd64.tar.gz" -C /usr/local/bin bb
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.DEV_PLAN_ROLE_ARN }}
+          aws-region: us-east-1
+      - run: terraform -chdir=infra/dev init -input=false -lockfile=readonly -backend-config="bucket=$BUCKET"
+        env:
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      - run: bb infra/ci.clj plan
+
+  deploy:
+    name: Deploy
+    needs: [unit, browser]
+    if: github.event_name == 'push' && vars.DEV_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # One at a time, and one that has started is never cut off halfway
+    concurrency:
+      group: deploy-dev
+      cancel-in-progress: false
+    environment:
+      name: dev
+      url: https://obeditordev.oballiance.org
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: ${{ env.TERRAFORM_VERSION }}
+          terraform_wrapper: false
+      # Babashka, checked against infra/babashka.sha256
+      - run: curl -fsSLO --retry 3 "https://github.com/babashka/babashka/releases/download/v$BABASHKA_VERSION/babashka-$BABASHKA_VERSION-linux-amd64.tar.gz"
+      - run: sha256sum --check infra/babashka.sha256
+      - run: sudo tar -xzf "babashka-$BABASHKA_VERSION-linux-amd64.tar.gz" -C /usr/local/bin bb
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.DEV_DEPLOY_ROLE_ARN }}
+          aws-region: us-east-1
+      - run: terraform -chdir=infra/dev init -input=false -lockfile=readonly -backend-config="bucket=$BUCKET"
+        env:
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      - run: terraform -chdir=infra/dev apply -input=false -auto-approve
+      - run: bb infra/ci.clj upload dist
+      - run: bb infra/ci.clj check dist

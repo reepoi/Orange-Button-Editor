@@ -50,6 +50,10 @@ VITE_TAXONOMY_REPO=Open-Orange-Button/Orange-Button-Taxonomy npm run build
 
 The browser tests answer for GitHub themselves (`e2e/github.spec.mjs`), so they never call it.
 
+## Deployment
+
+Pushes to `elm-rewrite` are tested and deployed to the dev site by GitHub Actions; `infra/README.md` says how that is set up.
+
 ## Docker Setup
 
 Clone the repo to your local directory
