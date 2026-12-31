@@ -108,6 +108,16 @@ GROUP BY s.id, p.prop
 HAVING count(DISTINCT p.format) > 1 OR count(DISTINCT p.pattern) > 1
     OR (count(p.format) > 0 AND count(p.pattern) > 0);
 
+-- check: time_format hard
+-- StartTime and EndTime are moments, so every declaration of one is a date-time
+SELECT s.name, p.prop || ' is not a date-time',
+       'would declare ' || p.prop || ' as something other than a string of format date-time'
+FROM item_type_property p
+JOIN temp.check_scope k ON k.id = p.item_type_id
+JOIN schema s ON s.id = p.item_type_id
+WHERE p.prop IN ('StartTime', 'EndTime')
+  AND NOT (p.json_type = 'string' AND p.is_array = 0 AND p.format IS 'date-time');
+
 -- check: enum_compatible hard
 -- A descendant offers only enumeration constants its ancestor has, and two unrelated item types in one
 -- lineage have nested enumerations. The message names a constant that does not fit.

@@ -3,6 +3,7 @@ module Fields exposing
     , fieldEdit
     , fieldValue
     , firstPrimitive
+    , isTime
     , parseConst
     , toProperty
     , usualPrimitive
@@ -135,6 +136,12 @@ fieldValue page field =
             fieldEdit page field "" |> Maybe.map Tuple.first |> Maybe.withDefault ""
 
 
+{-| StartTime and EndTime are always date-times, which a rule checks -}
+isTime : String -> Bool
+isTime prop =
+    prop == "StartTime" || prop == "EndTime"
+
+
 {-| The usual shape of a primitive nothing in the lineage declares -}
 usualPrimitive : String -> T.Primitive
 usualPrimitive prop =
@@ -148,7 +155,7 @@ usualPrimitive prop =
             "string"
     , isArray = False
     , format =
-        if prop == "StartTime" || prop == "EndTime" then
+        if isTime prop then
             Just "date-time"
 
         else

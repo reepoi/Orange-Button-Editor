@@ -149,6 +149,17 @@ test("example follows the constraint", async () => {
   await shot("p-example");
 });
 
+test("StartTime is always a date-time: no other type or format is offered", async () => {
+  await page.getByText("Details", { exact: true }).click();
+  await page.getByRole("button", { name: "+ StartTime" }).click();
+  await page.getByText("Always a date-time.").waitFor();
+  const own = await page.getByRole("radio", { name: "integer" }).count();
+  await page.getByText("Remove StartTime", { exact: true }).click();
+  await page.getByText("Always a date-time.").waitFor({ state: "detached" });
+  // the choices there are were the other primitives'
+  await expect(page.getByRole("radio", { name: "integer" })).toHaveCount(own);
+});
+
 test("no page errors", () => {
   expect(errors).toEqual([]);
 });

@@ -9,7 +9,7 @@ import Element exposing (..)
 import Element.Border as Border
 import Element.Font as Font
 import Element.Input as Input
-import Fields exposing (constValue, toProperty, usualPrimitive)
+import Fields exposing (constValue, isTime, toProperty, usualPrimitive)
 import Html.Attributes
 import Model exposing (..)
 import Set
@@ -238,19 +238,37 @@ primitiveEditor ctx name =
                         , el [ alignRight ] (actionLink red (editMsg (Edit.RemoveItemTypeProperty name p.prop)) ("Remove " ++ p.prop))
                         ]
                     )
-                , smallRadio "Type"
-                    p.jsonType
-                    (List.map (\t -> ( t, t )) [ "string", "number", "integer", "boolean" ])
-                    (\t ->
-                        if t == "string" then
-                            set { p | jsonType = t }
+                , if isTime p.prop then
+                    if p.jsonType == "string" && not p.isArray && p.format == Just "date-time" then
+                        el [ Font.color grey, Font.size 12 ] (text "Always a date-time.")
 
-                        else
-                            set { p | jsonType = t, format = Nothing, pattern = Nothing }
-                    )
+                    else
+                        -- only an opened file can hold one
+                        row [ Font.size 12, spacing 6 ]
+                            [ text "It must be a date-time."
+                            , actionLink linkBlue
+                                (set { p | jsonType = "string", isArray = False, uniqueItems = False, format = Just "date-time", pattern = Nothing })
+                                "Make it one"
+                            ]
+
+                  else
+                    smallRadio "Type"
+                        p.jsonType
+                        (List.map (\t -> ( t, t )) [ "string", "number", "integer", "boolean" ])
+                        (\t ->
+                            if t == "string" then
+                                set { p | jsonType = t }
+
+                            else
+                                set { p | jsonType = t, format = Nothing, pattern = Nothing }
+                        )
                 , row [ spacing 16 ]
                     [ el [ width (px 70) ] none
-                    , smallCheck "Array" p.isArray (\b -> set { p | isArray = b, uniqueItems = b && p.uniqueItems })
+                    , if isTime p.prop then
+                        none
+
+                      else
+                        smallCheck "Array" p.isArray (\b -> set { p | isArray = b, uniqueItems = b && p.uniqueItems })
                     , if p.isArray then
                         smallCheck "Unique items" p.uniqueItems (\b -> set { p | uniqueItems = b })
 
@@ -263,7 +281,11 @@ primitiveEditor ctx name =
                       else
                         row [ Font.color grey, Font.size 12, spacing 4 ] (text "required anyway by" :: names requiredElsewhere)
                     ]
-                , formatEditor ctx name p
+                , if isTime p.prop then
+                    none
+
+                  else
+                    formatEditor ctx name p
                 ]
 
         inheritedRow p =

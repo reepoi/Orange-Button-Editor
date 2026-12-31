@@ -148,3 +148,14 @@
           (.close db)
           (assert/deepEqual (named "name_characters") [["hard" "Odd-Power"]])
           (assert/deepEqual (named "name_case") [["soft" "Odd-Power"] ["soft" "oddPower"]]))))
+
+(test "StartTime and EndTime are date-times"
+      ^:async (fn []
+        (let [time {:type "string" :format "date-time"}]
+          (assert/deepEqual (js-await (problems-of {"PeriodItemType" (item-type {:StartTime time :EndTime time})})) [])
+          (doseq [bad [{:type "string"} {:type "string" :format "date"} {:type "string" :pattern "^[0-9]+$"}
+                       {:type "integer"} {:type "array" :items time}]]
+            (assert/deepEqual (js-await (problems-of {"PeriodItemType" (item-type {:StartTime bad :EndTime time})}))
+                              [["time_format" "PeriodItemType"]] (js/JSON.stringify bad))
+            (assert/deepEqual (js-await (problems-of {"PeriodItemType" (item-type {:EndTime bad})}))
+                              [["time_format" "PeriodItemType"]] (js/JSON.stringify bad))))))

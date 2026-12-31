@@ -161,9 +161,8 @@
                        (vec (for [_ (range (int-in rnd 1 3))] (scalar rnd spec (on-number prop))))
                        (scalar rnd spec (on-number prop)))))
     (accuracy! out decls (keep (fn [[prop drawn]] (when (= "Value" prop) drawn)) @values))
-    ;; a period ends after it starts
-    (when (and (string? (aget out "StartTime")) (string? (aget out "EndTime"))
-               (= "date-time" (:format (.get decls "EndTime"))))
+    ;; a period ends after it starts; an opened file may break the rule that both are date-times
+    (when (every? #(and (string? (aget out %)) (= "date-time" (:format (.get decls %)))) ["StartTime" "EndTime"])
       (let [start (aget out "StartTime")
             offset (.at (.match start #"(Z|[+-]\d\d:\d\d)$") 0)
             ms (+ (js/Date.parse start) (* 3600000 (int-in rnd 1 48)))

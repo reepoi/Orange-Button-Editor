@@ -142,3 +142,13 @@
                                    (str n " " (js/JSON.stringify v) ": " (js/JSON.stringify (valid? n v)))))))
                (.close db))))
           (clj->js (h/fc-options 30))))))
+
+(test "an example of an opened file whose StartTime is not a date-time is still made"
+      ^:async (fn []
+        (doseq [format ["date" nil]]
+          (let [doc (import/parse h/master-text)
+                start (.. doc -components -schemas -TimeIntervalItemType -properties -StartTime)
+                _ (if format (aset start "format" format) (js-delete start "format"))
+                {:keys [db]} (js-await (import/import-yaml (yaml/dump doc export/yaml-options)))]
+            (assert/equal (js/typeof (.-EndTime (:value (example/generate-in (model/model db) "TimeIntervalItemType" 1 nil)))) "string")
+            (.close db)))))
