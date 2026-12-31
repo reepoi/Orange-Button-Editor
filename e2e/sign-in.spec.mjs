@@ -15,7 +15,7 @@ test.beforeEach(({ context }) => { context.on("weberror", e => errors.push(e.err
 test.afterEach(() => expect(errors.splice(0)).toEqual([]));
 
 test.beforeEach(async ({ context }) => {
-  gh = { n: 0, cookie: false, expiresIn: 28800, authorize: null, auth: [], deny: false };
+  gh = { n: 0, login: "tester", cookie: false, expiresIn: 28800, authorize: null, auth: [], deny: false };
   await context.route("https://github.com/login/oauth/authorize?*", route => {
     gh.authorize = new URL(route.request().url()).searchParams;
     const back = new URL(gh.authorize.get("redirect_uri"));
@@ -44,7 +44,7 @@ test.beforeEach(async ({ context }) => {
     const sent = req.headers().authorization;
     if (sent && sent !== `Bearer ${token()}`) return json(route, 401, { message: "Bad credentials" });
     const path = new URL(req.url()).pathname;
-    if (path === "/user") return json(route, 200, { login: "tester", name: "Test Er" });
+    if (path === "/user") return json(route, 200, { login: gh.login, name: "Test Er" });
     return json(route, 200, []);
   });
 });
@@ -62,7 +62,7 @@ async function signIn(page) {
   const popup = page.waitForEvent("popup");
   await page.getByRole("button", { name: "Continue with GitHub" }).click();
   await popup;
-  await expect(who(page)).toHaveText("@tester");
+  await expect(who(page)).toHaveText(`@${gh.login}`);
 }
 
 test("a popup signs in, and closes", async ({ page, context }) => {
@@ -222,6 +222,24 @@ test("a tab away from the editor while another signs out comes back signed out",
   await expect(out(other)).toBeVisible();
   expect(await other.evaluate(() => sessionStorage.getItem("ob-editor.session"))).toBe(null);
   await expect(out(page)).toBeVisible();
+});
+
+test("a tab away from the editor while another changes accounts comes back as the new one", async ({ page, context }) => {
+  await open(page);
+  await signIn(page);
+  const other = await context.newPage();
+  await open(other);
+  await expect(who(other)).toHaveText("@tester");
+  await other.goto("about:blank");
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect.poll(() => gh.auth.at(-1)).toBe("/auth/signout");
+  gh.login = "second";
+  await signIn(page);
+  await open(other);
+  await expect(who(other)).toHaveText("@second");
+  expect(await other.evaluate(() => JSON.parse(sessionStorage.getItem("ob-editor.session")).token)).toBe(token());
+  // from the tab that is signed in, with no renewal
+  expect(gh.auth).toEqual(["/auth/token", "/auth/signout", "/auth/token"]);
 });
 
 test("a sign-in that has ended signs out every tab", async ({ page, context }) => {

@@ -4,16 +4,18 @@ import assert from "node:assert/strict";
 import fc from "fast-check";
 import { awaits_QMARK_ as awaits, initial, step } from "../out/signin.mjs";
 
-const session = (token, more = {}) => ({ token, login: "tester", name: "", expiresAt: 1e9, ...more });
+const session = (token, more = {}) => ({ token, login: "tester", name: "", expiresAt: 1e9, signIn: "first", ...more });
 const signedIn = token => ({ is: "in", session: session(token) });
 const joining = { is: "joining" };
 const out = { is: "out" };
 const does = result => result.effects.map(e => e.do);
 
 test("a tab starts signed in, joining or signed out", () => {
-  assert.deepEqual(initial(session("a"), true), signedIn("a"));
-  assert.deepEqual(initial(session("a"), false), out);
-  assert.deepEqual(initial(null, true), out);
+  assert.deepEqual(initial(session("a"), "first"), signedIn("a"));
+  assert.deepEqual(initial(session("a"), null), out);
+  assert.deepEqual(initial(session("a"), "second"), out);
+  assert.deepEqual(initial(session("a", { signIn: undefined }), "first"), out);
+  assert.deepEqual(initial(null, "first"), out);
   assert.deepEqual(step(out, { type: "start", flagged: false }), { state: out, effects: [] });
   assert.deepEqual(step(out, { type: "start", flagged: true }), { state: joining, effects: [{ do: "renew" }] });
   assert.deepEqual(step(signedIn("a"), { type: "start", flagged: true }), { state: signedIn("a"), effects: [] });

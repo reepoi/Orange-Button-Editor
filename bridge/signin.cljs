@@ -6,7 +6,8 @@
   A state's :is is one of
   \"out\"      no one is signed in: signed out, or never signed in
   \"joining\"  the browser has a sign-in and this tab does not have it yet
-  \"in\"       signed in, with :session {:token :login :name :expiresAt}, expiresAt in ms or nil
+  \"in\"       signed in, with :session {:token :login :name :expiresAt :signIn}, expiresAt in ms
+             or nil, and signIn the ID of the sign-in it is of, which renewals keep
 
   out and joining differ in what they take: a renewed token signs in a tab that is joining, and
   never one that is out, as the renewal may have begun before the signing out.")
@@ -18,10 +19,11 @@
     (and (some? ends) (< (- ends now) 300000))))
 
 (defn initial
-  "The state of a tab that kept session, or nil, from before a reload. flagged tells whether the
-  browser has a sign-in: if not, another tab signed out while this one could not hear it."
-  [session flagged]
-  (if (and flagged (:login session)) {:is "in" :session session} {:is "out"}))
+  "The state of a tab that kept session, or nil, from before a reload. current is the ID of
+  the browser's sign-in, or nil: if the session is of another, someone signed out, and maybe in
+  as someone else, in another tab while this one could not hear it."
+  [session current]
+  (if (and current (:login session) (= current (:signIn session))) {:is "in" :session session} {:is "out"}))
 
 (defn awaits?
   "Whether a renewal in place of the token stale, nil for a tab that is joining, is still of use"

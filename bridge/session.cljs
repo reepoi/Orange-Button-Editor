@@ -14,7 +14,7 @@
 (def ^:private state
   (atom (signin/initial (try (js/JSON.parse (js/sessionStorage.getItem stored))
                              (catch :default _ nil))
-                        (oauth/flagged?))))
+                        (oauth/current))))
 
 (defn- session [] (or (:session @state) nil))
 
@@ -40,10 +40,10 @@
 (defn- carry-out! [effect]
   (case (:do effect)
     "tell-elm" (@on-change (user))
-    "share" (do (when (:new effect) (oauth/set-flag! true))
+    "share" (do (when (:new effect) (oauth/set-current! (:signIn (:session effect))))
                 (oauth/tell! (assoc (:session effect) :type "token" :new (:new effect))))
     ;; for the tabs open now, and those opened later
-    "end-others" (do (oauth/set-flag! false)
+    "end-others" (do (oauth/set-current! nil)
                      (oauth/tell! #js {:type "signed-out"}))
     ;; no one asked for this, so its failure is not shown
     "renew" (.catch (renew! nil) (fn [_] nil))))
@@ -58,8 +58,8 @@
 
 (defn- shared-by
   "The session in another tab's message"
-  [{:keys [token login name expiresAt]}]
-  {:token token :login login :name name :expiresAt expiresAt})
+  [{:keys [token login name expiresAt signIn]}]
+  {:token token :login login :name name :expiresAt expiresAt :signIn signIn})
 
 (defn- heard
   "A message from another tab"
@@ -77,14 +77,15 @@
   (reset! on-change f)
   (when oauth/client-id
     (oauth/listen! heard)
-    (happened! {:type "start" :flagged (oauth/flagged?)})))
+    (happened! {:type "start" :flagged (some? (oauth/current))})))
 
 ;; ---- Renewing it
 
 (defn- ^:async issued
-  "The session for a token the function in auth/ has just given, in place of before's"
-  [{:keys [token expiresIn]} before]
-  (let [s {:token token :expiresAt (when expiresIn (+ (js/Date.now) (* 1000 expiresIn)))}
+  "The session for a token the function in auth/ has just given, in place of before's,
+  of the sign-in with the ID sign-in"
+  [{:keys [token expiresIn]} before sign-in]
+  (let [s {:token token :signIn sign-in :expiresAt (when expiresIn (+ (js/Date.now) (* 1000 expiresIn)))}
         who (try (js-await (api/call token "GET" "/user" nil nil))
                  ;; a renewed token is kept whatever GitHub says of it, as the one before no longer works
                  (catch :default e (if (:login before) before (throw e))))]
@@ -93,11 +94,11 @@
 (defn- ^:async renewed
   "A newer session than stale: another tab's, else one with a new token"
   [stale]
-  (if-not (oauth/flagged?)
-    (throw (js/Object.assign (js/Error. "The GitHub sign-in has ended. Sign in again.") #js {:code "signed_out"}))
+  (if-let [sign-in (oauth/current)]
     (if-let [theirs (js-await (oauth/ask-tabs (:token stale)))]
       (shared-by theirs)
-      (js-await (issued (js-await (oauth/post "/auth/refresh" #js {})) stale)))))
+      (js-await (issued (js-await (oauth/post "/auth/refresh" #js {})) stale sign-in)))
+    (throw (js/Object.assign (js/Error. "The GitHub sign-in has ended. Sign in again.") #js {:code "signed_out"}))))
 
 (defn- renew!
   "Gets a newer session than stale, or the first one when that is nil, unless the tab has
@@ -117,7 +118,7 @@
 (defn ^:async sign-in!
   "Signs in with GitHub, for every tab. The user."
   []
-  (happened! {:type "signed-in" :session (js-await (issued (js-await (oauth/sign-in!)) nil))})
+  (happened! {:type "signed-in" :session (js-await (issued (js-await (oauth/sign-in!)) nil (oauth/random)))})
   (user))
 
 (defn ^:async sign-out!

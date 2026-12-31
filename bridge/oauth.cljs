@@ -13,13 +13,17 @@
 ;; ---- What the tabs share
 
 (def ^:private flag
-  "In localStorage: that someone has signed in, and no secret. Without it, no renewal is tried."
+  "In localStorage: the ID of the browser's sign-in, made up here, and no secret. Without it, no
+  renewal is tried."
   "ob-editor.signed-in")
 
-(defn flagged? [] (try (some? (js/localStorage.getItem flag)) (catch :default _ true)))
+(defn current
+  "The ID of the browser's sign-in; nil when there is none, \"unknown\" when that cannot be read"
+  []
+  (try (js/localStorage.getItem flag) (catch :default _ "unknown")))
 
-(defn set-flag! [on]
-  (try (if on (js/localStorage.setItem flag "yes") (js/localStorage.removeItem flag))
+(defn set-current! [id]
+  (try (if id (js/localStorage.setItem flag id) (js/localStorage.removeItem flag))
        (catch :default _ nil)))
 
 (def ^:private channel (atom nil))
@@ -91,7 +95,7 @@
 
 ;; ---- The popup
 
-(defn- random [] (base64url (js/crypto.getRandomValues (js/Uint8Array. 32))))
+(defn random [] (base64url (js/crypto.getRandomValues (js/Uint8Array. 32))))
 
 (defn ^:async sign-in!
   "Opens GitHub's sign-in in a popup, and gives the function's answer once the popup is back
