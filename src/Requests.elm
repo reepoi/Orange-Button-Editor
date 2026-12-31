@@ -798,7 +798,8 @@ refreshPull : String -> Model -> ( Model, Cmd Msg )
 refreshPull db model =
     case workspaceIn db model |> Maybe.andThen (.saved >> .pull) of
         Just pr ->
-            send (InTab db PPull) (Request.Pull { repo = pr.repo, number = pr.number }) model
+            forget db ((==) PPull) model
+                |> send (InTab db PPull) (Request.Pull { repo = pr.repo, number = pr.number })
 
         Nothing ->
             ( model, Cmd.none )

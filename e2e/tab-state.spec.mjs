@@ -17,7 +17,7 @@ const R = `/repos/${repo}`;
 const bundled = fs.readFileSync(new URL("../Master-OB-OpenAPI.yaml", import.meta.url), "utf8");
 
 async function gitHub(page) {
-  const fake = { hold: null, saves: 0, reviews: [] };
+  const fake = { hold: null, holdPulls: null, saves: 0, reviews: [], opened: 0 };
   const pull = {
     number: 8, title: "Mine", html_url: `https://github.com/${repo}/pull/8`, user: { login: "tester" },
     state: "open", merged: false, draft: false, mergeable: true, mergeable_state: "clean",
@@ -35,7 +35,9 @@ async function gitHub(page) {
     const text = body => route.fulfill({ status: 200, headers, body });
     if (path === "/user") return json(200, { login: "tester", name: "Test Er" });
     if (path === R) return json(200, { full_name: repo, default_branch: "main", permissions: { push: true } });
-    if (path === `${R}/pulls/8`) return json(200, pull);
+    if (path === `${R}/pulls/8`) { if (fake.holdPulls) await fake.holdPulls; return json(200, pull); }
+    if (path === `${R}/pulls/12`) return json(200, { ...pull, number: 12 });
+    if (path === `${R}/pulls` && method === "POST") { fake.opened++; if (fake.holdPulls) await fake.holdPulls; return json(201, { ...pull, number: 12 }); }
     if (path === `${R}/pulls/8/reviews`) { fake.reviews.push(JSON.parse(req.postData())); return json(200, { id: 1 }); }
     if (path === `${R}/pulls`) return json(200, [pull]);
     if (path.startsWith(`${R}/compare/`)) return json(200, { merge_base_commit: { sha: "main-sha" } });
@@ -49,6 +51,7 @@ async function gitHub(page) {
     return json(404, { message: `the fake has no ${method} ${path}` });
   });
   fake.holdSaves = () => { let release; fake.hold = new Promise(r => { release = r; }); return () => { fake.hold = null; release(); }; };
+  fake.holdPull = () => { let release; fake.holdPulls = new Promise(r => { release = r; }); return () => { fake.holdPulls = null; release(); }; };
   return fake;
 }
 
@@ -180,4 +183,58 @@ test("a pull request saved onto its branch stays its pull request, though its di
   await expect(tab(page, "#8")).toBeVisible();
   expect(fake.saves).toBe(1);
   await expect(page).toHaveURL(/\/pull\/8/);
+});
+
+test("a late answer about a pull request does not make a workspace saved as a branch that pull request again", async ({ page }) => {
+  const fake = await twoTabs(page);
+  await signIn(page);
+  await expect(page.locator("#pull-bar")).toBeVisible();
+  await describe(page, "ACInput", "For a branch of its own");
+  await expect(tab(page, "#8 ●")).toBeVisible();
+  const release = fake.holdPull();
+  const asked = page.waitForRequest(/\/pulls\/8$/);
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await asked;
+  await page.getByRole("button", { name: "Save to GitHub…" }).click();
+  await page.getByText("Commit to a new branch").click();
+  await page.locator("#save-branch").fill("my-edits");
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(tab(page, "my-edits")).toBeVisible();
+  await expect(page.locator("#pull-bar")).toHaveCount(0);
+  const answered = page.waitForResponse(/\/pulls\/8$/);
+  release();
+  await answered;
+  await page.waitForTimeout(500);
+  await expect(page.locator("#pull-bar")).toHaveCount(0);
+});
+
+test("a workspace is not saved while a pull request is being opened from it", async ({ page }) => {
+  const fake = await twoTabs(page);
+  await signIn(page);
+  await tab(page, B).click();
+  await describe(page, "ACInput", "In the pull request");
+  await page.getByRole("button", { name: "Save to GitHub…" }).click();
+  await page.locator("#save-branch").fill("my-edits");
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(tab(page, "my-edits")).toBeVisible();
+  const release = fake.holdPull();
+  await page.getByRole("dialog").getByRole("button", { name: "Open a pull request…" }).click();
+  await page.getByRole("button", { name: "Open pull request", exact: true }).click();
+  await expect.poll(() => fake.opened).toBe(1);
+  await page.getByRole("dialog").getByRole("button", { name: /^(Close|Cancel)$/ }).click();
+  await description(page).fill("Not in it yet");
+  await description(page).blur();
+  await expect(tab(page, "my-edits ●")).toBeVisible();
+  await page.getByRole("button", { name: "Save to GitHub…" }).click();
+  await page.getByText("Commit to a new branch").click();
+  await page.locator("#save-branch").fill("another");
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog")).toContainText("still being sent to GitHub");
+  expect(fake.saves).toBe(1);
+  release();
+  await page.waitForURL(/\/pull\/12/);
+  // the form is still there, and now it can be, onto the pull request's branch
+  await page.getByText("Commit to my-edits").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(() => fake.saves).toBe(2);
 });

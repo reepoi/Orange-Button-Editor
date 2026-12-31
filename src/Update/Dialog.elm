@@ -80,7 +80,7 @@ update msg model =
                         ( model, Cmd.none )
 
                     else
-                        sendDialog (InTab db (PSave { onto = d.onto }))
+                        sendDialog db (InTab db (PSave { onto = d.onto }))
                             (Request.About db
                                 (Request.Save
                                     (if d.onto then
@@ -121,7 +121,7 @@ update msg model =
                         refuse "The title cannot be empty." model
 
                     else
-                        sendDialog (InTab db POpenPull) (Request.About db (Request.OpenPull d.title)) model
+                        sendDialog db (InTab db POpenPull) (Request.About db (Request.OpenPull d.title)) model
 
                 _ ->
                     ( model, Cmd.none )
@@ -329,14 +329,24 @@ signedIn msg go model =
         go model
 
 
-{-| Sends the dialog's form to GitHub, once: not again while an answer is on its way -}
-sendDialog : Purpose -> Request -> Model -> ( Model, Cmd Msg )
-sendDialog purpose request model =
+{-| Sends the form of a dialog about a tab to GitHub, once: not again while an answer is on its
+way, nor while GitHub does something else with the tab's branch, which could change what this is
+about -}
+sendDialog : String -> Purpose -> Request -> Model -> ( Model, Cmd Msg )
+sendDialog db purpose request model =
     if List.member purpose (Dict.values model.pending) then
         ( model, Cmd.none )
 
+    else if isPending db changesGitHub model then
+        refuse "Something else from this workspace is still being sent to GitHub. Try again once it is done." model
+
     else
         send purpose request (setProgress Sending model)
+
+
+changesGitHub : TabPurpose -> Bool
+changesGitHub p =
+    isSave p || p == POpenPull || p == PPullAction
 
 
 isSave : TabPurpose -> Bool
@@ -354,7 +364,7 @@ pullAction : String -> (Request.PullNumber -> Request.TabRequest) -> Model -> ( 
 pullAction db request model =
     case workspaceIn db model |> Maybe.andThen (.saved >> .pull) of
         Just pr ->
-            sendDialog (InTab db PPullAction) (Request.About db (request { repo = pr.repo, number = pr.number })) model
+            sendDialog db (InTab db PPullAction) (Request.About db (request { repo = pr.repo, number = pr.number })) model
 
         Nothing ->
             ( model, Cmd.none )

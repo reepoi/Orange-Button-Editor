@@ -10,7 +10,7 @@ import Dict exposing (Dict)
 import Json.Decode as D
 import Json.Encode as E
 import Model exposing (..)
-import Requests exposing (andThen, load, moveWorkspace, refresh, refreshList, refreshPull, requestChanges, requestCompare, setParamsOf, settle)
+import Requests exposing (andThen, forget, load, moveWorkspace, refresh, refreshList, refreshPull, requestChanges, requestCompare, setParamsOf, settle)
 import Route exposing (SchemaTab(..), Source(..))
 import Search
 import Set
@@ -733,7 +733,7 @@ answeredInTab db purpose value model =
                 (\pr ->
                     let
                         moved =
-                            closeDialogOf db model |> setSaved db (\s -> { s | pull = Just pr })
+                            nowPull db purpose pr model
                     in
                     case String.split "/" pr.repo of
                         [ owner, repo ] ->
@@ -747,12 +747,26 @@ answeredInTab db purpose value model =
             reading pullInfoDecoder (\pr -> only (setSaved db (\s -> { s | pull = Just pr }) model))
 
         PPullAction ->
-            reading pullInfoDecoder (\pr -> only (closeDialogOf db model |> setSaved db (\s -> { s | pull = Just pr })))
+            reading pullInfoDecoder (\pr -> only (nowPull db purpose pr model))
 
         PRename ->
             -- only now does the bridge know the new name; a save may have brought in what the
             -- default branch had, so everything on screen is asked for again
             refresh db model |> andThen (requestChanges db)
+
+
+{-| What was asked about a tab's pull request is done, which its dialog closes on. What was asked
+of it before that is out of date. -}
+nowPull : String -> TabPurpose -> PullInfo -> Model -> Model
+nowPull db purpose pr model =
+    (if sentByDialog db purpose model then
+        closeDialogOf db model
+
+     else
+        model
+    )
+        |> forget db ((==) PPull)
+        |> setSaved db (\s -> { s | pull = Just pr })
 
 
 {-| A tab was saved. It is now the branch it was saved on; a pull request's stays its pull
@@ -785,6 +799,13 @@ savedTo db from onto saved value model =
                     { model | status = Just ("Saved to " ++ saved.branch ++ " in " ++ saved.repo ++ ".") }
     in
     said
+        |> (if onto then
+                identity
+
+            else
+                -- it is no longer the pull request that was asked about
+                forget db ((==) PPull)
+           )
         |> recheck db value
         |> setChanges db (\c -> { c | unsaved = 0 })
         |> setSaved db
