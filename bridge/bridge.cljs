@@ -32,17 +32,6 @@
     :else (.replace message #"^SQLITE_\w+: sqlite3 result code \d+: " "")))
 
 (defn- edit-result
-  "The answer to an edit, undo or redo. After a change it carries every problem in the
-  workspace, which a full check finds in tens of milliseconds, so the list's markers stay
-  current."
-  [id w result]
-  (workspace/edited! w)
-  (cond (nil? result) {:tag "Nothing" :id id}
-        (:ok result) {:tag "Applied" :id id :warnings (:warnings result)
-                      :problems (checks/run (:conn w) nil) :history (workspace/history w)}
-        :else {:tag "Failed" :id id :error (friendly (:error result)) :problems (:problems result)}))
-
-(defn- edit-result
   "The answer to an edit, undo or redo"
   [w result]
   (workspace/edited! w)
