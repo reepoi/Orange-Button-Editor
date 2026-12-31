@@ -335,30 +335,36 @@
            ". ")
          ".")))
 
+(defn- broken-rules
+  "The error that rolls an edit back when it breaks hard rules, with what they found"
+  [hard live]
+  (js/Object.assign (js/Error. "the edit breaks a rule") #js {:hard hard :live live}))
+
 (defn- run-checked!
   "Applies an edit in a transaction and runs the hard checks over the schemas it touched.
   Returns {:ok true :inverse :edit :warnings} or, with nothing changed, {:ok false :error
   :problems}."
   [conn e after!]
-  (.exec conn "BEGIN")
   (try
-    (let [[inverse applied touched] (apply-edit! conn e)
-          live (filterv #(some? (one conn "SELECT 1 AS x FROM schema WHERE id = ?" [%])) touched)
-          problems (checks/run conn live)
-          hard (checks/hard problems)]
-      (if (seq hard)
-        (do (.exec conn "ROLLBACK")
-            {:ok false
-             :error (refusal hard (when-let [id (first live)]
-                                    (some-> (one conn "SELECT name FROM schema WHERE id = ?" [id]) .-name)))
-             :problems hard})
-        (do (after! inverse applied)
-            (.exec conn "COMMIT")
-            {:ok true :inverse inverse :edit applied
-             :warnings (filterv #(= "soft" (:severity %)) problems)})))
+    (db/transact!
+     conn
+     (fn []
+       (let [[inverse applied touched] (apply-edit! conn e)
+             live (filterv #(some? (one conn "SELECT 1 AS x FROM schema WHERE id = ?" [%])) touched)
+             problems (checks/run conn live)
+             hard (checks/hard problems)]
+         (when (seq hard) (throw (broken-rules hard live)))
+         (after! inverse applied)
+         {:ok true :inverse inverse :edit applied
+          :warnings (filterv #(= "soft" (:severity %)) problems)})))
     (catch :default err
-      (.exec conn "ROLLBACK")
-      {:ok false :error (.-message err) :problems []})))
+      (if-let [hard (.-hard err)]
+        ;; rolled back by now, so the schema is called what it was before the edit
+        {:ok false
+         :error (refusal hard (when-let [id (first (.-live err))]
+                                (some-> (one conn "SELECT name FROM schema WHERE id = ?" [id]) .-name)))
+         :problems hard}
+        {:ok false :error (.-message err) :problems []}))))
 
 (defn- log-row [conn where]
   (when-let [r (one conn (str "SELECT * FROM edit_log WHERE " where) [])]
@@ -378,13 +384,10 @@
   it back, and a rule it breaks does not refuse it: like a file's, its problems are shown.
   {:ok true}, or {:ok false :error} with nothing changed when it cannot be made at all."
   [conn e]
-  (.exec conn "BEGIN")
   (try
-    (apply-edit! conn e)
-    (.exec conn "COMMIT")
+    (db/transact! conn #(apply-edit! conn e))
     {:ok true}
     (catch :default err
-      (.exec conn "ROLLBACK")
       {:ok false :error (.-message err)})))
 
 (defn undo!

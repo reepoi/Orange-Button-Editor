@@ -5,6 +5,12 @@
 
 (def ^:private sqlite (init-sqlite))
 
+(def primitive-props
+  "The primitives an item type can declare, in the order they are shown. The tables allow
+  these (item_type_property in sql/schema.sql), and the app has them too (src/Taxonomy.elm,
+  primitiveProps); tests check that the three agree."
+  ["Value" "Unit" "Decimals" "Precision" "StartTime" "EndTime"])
+
 (def ^:private regexes (js/Map.))
 
 (defn- regex [pattern]

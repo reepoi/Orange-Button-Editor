@@ -1,4 +1,4 @@
-module View.Primitive exposing (primitiveProps, valueCard)
+module View.Primitive exposing (valueCard)
 
 {-| A schema's own primitive: its value, enumeration, constraints and format.
 -}
@@ -178,11 +178,6 @@ nonEmpty t =
         Just t
 
 
-primitiveProps : List String
-primitiveProps =
-    [ "Value", "Unit", "Decimals", "Precision", "StartTime", "EndTime" ]
-
-
 {-| A new declaration: what the lineage already declares, or the usual shape of the prop -}
 newPrimitive : Context -> String -> T.Primitive
 newPrimitive ctx prop =
@@ -205,7 +200,7 @@ primitiveEditor ctx name =
             List.filter (\p -> p.source == name) ctx.page.primitives
 
         missing =
-            List.filter (\prop -> not (List.member prop (List.map .prop own))) primitiveProps
+            List.filter (\prop -> not (List.member prop (List.map .prop own))) T.primitiveProps
 
         inheritedEnumerable =
             T.primitives ctx.page.primitives

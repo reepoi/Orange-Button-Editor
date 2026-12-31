@@ -18,7 +18,6 @@ import Route exposing (Source(..))
 import Taxonomy as T exposing (kindLabel)
 import View.Palette exposing (..)
 import View.Parts exposing (button, closeMark, dialogError, kindTag, kindTitle, mixedKindTag, onKey, primaryButton, relationLabel, suggestionBox, thousands)
-import View.Primitive exposing (primitiveProps)
 import View.Schema exposing (itemsAreChoice)
 
 
@@ -412,7 +411,7 @@ dialogBody gitHub tab progress dialog =
                         { onChange = NewPrimitive
                         , selected = d.primitive
                         , label = Input.labelHidden "First primitive"
-                        , options = List.map (\p -> Input.option p (text p)) primitiveProps
+                        , options = List.map (\p -> Input.option p (text p)) T.primitiveProps
                         }
                     ]
 

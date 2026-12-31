@@ -316,7 +316,7 @@ yamlKey link k =
                 (if List.member k openApiKeywords then
                     keywordColor
 
-                 else if List.member k primitiveNames then
+                 else if List.member k T.primitiveProps then
                     primitiveKeyColor
 
                  else
@@ -350,11 +350,6 @@ yamlValue v =
         span stringColor v
 
 
-primitiveNames : List String
-primitiveNames =
-    [ "Value", "Unit", "Decimals", "Precision", "StartTime", "EndTime" ]
-
-
 {-| The lines of an example. Keys are schema names, so each one drills into its schema; the
 context is the schema the key belongs to, and whether it is inside an array, whose items'
 members are found a level further down. A closed node offers to open the next level.
@@ -378,7 +373,7 @@ jsonLines collapsed indent path key ( context, inArray ) value isLast =
                     []
 
                 Just k ->
-                    [ if List.member k primitiveNames then
+                    [ if List.member k T.primitiveProps then
                         el [ Font.color primitiveKeyColor ] (text ("\"" ++ k ++ "\""))
 
                       else

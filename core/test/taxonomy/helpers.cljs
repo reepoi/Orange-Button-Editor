@@ -4,6 +4,7 @@
             ["node:path" :as path]
             ["node:url" :as url]
             ["fast-check$default" :as fc]
+            [taxonomy.db :as db]
             [taxonomy.import :as import]
             [taxonomy.export :as export]))
 
@@ -67,7 +68,6 @@
 ;; against the database as it is at that moment; edits the rules reject are skipped.
 
 (def ^:private kinds ["element" "item_type" "object" "array"])
-(def ^:private props ["Value" "Unit" "Decimals" "Precision" "StartTime" "EndTime"])
 (def ^:private text (fc/oneof (fc/string #js {:maxLength 12}) (fc/constantFrom "" "a: b" "'q'")))
 
 (def intent
@@ -101,7 +101,7 @@
                  (if (and (= "item_type" kind) (empty? (:references create)))
                    {:tag "Compound"
                     :edits [create {:tag "UpsertItemTypeProperty" :id name
-                                    :property {:prop (pick props b) :json_type "string" :is_array false
+                                    :property {:prop (pick db/primitive-props b) :json_type "string" :is_array false
                                                :required (odd? c)}}]}
                    create))
       "rename" (when-let [id (pick (ids "") a)] {:tag "RenameSchema" :id id :name (str "Renamed" b)})
@@ -119,7 +119,7 @@
                       :child (:child_id r)})
       "upsert-prop" (when-let [id (pick (ids "WHERE kind = 'item_type'") a)]
                       {:tag "UpsertItemTypeProperty" :id id
-                       :property {:prop (pick props b) :json_type (pick ["string" "number" "integer" "boolean"] c)
+                       :property {:prop (pick db/primitive-props b) :json_type (pick ["string" "number" "integer" "boolean"] c)
                                   :is_array flag :required (odd? c)
                                   :pattern (when (and (zero? (mod c 4)) (even? b)) "^[A-Z]*$")}})
       "remove-prop" (when-let [p (pick (rows "SELECT * FROM item_type_property ORDER BY 1, 2") a)]

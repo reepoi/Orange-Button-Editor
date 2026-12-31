@@ -2,6 +2,7 @@
   "What the panels ask (taxonomy.queries), checked against the taxonomy read into maps"
   (:require ["node:test" :refer [test before after]]
             ["node:assert/strict" :as assert]
+            [taxonomy.db :as db]
             [taxonomy.helpers :as h]
             [taxonomy.import :as import]
             [taxonomy.model :as model]
@@ -81,3 +82,17 @@
       (fn []
         (assert/throws #(ask {:tag "Nope"}) #"Unknown query Nope")
         (assert/throws #(found {:tag "Nope"}) #"Unknown filter Nope")))
+
+(test "the tables allow exactly the primitives there are, and they are listed in order"
+      ^:async (fn []
+        (let [conn (js-await (db/open-with-triggers))
+              table (.selectValue conn "SELECT sql FROM sqlite_schema WHERE name = 'item_type_property'")
+              [_ allowed] (.match table #"prop IN \(([^)]*)\)")]
+          (assert/deepEqual (mapv #(.replaceAll % "'" "") (.split allowed #",\s*")) db/primitive-props)
+          ;; declared in the opposite order
+          (.exec conn "INSERT INTO schema (id, name, kind) VALUES (1, 'AllItemType', 'item_type')")
+          (doseq [prop (reverse db/primitive-props)]
+            (db/run! conn "INSERT INTO item_type_property (item_type_id, prop, json_type) VALUES (1, ?, 'string')" [prop]))
+          (assert/deepEqual (mapv #(:prop %) (queries/run conn {:tag "Primitives" :schema "AllItemType"}))
+                            db/primitive-props)
+          (.close conn))))

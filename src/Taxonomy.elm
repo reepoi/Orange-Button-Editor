@@ -14,6 +14,7 @@ module Taxonomy exposing
     , jsonDecoder
     , listRowDecoder
     , enumConstDecoder
+    , primitiveProps
     , showConstraints
     , pageSize
     , primitiveDecoder
@@ -172,6 +173,13 @@ referenceValue kind v =
 
         _ ->
             kind
+
+
+{-| The primitives an item type can declare, in the order they are shown: the core's
+(primitive-props in core/src/taxonomy/db.cljs) -}
+primitiveProps : List String
+primitiveProps =
+    [ "Value", "Unit", "Decimals", "Precision", "StartTime", "EndTime" ]
 
 
 {-| One declaration of a primitive by an item type in the lineage -}

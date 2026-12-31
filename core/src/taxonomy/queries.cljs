@@ -11,6 +11,12 @@
 
 (defn- like-prefix "A pattern matching what starts with text" [text] (str (escape-like text) "%"))
 
+(def ^:private primitive-order
+  "SQL for where a primitive p comes among the others"
+  (str "CASE p.prop "
+       (.join (vec (map-indexed (fn [i prop] (str "WHEN '" prop "' THEN " i)) db/primitive-props)) " ")
+       " END"))
+
 ;; Searches: a list of filters, each a clause on `schema s` with its parameters
 
 (def ^:private contained
@@ -145,13 +151,12 @@ ORDER BY r.relation, c.name" schema])
    ;; the primitives declared over the lineage, by each item type (source) that declares them
    "Primitives"
    (fn [{:keys [schema]}]
-     ["SELECT a.name AS source, p.prop, p.json_type, p.is_array, p.format, p.pattern, p.required, p.unique_items
+     [(str "SELECT a.name AS source, p.prop, p.json_type, p.is_array, p.format, p.pattern, p.required, p.unique_items
 FROM lineage l
 JOIN schema a ON a.id = l.ancestor_id
 JOIN item_type_property p ON p.item_type_id = a.id
 WHERE l.id = (SELECT id FROM schema WHERE name = ?)
-ORDER BY CASE p.prop WHEN 'Value' THEN 0 WHEN 'Unit' THEN 1 WHEN 'Decimals' THEN 2
-  WHEN 'Precision' THEN 3 WHEN 'StartTime' THEN 4 ELSE 5 END, a.name" schema])
+ORDER BY " primitive-order ", a.name") schema])
 
    ;; the enumeration constants over the lineage, each with its constraints as JSON text
    "EnumConsts"
