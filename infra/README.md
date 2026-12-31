@@ -27,7 +27,8 @@ This is done once, with Terraform 1.17 and administrator access to the OB Allian
    It is not in git, and it is needed to change any of this later.
 4. At Wix, add the CNAME record that `terraform output certificate_record` shows, and leave it there, because the certificate renews through it.
    Wix may add `.oballiance.org` to the name itself; if so, leave that part out.
-5. Wait until the certificate is issued:
+   Until it is there, `use_hostname = false` in `infra/dev/main.tf` serves the site at CloudFront's own address only, and steps 6 to 8 work without it.
+5. Wait until the certificate is issued, then remove the `use_hostname` line:
 
    ```bash
    aws acm list-certificates --region us-east-1 --certificate-statuses ISSUED

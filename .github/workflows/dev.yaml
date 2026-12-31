@@ -89,7 +89,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: dev
-      url: https://obeditordev.oballiance.org
+      url: ${{ steps.check.outputs.url }}
     permissions:
       contents: read
       id-token: write
@@ -105,4 +105,5 @@ jobs:
           account-id: ${{ secrets.AWS_ACCOUNT_ID }}
       - run: terraform -chdir=infra/dev apply -input=false -auto-approve
       - run: bb infra/ci.clj upload dist
-      - run: bb infra/ci.clj check dist
+      - id: check
+        run: bb infra/ci.clj check dist

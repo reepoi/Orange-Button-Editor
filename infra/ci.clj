@@ -24,6 +24,10 @@
   (when-let [file (System/getenv "GITHUB_STEP_SUMMARY")]
     (spit file (str text "\n") :append true)))
 
+(defn- step-output! [name value]
+  (when-let [file (System/getenv "GITHUB_OUTPUT")]
+    (spit file (str name "=" value "\n") :append true)))
+
 (def content-types
   {"html" "text/html; charset=utf-8"
    "js" "text/javascript; charset=utf-8"
@@ -74,7 +78,8 @@
   (let [domain (output "distribution_domain")
         url (str "https://" domain "/gh/a/b/tree/v2.0")
         built (slurp (str (fs/path dist "index.html")))]
-    (summary! (str "The obeditordev CNAME points at " domain))
+    (summary! (str "CloudFront's address: https://" domain))
+    (step-output! "url" (output "url"))
     (loop [tries 12]
       (let [{:keys [status body error]} (try (http/get url {:throw false :timeout 10000})
                                              (catch Exception e {:error (or (ex-message e) (str (class e)))}))]

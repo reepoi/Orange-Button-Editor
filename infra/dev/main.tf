@@ -36,11 +36,19 @@ module "site" {
   source   = "../modules/site"
   name     = "ob-editor-dev"
   hostname = "obeditordev.oballiance.org"
+
+  # Remove this line once the certificate is issued
+  use_hostname = false
 }
 
 output "bucket" {
   description = "Where the bundle is uploaded"
   value       = module.site.bucket
+}
+
+output "url" {
+  description = "Where people open the site"
+  value       = module.site.url
 }
 
 output "distribution_domain" {

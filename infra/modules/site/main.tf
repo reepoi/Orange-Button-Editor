@@ -19,6 +19,12 @@ variable "hostname" {
   type        = string
 }
 
+variable "use_hostname" {
+  description = "Whether the site answers at its hostname, which needs the issued certificate, or only at CloudFront's own address"
+  type        = bool
+  default     = true
+}
+
 data "aws_caller_identity" "current" {}
 
 data "aws_cloudfront_cache_policy" "optimized" {
@@ -27,6 +33,7 @@ data "aws_cloudfront_cache_policy" "optimized" {
 
 # Made by infra/bootstrap, and issued once its validation record is in the domain's DNS, at Wix
 data "aws_acm_certificate" "site" {
+  count       = var.use_hostname ? 1 : 0
   domain      = var.hostname
   statuses    = ["ISSUED"]
   most_recent = true
@@ -108,7 +115,7 @@ resource "aws_cloudfront_response_headers_policy" "site" {
 resource "aws_cloudfront_distribution" "site" {
   enabled             = true
   comment             = var.name
-  aliases             = [var.hostname]
+  aliases             = var.use_hostname ? [var.hostname] : []
   default_root_object = "index.html"
   is_ipv6_enabled     = true
   http_version        = "http2and3"
@@ -154,15 +161,21 @@ resource "aws_cloudfront_distribution" "site" {
   }
 
   viewer_certificate {
-    acm_certificate_arn      = data.aws_acm_certificate.site.arn
-    ssl_support_method       = "sni-only"
-    minimum_protocol_version = "TLSv1.2_2021"
+    cloudfront_default_certificate = !var.use_hostname
+    acm_certificate_arn            = one(data.aws_acm_certificate.site[*].arn)
+    ssl_support_method             = var.use_hostname ? "sni-only" : null
+    minimum_protocol_version       = var.use_hostname ? "TLSv1.2_2021" : null
   }
 }
 
 output "bucket" {
   description = "Where the bundle is uploaded"
   value       = aws_s3_bucket.site.id
+}
+
+output "url" {
+  description = "Where people open the site"
+  value       = "https://${var.use_hostname ? var.hostname : aws_cloudfront_distribution.site.domain_name}"
 }
 
 output "distribution_domain" {
