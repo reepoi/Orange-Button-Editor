@@ -13,8 +13,6 @@ permissions:
   contents: read
 
 env:
-  TERRAFORM_VERSION: 1.17.3
-  BABASHKA_VERSION: 1.13.230 # its checksum is in infra/babashka.sha256
   TF_IN_AUTOMATION: "true"
 
 jobs:
@@ -73,21 +71,10 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/infra
         with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
-      # Babashka, checked against infra/babashka.sha256
-      - run: curl -fsSLO --retry 3 "https://github.com/babashka/babashka/releases/download/v$BABASHKA_VERSION/babashka-$BABASHKA_VERSION-linux-amd64.tar.gz"
-      - run: sha256sum --check infra/babashka.sha256
-      - run: sudo tar -xzf "babashka-$BABASHKA_VERSION-linux-amd64.tar.gz" -C /usr/local/bin bb
-      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: ${{ vars.DEV_PLAN_ROLE_ARN }}
-          aws-region: us-east-1
-      - run: terraform -chdir=infra/dev init -input=false -lockfile=readonly -backend-config="bucket=$BUCKET"
-        env:
-          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          role: ${{ vars.DEV_PLAN_ROLE_ARN }}
+          state-bucket: ${{ vars.TF_STATE_BUCKET }}
       - run: bb infra/ci.clj plan
 
   deploy:
@@ -112,21 +99,10 @@ jobs:
         with:
           name: dist
           path: dist
-      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      - uses: ./.github/actions/infra
         with:
-          terraform_version: ${{ env.TERRAFORM_VERSION }}
-          terraform_wrapper: false
-      # Babashka, checked against infra/babashka.sha256
-      - run: curl -fsSLO --retry 3 "https://github.com/babashka/babashka/releases/download/v$BABASHKA_VERSION/babashka-$BABASHKA_VERSION-linux-amd64.tar.gz"
-      - run: sha256sum --check infra/babashka.sha256
-      - run: sudo tar -xzf "babashka-$BABASHKA_VERSION-linux-amd64.tar.gz" -C /usr/local/bin bb
-      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
-        with:
-          role-to-assume: ${{ vars.DEV_DEPLOY_ROLE_ARN }}
-          aws-region: us-east-1
-      - run: terraform -chdir=infra/dev init -input=false -lockfile=readonly -backend-config="bucket=$BUCKET"
-        env:
-          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+          role: ${{ vars.DEV_DEPLOY_ROLE_ARN }}
+          state-bucket: ${{ vars.TF_STATE_BUCKET }}
       - run: terraform -chdir=infra/dev apply -input=false -auto-approve
       - run: bb infra/ci.clj upload dist
       - run: bb infra/ci.clj check dist

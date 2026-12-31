@@ -60,5 +60,5 @@ terraform plan -lock=false
 
 A change to `bootstrap/` or `modules/access/` is applied by hand, as in step 2.
 
-The workflow downloads Babashka, which runs `ci.clj`, and checks it against `babashka.sha256`.
-To change its version, set `BABASHKA_VERSION` in the workflow, and in `babashka.sha256` the file name and the checksum published with that release.
+`.github/actions/infra/` is what the plan and deploy jobs share: it installs Terraform and Babashka, which runs `ci.clj`, and signs in to AWS.
+Their versions are set there, and Babashka's checksum is beside it in `babashka.sha256`.

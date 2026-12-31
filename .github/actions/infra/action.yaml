@@ -1,0 +1,41 @@
+# What a job needs before it can plan or deploy the dev site
+name: Set up infra
+description: Installs Babashka and Terraform, signs in to AWS and opens infra/dev's state
+
+inputs:
+  role:
+    description: ARN of the AWS role to sign in as
+    required: true
+  state-bucket:
+    description: The bucket that holds Terraform's state
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Downloaded here, as setup-babashka runs an install script that is not pinned. For another
+    # version, change it here, and the file name and published checksum in babashka.sha256.
+    - name: Install Babashka
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      env:
+        ARCHIVE: babashka-1.13.230-linux-amd64.tar.gz
+        RELEASE: https://github.com/babashka/babashka/releases/download/v1.13.230
+        CHECKSUM: ${{ github.workspace }}/.github/actions/infra/babashka.sha256
+      run: |
+        curl -fsSLO --retry 3 "$RELEASE/$ARCHIVE"
+        sha256sum --check "$CHECKSUM"
+        sudo tar -xzf "$ARCHIVE" -C /usr/local/bin bb
+    - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+      with:
+        terraform_version: 1.17.3
+        terraform_wrapper: false
+    - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+      with:
+        role-to-assume: ${{ inputs.role }}
+        aws-region: us-east-1
+    - name: Open Terraform's state
+      shell: bash
+      env:
+        BUCKET: ${{ inputs.state-bucket }}
+      run: terraform -chdir=infra/dev init -input=false -lockfile=readonly -backend-config="bucket=$BUCKET"
