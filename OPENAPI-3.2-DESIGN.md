@@ -292,13 +292,20 @@ Its lack of a `type` is also what marks the schema as an Item Type rather than a
 Restrictions combined this way must be compatible, so that an instance can satisfy all of them.
 These rules hold for every OB Element and Item Type over everything it composes, at any depth:
 
-- **Types agree.** Every declaration of a primitive has the same type, and is an array in all of them or in none.
-- **One format, one pattern.** A primitive has at most one `format` and at most one `pattern` across the composition, never both.
-- **Enumerations narrow.** An Item Type offers only entries of the Item Types it composes.
+- **Types agree.**
+  Every declaration of a primitive has the same type, and is an array in all of them or in none.
+- **One format, one pattern.**
+  A primitive has at most one `format` and at most one `pattern` across the composition, never both.
+- **Enumerations narrow.**
+  An Item Type offers only entries of the Item Types it composes.
   Two Item Types composed side by side, neither composing the other, must have nested entry sets, so the narrower set is the one in effect.
-- **Entry validators agree.** An entry's validators (section 4.4) are the same as the same entry's in any Item Type it composes.
-- **Entries fit everywhere they are used.** An entry's `const` meets the type, `format` and `pattern` of its primitive in every schema that composes it, not only in its own Item Type.
-- **No cycles.** No schema composes itself, directly or through others. (An OB Object may contain itself as a member; that is not composition.)
+- **Entry validators agree.**
+  An entry's validators (section 4.4) are the same as the same entry's in any Item Type it composes.
+- **Entries fit everywhere they are used.**
+  An entry's `const` meets the type, `format` and `pattern` of its primitive in every schema that composes it, not only in its own Item Type.
+- **No cycles.**
+  No schema composes itself, directly or through others.
+  (An OB Object may contain itself as a member; that is not composition.)
 
 The editor checks these rules as edits are made, and offers only the compatible entries when an enumeration is narrowed.
 
@@ -505,13 +512,16 @@ Instead, the taxonomy editor generates sample instances from the schemas themsel
 `Master-OB-OpenAPI.yaml` is written by the taxonomy editor, and a file that the editor reads and writes back without edits comes out byte for byte the same.
 A CI check rejects a hand edit that breaks this format, so that diffs between versions show only real changes.
 
-- **Order.** Schemas, and the fields in each `properties`, are sorted by name.
+- **Order.**
+  Schemas, and the fields in each `properties`, are sorted by name.
   Enumeration entries are sorted by `const`.
   An OB Element's `allOf` lists its basic Item Type, then other Item Types by name, then `TimeIntervalItemType`; an Item Type's or OB Object's `allOf` lists the schemas it composes or extends by name, then its own entry.
-- **Keys.** Each schema has `description` first, then its structure (`allOf`, or `type`, `properties`, `required` and `oneOf`), then `x-ob-usage-tips` last.
+- **Keys.**
+  Each schema has `description` first, then its structure (`allOf`, or `type`, `properties`, `required` and `oneOf`), then `x-ob-usage-tips` last.
   Inside an OB Object's or array's own `allOf` entry the order is `type`, `description`, `properties` or `items`, `x-ob-usage-tips`.
   `info` lists `version`, `title`, `description`.
-- **YAML style.** Lists are not indented under their key, strings are single-quoted only where YAML needs it, and long strings stay on one line.
+- **YAML style.**
+  Lists are not indented under their key, strings are single-quoted only where YAML needs it, and long strings stay on one line.
 
 ---
 

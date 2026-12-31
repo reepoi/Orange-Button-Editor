@@ -1,6 +1,7 @@
 # OB Editor
 
-Welcome to the OB Editor project. This document provides instructions for setting up and running the application both locally and using Docker.
+Welcome to the OB Editor project.
+This document provides instructions for setting up and running the application both locally and using Docker.
 
 ## Online Editor
 
@@ -9,9 +10,8 @@ You can use the editor online at:
 
 ## Development
 
-The editor is an Elm app (`src/`) with a small bridge written in squint (`bridge/`) to the
-taxonomy core (`core/`, see its README), which holds the taxonomy in SQLite compiled to
-WebAssembly. Vite bundles them.
+The editor is an Elm app (`src/`) with a small bridge written in squint (`bridge/`) to the taxonomy core (`core/`, see its README), which holds the taxonomy in SQLite compiled to WebAssembly.
+Vite bundles them.
 
 ```bash
 npm ci
@@ -24,34 +24,25 @@ npm run test:e2e # builds the app, then drives it in headless Chromium (Playwrig
 The browser tests in `e2e/` use the app as a person would: most files run their steps in order on one page, and the rest give each test a page of its own.
 Playwright needs its Chromium once: `npx playwright install chromium`.
 
-Edits travel from Elm to the core as JSON. `core/test/fixtures/edits.json` holds one of
-each kind: the core tests apply them, and the Elm tests check that `Edit.encode` produces
-them exactly.
+Edits travel from Elm to the core as JSON.
+`core/test/fixtures/edits.json` holds one of each kind: the core tests apply them, and the Elm tests check that `Edit.encode` produces them exactly.
 
-Requests from Elm to the bridge work the same way: `src/Request.elm` is the only code that
-writes them, and `tests/fixtures/requests.json` holds one of each kind. The Elm tests check that
-it produces each one; `tests/bridge.test.mjs` sends each to the bridge and checks that the
-bridge reads every field sent, and no other. Add a fixture and its Elm value with each new
-request.
+Requests from Elm to the bridge work the same way: `src/Request.elm` is the only code that writes them, and `tests/fixtures/requests.json` holds one of each kind.
+The Elm tests check that it produces each one; `tests/bridge.test.mjs` sends each to the bridge and checks that the bridge reads every field sent, and no other.
+Add a fixture and its Elm value with each new request.
 
 While working on the bridge, run `npx squint watch` next to `npm run dev`.
 
 ### GitHub
 
-The editor opens the taxonomy from GitHub, from a branch, tag or commit
-(`/gh/{owner}/{repo}/tree/{ref}`) or a pull request (`/gh/{owner}/{repo}/pull/{n}`), calling
-GitHub's REST API from the browser. Saving commits to a branch; opening a pull request from
-it is a step of its own. A pull request can be reviewed and merged in the editor, and edited: its author's saves
-commit onto its branch, anyone else's go to a new branch. Sign in with a
-personal access token: a fine-grained one with
-Contents and Pull requests set to Read and write on the taxonomy repository (or your fork of
-it), or a classic one with the `public_repo` scope. The editor keeps it in the tab's
-sessionStorage, so a reload stays signed in and closing the tab signs out; any script on the
-page could read it there, so give the token no more access than this.
+The editor opens the taxonomy from GitHub, from a branch, tag or commit (`/gh/{owner}/{repo}/tree/{ref}`) or a pull request (`/gh/{owner}/{repo}/pull/{n}`), calling GitHub's REST API from the browser.
+Saving commits to a branch; opening a pull request from it is a step of its own.
+A pull request can be reviewed and merged in the editor, and edited: its author's saves commit onto its branch, anyone else's go to a new branch.
+Sign in with a personal access token: a fine-grained one with Contents and Pull requests set to Read and write on the taxonomy repository (or your fork of it), or a classic one with the `public_repo` scope.
+The editor keeps it in the tab's sessionStorage, so a reload stays signed in and closing the tab signs out; any script on the page could read it there, so give the token no more access than this.
 
-The taxonomy repository is where main opens from, and where pull requests are listed from
-and opened against. It
-is set at build time, and defaults to a fork for testing:
+The taxonomy repository is where main opens from, and where pull requests are listed from and opened against.
+It is set at build time, and defaults to a fork for testing:
 
 ```bash
 VITE_TAXONOMY_REPO=Open-Orange-Button/Orange-Button-Taxonomy npm run build
@@ -79,7 +70,7 @@ ls
 
 To run the OB Editor locally using Docker, follow these steps:
 
-1. **Ensure Docker is Installed**: Make sure Docker is installed and running on your machine. 
+1. **Ensure Docker is Installed**: Make sure Docker is installed and running on your machine.
    You can download it from [Docker's official website](https://www.docker.com/products/docker-desktop).
 
 2. **Build the Docker Image**: Navigate to the root directory of your project and run the following command to build the Docker image:
@@ -107,9 +98,11 @@ OR using Docker Compose (detached mode with -d)
    ```bash
    docker-compose logs
    ```
-By following these steps, you can run the OB Editor locally using Docker. If you encounter any issues, please refer to the Docker documentation or seek further assistance.
+By following these steps, you can run the OB Editor locally using Docker.
+If you encounter any issues, please refer to the Docker documentation or seek further assistance.
 
 
 ---
 
-This document is designed to help you quickly get started with the OB Editor, whether you're developing locally or deploying with Docker. For any additional questions or support, feel free to reach out to the project maintainers.
+This document is designed to help you quickly get started with the OB Editor, whether you're developing locally or deploying with Docker.
+For any additional questions or support, feel free to reach out to the project maintainers.
