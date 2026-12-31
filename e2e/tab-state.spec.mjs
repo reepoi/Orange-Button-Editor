@@ -39,6 +39,7 @@ async function gitHub(page) {
     if (path === `${R}/pulls/12`) return json(200, { ...pull, number: 12 });
     if (path === `${R}/pulls` && method === "POST") { fake.opened++; if (fake.holdPulls) await fake.holdPulls; return json(201, { ...pull, number: 12 }); }
     if (path === `${R}/pulls/8/reviews`) { fake.reviews.push(JSON.parse(req.postData())); return json(200, { id: 1 }); }
+    if (path === `${R}/forks`) return fake.limited ? json(403, { message: "API rate limit exceeded" }) : json(200, [{ owner: { login: "alice" }, name: "OB", default_branch: "main" }]);
     if (path === `${R}/pulls` && fake.limited) return json(403, { message: "API rate limit exceeded" });
     if (path === `${R}/pulls`) return json(200, [pull]);
     if (path.startsWith(`${R}/compare/`)) return json(200, { merge_base_commit: { sha: "main-sha" } });
@@ -257,4 +258,37 @@ test("the open pull requests are asked for again after a failure: on signing in,
   fake.limited = false;
   await signIn(page);
   await expect(pulls).toContainText("Mine");
+});
+
+test("suggestions are asked for again on entering a field after they could not be had", async ({ page }) => {
+  const fake = await gitHub(page);
+  const owners = page.locator("#source-owner-options [role=option]");
+  await page.goto("/");
+  fake.limited = true;
+  const refused = page.waitForResponse(/\/forks\?/);
+  await page.locator("#source-owner").click();
+  await refused;
+  await expect(owners).toHaveText(["reepoithe taxonomy repository"]);
+  await page.locator("#source-owner").blur();
+  fake.limited = false;
+  await page.locator("#source-owner").click();
+  await expect(owners).toHaveText(["reepoithe taxonomy repository", "alicehas a fork"]);
+});
+
+test("an opened file's StartTime that is not a date-time can be made one", async ({ page }) => {
+  const dated = bundled.replace(/(\n        StartTime:\n          type: string\n          format: )date-time/, "$1date");
+  expect(dated).not.toBe(bundled);
+  await page.goto("/");
+  const chooser = page.waitForEvent("filechooser");
+  await page.getByRole("button", { name: /file…/ }).first().click();
+  await (await chooser).setFiles({ name: "mine.yaml", mimeType: "application/yaml", buffer: Buffer.from(dated) });
+  await loaded(page);
+  await page.locator("#search").fill("kind:any TimeInterval ");
+  await list(page).getByText("TimeIntervalItemType", { exact: true }).click();
+  const problem = page.getByText("StartTime is not a date-time").first();
+  await problem.waitFor();
+  await page.getByRole("button", { name: "Edit", exact: true }).click();
+  await page.getByText("Make it one", { exact: true }).click();
+  await expect(page.getByText("StartTime is not a date-time")).toHaveCount(0);
+  await expect(page.getByText("Always a date-time.")).toHaveCount(2);
 });

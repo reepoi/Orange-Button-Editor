@@ -5,10 +5,10 @@ module Answers exposing (changeLogMarkdown, respond, searchLabel, setUser, userC
 
 import Answer
 import Browser.Dom as Dom
+import Changed exposing (comparedArrived, ownArrived)
 import Dialogs exposing (changeDialog, closeDialogOf, setProgress, showDialog)
 import Dict exposing (Dict)
 import Json.Decode as D
-import Json.Encode as E
 import Model exposing (..)
 import Requests exposing (andThen, forget, load, loadPulls, moveWorkspace, refresh, refreshList, refreshPull, requestChanges, requestCompare, setParamsOf, settle)
 import Route exposing (SchemaTab(..), Source(..))
@@ -313,12 +313,6 @@ failedInTab db purpose err model =
 
         _ ->
             { model | status = Nothing, error = Just err }
-
-
-{-| Whether two lists hold the same edits, so an index into either means the same one -}
-sameEdits : Changes -> Changes -> Bool
-sameEdits a b =
-    List.map (E.encode 0) a.edits == List.map (E.encode 0) b.edits
 
 
 {-| Whether the dialog on screen is the one that sent a request about this tab -}
@@ -664,25 +658,8 @@ answeredInTab db purpose value model =
                         |> Maybe.withDefault False
             in
             reading Answer.ownChanges
-                (\{ own, changed, unsaved } ->
-                    setChanges db
-                        (\c ->
-                            { c
-                                | own = Just own
-                                , changed = changed
-                                , unsaved = unsaved
-                                , error = Nothing
-
-                                -- its indexes are into the list it was asked on
-                                , confirmRevert =
-                                    if Maybe.map (sameEdits own) c.own == Just True then
-                                        c.confirmRevert
-
-                                    else
-                                        Nothing
-                            }
-                        )
-                        model
+                (\answer ->
+                    setChanges db (ownArrived answer) model
                         |> (if filtersChanged then
                                 refreshList db
 
@@ -692,31 +669,7 @@ answeredInTab db purpose value model =
                 )
 
         PCompare other ->
-            reading Answer.changes
-                (\changes ->
-                    let
-                        same c =
-                            c.with == other && sameEdits changes c.changes
-                    in
-                    only
-                        (setChanges db
-                            (\c ->
-                                { c
-                                    | compared = Just { with = other, changes = changes }
-                                    , compareError = Nothing
-
-                                    -- what is unticked keeps only while the list stays the same
-                                    , unticked =
-                                        if Maybe.map same c.compared == Just True then
-                                            c.unticked
-
-                                        else
-                                            []
-                                }
-                            )
-                            model
-                        )
-                )
+            reading Answer.changes (\changes -> only (setChanges db (comparedArrived other changes) model))
 
         PSuggest for ->
             reading (suggestionsDecoder for) (\found -> only (suggestionsArrived db for False found model))
