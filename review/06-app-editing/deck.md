@@ -162,7 +162,7 @@ What every dialog has is kept once: how sending its form is going, and why it wa
 
 All but signing in are about a tab, which is named here, so each dialog's own form holds only what it asks.
 
-@code src/Main.elm::update.OpenRename
+@code src/Update/Dialog.elm::update.OpenRename
 
 Rename and Delete show who uses the schema first, since a rename changes every reference and a delete removes them.
 
@@ -170,7 +170,7 @@ Rename and Delete show who uses the schema first, since a rename changes every r
 
 Delete… sits beside Rename… as red text without a border, so the action that removes is the one that stands out least until it is wanted.
 
-@code src/Main.elm::update.ConfirmDialog
+@code src/Update/Dialog.elm::update.ConfirmDialog
 
 Confirming builds the edit.
 If it is refused, the reason shows inside the dialog, which stays open.
@@ -185,7 +185,7 @@ The dialog has `role="dialog"`.
 An item type cannot have neither a primitive nor an item type it composes (deck 01), so one that composes none picks its first primitive here.
 The two are created as one Compound edit (deck 02), so one Undo takes both back.
 
-@code src/Main.elm::update.NewAddChild
+@code src/Update/Dialog.elm::update.NewAddChild
 
 A pick leaves the search text as it is, so several of a kind can be picked in turn; a chosen suggestion says so, and a second click takes it out.
 Each pick shows as a chip whose × (`closeMark`) is grey, darkening on hover, as every × in the app is: the mark says remove without colour.

@@ -27,7 +27,7 @@ At start the bridge gives Elm who is signed in, as the `gitHub` flag (`bridge/ma
 Every call goes straight to api.github.com, which accepts any origin.
 A failure says what to do about it: a refused token, a missing file, a rate limit.
 
-@code src/Main.elm::update.OpenSave
+@code src/Update/Dialog.elm::update.OpenSave
 
 Save asks to sign in first, then goes on to the save form; so do opening, reviewing and merging a pull request.
 
