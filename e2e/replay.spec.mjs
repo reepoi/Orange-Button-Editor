@@ -3,6 +3,7 @@
 // undone. GitHub is a fake; what it is sent is what is checked.
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
+import { continueWithGitHub, fakeSignIn } from "./fake-sign-in.mjs";
 import yaml from "js-yaml";
 
 // a save here reads the whole file twice, which takes seconds while other tests run beside it
@@ -23,6 +24,7 @@ const withNew = change(s => { s.AaaNewer = object("Merged meanwhile."); }).repla
 // files: commit -> the taxonomy it holds; what a save commits lands in saved
 async function gitHub(page, files, { related = true } = {}) {
   const fake = { saved: [], parents: [] };
+  await fakeSignIn(page);
   await page.route("https://api.github.com/**", async route => {
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*" };
     const req = route.request();
@@ -67,8 +69,7 @@ async function describe(page, text) {
 
 async function save(page, check) {
   await page.getByRole("button", { name: "Save to GitHub…" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.locator("#github-token").press("Enter");
+  await continueWithGitHub(page);
   await page.locator("#save-branch").fill("mine");
   if (check) await check();
   await dialog(page).getByRole("button", { name: "Save", exact: true }).click();
@@ -122,8 +123,7 @@ test("a branch of a fork is saved as its changes since it left main", async ({ p
   await loaded(page);
   await describe(page, "Mine.");
   await page.getByRole("button", { name: "Save to GitHub…" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.locator("#github-token").press("Enter");
+  await continueWithGitHub(page);
   await page.locator("#save-onto").getByRole("radio", { name: "Commit to a new branch" }).click();
   await page.locator("#save-branch").fill("mine");
   await dialog(page).getByRole("button", { name: "Save", exact: true }).click();
@@ -139,8 +139,7 @@ test("a branch with nothing in common with main is not saved over it", async ({ 
   await loaded(page);
   await describe(page, "Mine.");
   await page.getByRole("button", { name: "Save to GitHub…" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.locator("#github-token").press("Enter");
+  await continueWithGitHub(page);
   await page.locator("#save-onto").getByRole("radio", { name: "Commit to a new branch" }).click();
   await page.locator("#save-branch").fill("mine");
   await dialog(page).getByRole("button", { name: "Save", exact: true }).click();
@@ -182,8 +181,7 @@ test("the warning is only for a file from disk", async ({ page }) => {
   await loaded(page);
   await describe(page, "Mine.");
   await page.getByRole("button", { name: "Save to GitHub…" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.locator("#github-token").press("Enter");
+  await continueWithGitHub(page);
   await page.locator("#save-branch").waitFor();
   await expect(page.locator("#save-whole")).toHaveCount(0);
 });

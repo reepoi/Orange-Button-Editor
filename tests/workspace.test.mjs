@@ -23,7 +23,7 @@ async function ok(answer, tag) {
 }
 
 async function open(source) {
-  await ok(send("SignIn", { token: "t" }), "SignedIn");
+  await ok(send("SignIn"), "SignedIn");
   await ok(send("Open", { source }), "Opened");
 }
 

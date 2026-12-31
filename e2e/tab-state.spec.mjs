@@ -3,6 +3,7 @@
 // Workspaces). GitHub is a fake whose answer to a save a test can hold back.
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
+import { continueWithGitHub, fakeSignIn } from "./fake-sign-in.mjs";
 
 test.beforeEach(({ page }) => page.setDefaultTimeout(6000));
 
@@ -23,6 +24,7 @@ async function gitHub(page) {
     base: { ref: "main", sha: "main-sha" },
     head: { ref: "units", sha: "units-sha", label: "reepoi:units", repo: { full_name: repo } },
   };
+  await fakeSignIn(page);
   await page.route("https://api.github.com/**", async route => {
     const headers = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers": "*", "Access-Control-Allow-Methods": "*" };
     const req = route.request();
@@ -71,8 +73,7 @@ async function twoTabs(page) {
 
 async function signIn(page) {
   await page.getByRole("button", { name: "Sign in to GitHub" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await continueWithGitHub(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 }
 

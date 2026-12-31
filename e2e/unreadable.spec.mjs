@@ -2,6 +2,7 @@
 // shown as empty. GitHub is a fake whose pull request loses its title when told to.
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
+import { continueWithGitHub, fakeSignIn } from "./fake-sign-in.mjs";
 
 test.describe.configure({ mode: "serial" });
 
@@ -40,6 +41,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
   page = await browser.newPage({ baseURL });
   page.setDefaultTimeout(8000);
   page.on("pageerror", e => errors.push(e.message));
+  await fakeSignIn(page);
   await page.route("https://api.github.com/**", gitHub);
 });
 
@@ -57,11 +59,10 @@ test("a pull request that cannot be read does not open as a plain file", async (
 
 test("a sign-in that cannot be read is refused in its dialog", async () => {
   await page.getByRole("button", { name: "Sign in to GitHub" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await continueWithGitHub(page);
   await expect(page.getByRole("dialog")).toContainText("could not read the answer (login: Expecting a STRING)");
   fake.login = "tester";
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await continueWithGitHub(page);
   await expect(page.getByRole("dialog")).toHaveCount(0);
 });
 

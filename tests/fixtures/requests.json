@@ -1,8 +1,6 @@
 [
   {"name": "sign in", "answer": "SignedIn",
-   "request": {"tag": "SignIn", "token": "good-token"}},
-  {"name": "sign in with GitHub", "answer": "SignedIn",
-   "request": {"tag": "SignInWithGitHub"}},
+   "request": {"tag": "SignIn"}},
   {"name": "list the forks", "answer": "Forks",
    "request": {"tag": "Forks"}},
   {"name": "list a repository's branches and tags", "answer": "Refs",

@@ -93,8 +93,7 @@
 
 (def handlers
   "A request's tag -> what answers it, but for the id"
-  {"SignIn" ^:async (fn [req] (assoc (js-await (session/paste! (.-token req))) :tag "SignedIn"))
-   "SignInWithGitHub" ^:async (fn [_] (assoc (js-await (session/sign-in!)) :tag "SignedIn"))
+  {"SignIn" ^:async (fn [_] (assoc (js-await (session/sign-in!)) :tag "SignedIn"))
    "SignOut" ^:async (fn [_] (js-await (session/sign-out!)) {:tag "SignedOut"})
    "Forks" ^:async (fn [_] {:tag "Forks" :forks (js-await (github/forks))})
    "Refs" ^:async (fn [req] (assoc (js-await (github/refs (.-owner req) (.-repo req))) :tag "Refs"))

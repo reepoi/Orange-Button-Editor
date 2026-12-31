@@ -93,7 +93,7 @@ type alias SavedState =
 type alias GitHubInfo =
     { taxonomyRepo : String
 
-    -- whether this build can sign in with GitHub, or only with a pasted token
+    -- whether this build can sign in: not in development
     , signIn : Bool
     , user : Maybe { login : String, name : String }
     , forks : Maybe (List Fork)
@@ -178,7 +178,6 @@ type Purpose
       -- what to say once it is done
     | PDeliver String
     | PSignIn
-    | PGitHubSignIn
     | PSignOut
     | PForks
     | PRefs String
@@ -322,7 +321,7 @@ type alias Dialog =
 
 {-| All but signing in are about a tab, and act on that one whichever is on screen -}
 type DialogBody
-    = SignInDialog { token : String, andThen : Maybe DialogMsg }
+    = SignInDialog { andThen : Maybe DialogMsg }
     | AboutTab String TabDialog
 
 
@@ -862,9 +861,7 @@ type EditorMsg
 {-| Opening the dialogs, and what one does while it is open (Update.Dialog) -}
 type DialogMsg
     = OpenSignIn
-    | SetToken String
     | SignIn
-    | SignInWithGitHub
     | OpenSave
     | SaveFormAt Time.Posix
     | SetSaveOnto Bool

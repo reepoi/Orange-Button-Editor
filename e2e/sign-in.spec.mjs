@@ -121,7 +121,7 @@ test("a token GitHub no longer takes is renewed, once for all tabs", async ({ pa
   expect(gh.auth).toEqual(["/auth/token", "/auth/refresh"]);
   for (const p of [page, other]) {
     await expect(who(p)).toHaveText("@tester");
-    expect(await p.evaluate(() => JSON.parse(sessionStorage.getItem("ob-editor.github")).token)).toBe(token());
+    expect(await p.evaluate(() => JSON.parse(sessionStorage.getItem("ob-editor.session")).token)).toBe(token());
   }
 });
 
@@ -194,21 +194,6 @@ test("a sign-in that has ended signs out every tab", async ({ page, context }) =
   await page.goto("/");
   await expect(out(page)).toBeVisible();
   await expect(out(other)).toBeVisible();
-});
-
-test("a pasted token stays in its own tab", async ({ page, context }) => {
-  await open(page);
-  await out(page).click();
-  await page.locator("#github-token").fill(token());
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(who(page)).toHaveText("@tester");
-  const other = await context.newPage();
-  await open(other);
-  await other.waitForTimeout(600);
-  await expect(out(other)).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(out(page)).toBeVisible();
-  expect(gh.auth).toEqual([]);
 });
 
 test("a visitor who never signed in makes no sign-in call", async ({ page }) => {

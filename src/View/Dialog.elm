@@ -43,8 +43,8 @@ dialogView model =
                         , htmlAttribute (Html.Attributes.attribute "aria-modal" "true")
                         ]
                         (case dialog.body of
-                            SignInDialog d ->
-                                signInBody model.gitHub dialog.progress d.token
+                            SignInDialog _ ->
+                                signInBody model.gitHub dialog.progress
 
                             AboutTab db body ->
                                 dialogBody model.gitHub (Dict.get db model.tabs) dialog.progress body
@@ -125,46 +125,29 @@ sendFooter progress { waiting, msg, label } =
         ]
 
 
-signInBody : GitHubInfo -> Progress -> String -> List (Element DialogMsg)
-signInBody gitHub progress token =
-    let
-        small =
-            paragraph [ Font.color grey, Font.size 12 ]
-    in
+signInBody : GitHubInfo -> Progress -> List (Element DialogMsg)
+signInBody gitHub progress =
     el [ Font.size 16, Font.semiBold ] (text "Sign in to GitHub")
         :: (if gitHub.signIn then
                 [ paragraph [] [ text "GitHub asks you, in a window of its own, to let the editor save branches and open pull requests for you." ]
-                , row [ spacing 12 ]
-                    [ primaryButton SignInWithGitHub "Continue with GitHub"
-                    , if progress == Sending && String.trim token == "" then
-                        el [ Font.color grey ] (text "Waiting for GitHub…")
+                , paragraph [ Font.color grey, Font.size 12 ]
+                    [ text "This gives it access to all your public repositories, not only the taxonomy's. You stay signed in, in every tab, until you sign out or close the browser." ]
+                ]
+                    ++ footer progress
+                        [ if progress == Sending then
+                            el [ paddingXY 12 6, Font.color grey ] (text "Waiting for GitHub…")
 
-                      else
-                        none
-                    ]
-                , small [ text "This gives it access to all your public repositories, not only the taxonomy's. You stay signed in, in every tab, until you sign out or close the browser." ]
-                , el [ Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line, paddingEach { top = 12, right = 0, bottom = 0, left = 0 }, width fill ]
-                    (text "Or paste a personal access token.")
-                , small [ text "The editor keeps it for this browser tab only: it is gone when you close the tab or sign out." ]
-                ]
+                          else
+                            none
+                        , closeButton progress
 
-            else
-                [ paragraph []
-                    [ text "Paste a personal access token. The editor keeps it for this browser tab only: it is gone when you close the tab or sign out." ]
-                ]
-           )
-        ++ [ small
-                [ text ("A fine-grained token needs access to " ++ gitHub.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
-                , newTabLink [ Font.color linkBlue ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
-                ]
-           , Input.currentPassword [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus (not gitHub.signIn)), htmlAttribute (Html.Attributes.id "github-token"), onKey "Enter" SignIn ]
-                { onChange = SetToken, text = token, placeholder = Just (Input.placeholder [] (text "github_pat_…")), label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Token"), show = False }
-           ]
-        ++ (if progress == Sending && String.trim token == "" then
-                [ row [ alignRight ] [ closeButton progress ] ]
+                        -- there while waiting too, for when the window was closed
+                        , primaryButton SignIn "Continue with GitHub"
+                        ]
 
             else
-                sendFooter progress { waiting = "Checking…", msg = SignIn, label = "Sign in" }
+                [ paragraph [] [ text "This copy of the editor was built for development, and cannot sign in. Export YAML keeps your changes." ] ]
+                    ++ footer progress [ button [] CloseDialog "Close" ]
            )
 
 

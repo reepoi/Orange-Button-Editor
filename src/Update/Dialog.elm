@@ -21,26 +21,11 @@ update : DialogMsg -> Model -> ( Model, Cmd Msg )
 update msg model =
     case msg of
         OpenSignIn ->
-            ( showDialog (SignInDialog { token = "", andThen = Nothing }) model, Cmd.none )
-
-        SetToken token ->
-            ( setToken token model, Cmd.none )
-
-        SignIn ->
-            case Maybe.map .body model.dialog of
-                Just (SignInDialog d) ->
-                    if String.trim d.token == "" then
-                        refuse "Paste a token first." model
-
-                    else
-                        sendDialog PSignIn (Request.SignIn d.token) model
-
-                _ ->
-                    ( model, Cmd.none )
+            ( showDialog (SignInDialog { andThen = Nothing }) model, Cmd.none )
 
         -- asked again, it opens another window, for when the first was closed
-        SignInWithGitHub ->
-            send PGitHubSignIn Request.SignInWithGitHub (setProgress Sending model)
+        SignIn ->
+            send PSignIn Request.SignIn (setProgress Sending model)
 
         OpenSave ->
             signedIn OpenSave (\m -> ( m, Task.perform (InDialog << SaveFormAt) Time.now )) model
@@ -320,21 +305,6 @@ editDialog f model =
     ( edited (changeDialog f model), Cmd.none )
 
 
-setToken : String -> Model -> Model
-setToken token model =
-    case model.dialog of
-        Just dialog ->
-            case dialog.body of
-                SignInDialog d ->
-                    edited { model | dialog = Just { dialog | body = SignInDialog { d | token = token } } }
-
-                AboutTab _ _ ->
-                    model
-
-        Nothing ->
-            model
-
-
 {-| The person changes the save form -}
 editSave : (SaveForm -> SaveForm) -> Model -> ( Model, Cmd Msg )
 editSave f =
@@ -353,7 +323,7 @@ editSave f =
 signedIn : DialogMsg -> (Model -> ( Model, Cmd Msg )) -> Model -> ( Model, Cmd Msg )
 signedIn msg go model =
     if model.gitHub.user == Nothing then
-        ( showDialog (SignInDialog { token = "", andThen = Just msg }) model, Cmd.none )
+        ( showDialog (SignInDialog { andThen = Just msg }) model, Cmd.none )
 
     else
         go model

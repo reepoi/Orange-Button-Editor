@@ -210,9 +210,6 @@ failed purpose err model =
         PPulls ->
             { model | gitHub = { gitHub | pulls = Just (Err err) } }
 
-        PGitHubSignIn ->
-            failed PSignIn err model
-
         PSignIn ->
             case Maybe.map .body model.dialog of
                 Just (SignInDialog _) ->
@@ -401,9 +398,6 @@ answered purpose value model =
             reading Answer.pulls (\pulls -> ( { model | gitHub = { gitHub | pulls = Just (Ok pulls) } }, Cmd.none ))
 
         PSignIn ->
-            reading Answer.user (\user -> signedInAs user model)
-
-        PGitHubSignIn ->
             reading Answer.user (\user -> signedInAs user model)
 
         PDeliver done ->

@@ -13,8 +13,7 @@ import Route exposing (Source)
 
 
 type Request
-    = SignIn String
-    | SignInWithGitHub
+    = SignIn
     | SignOut
     | Forks
     | Refs { owner : String, repo : String }
@@ -84,11 +83,8 @@ encode id request =
     let
         ( tag, fields ) =
             case request of
-                SignIn token ->
-                    ( "SignIn", [ ( "token", E.string token ) ] )
-
-                SignInWithGitHub ->
-                    ( "SignInWithGitHub", [] )
+                SignIn ->
+                    ( "SignIn", [] )
 
                 SignOut ->
                     ( "SignOut", [] )

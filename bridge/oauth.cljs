@@ -5,7 +5,7 @@
 
 (def client-id
   "The OAuth app's client ID, set at build time with VITE_GITHUB_CLIENT_ID. Without one, as in
-  development, only a pasted token signs in."
+  development, no one can sign in."
   (or (.. js/import.meta -env -VITE_GITHUB_CLIENT_ID) nil))
 
 (def callback-path "/auth/callback")

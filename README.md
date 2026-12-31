@@ -38,13 +38,12 @@ While working on the bridge, run `npx squint watch` next to `npm run dev`.
 The editor opens the taxonomy from GitHub, from a branch, tag or commit (`/gh/{owner}/{repo}/tree/{ref}`) or a pull request (`/gh/{owner}/{repo}/pull/{n}`), calling GitHub's REST API from the browser.
 Saving commits to a branch; opening a pull request from it is a step of its own.
 A pull request can be reviewed and merged in the editor, and edited: its author's saves commit onto its branch, anyone else's go to a new branch.
-Sign in with GitHub, in a window of its own, or with a personal access token.
-Signing in with GitHub gives the editor access to all your public repositories, lasts until you sign out or close the browser, and is shared by the browser's tabs.
-It needs a GitHub OAuth app and the function in `auth/`, which holds the app's secret, so only a deployed site has it (see [infra/README.md](infra/README.md)).
-`SITE=dev npm run build` builds the editor with the dev site's app; without `SITE`, as in development, only a token signs in.
+Saving and pull requests need signing in with GitHub, which opens in a window of its own.
+It gives the editor access to all your public repositories, lasts until you sign out or close the browser, and is shared by the browser's tabs.
+The access token is kept in each tab's sessionStorage, where any script on the page could read it, and expires after 8 hours.
 
-The token is a fine-grained one with Contents and Pull requests set to Read and write on the taxonomy repository (or your fork of it), or a classic one with the `public_repo` scope.
-The editor keeps a token in the tab's sessionStorage, so a reload stays signed in and closing the tab signs out; any script on the page could read it there, so give the token no more access than this.
+Signing in needs a GitHub OAuth app and the function in `auth/`, which holds the app's secret, so only a deployed site has it (see [infra/README.md](infra/README.md)).
+`SITE=dev npm run build` builds the editor with the dev site's app; without `SITE`, as in development, no one can sign in.
 
 The taxonomy repository is where main opens from, and where pull requests are listed from and opened against.
 It is set at build time, and defaults to a fork for testing:

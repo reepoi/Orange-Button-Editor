@@ -1,9 +1,10 @@
-// GitHub: signing in with a pasted token, opening a branch, saving to a branch, opening,
+// GitHub: opening a branch, saving to a branch, opening,
 // reviewing and merging a pull request. GitHub is a fake answering in the page (page.route),
 // so no request leaves the machine; it records what the editor sent. The steps run in order on
 // one page, each building on the last.
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
+import { continueWithGitHub, fakeSignIn } from "./fake-sign-in.mjs";
 import yaml from "js-yaml";
 
 test.describe.configure({ mode: "serial" });
@@ -101,7 +102,7 @@ async function gitHub(route) {
     const [, , kind, rest] = git;
     if (method === "GET" && kind === "commits") return answer(route, 200, { sha: rest, tree: { sha: "base-tree" } });
     if (kind === "blobs") {
-      if (fake.readOnly) return answer(route, 403, { message: "Resource not accessible by personal access token" });
+      if (fake.refuse) return answer(route, 403, { message: "The organization has enabled OAuth App access restrictions" });
       const sha = `blob-${Object.keys(fake.blobs).length + 1}`;
       fake.blobs[sha] = body.content;
       return answer(route, 201, { sha });
@@ -161,6 +162,7 @@ test.beforeAll(async ({ browser, baseURL }) => {
   page = await browser.newPage({ baseURL });
   page.setDefaultTimeout(8000);
   page.on("pageerror", e => errors.push(e.message));
+  await fakeSignIn(page);
   await page.route("https://api.github.com/**", gitHub);
   await page.goto("/");
 });
@@ -188,16 +190,6 @@ test("main opens from the taxonomy repository, read from its JSON at the commit 
   await expect(page.locator("#workspace-tabs").getByRole("link", { name: "main" })).toHaveAttribute("aria-current", "page");
 });
 
-test("a token GitHub refuses is not kept", async () => {
-  await page.getByRole("button", { name: "Sign in to GitHub" }).click();
-  await expect(page.getByRole("dialog")).toContainText("for this browser tab only: it is gone when you close the tab or sign out.");
-  await page.locator("#github-token").fill("wrong-token");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await page.getByText("GitHub did not accept the token.", { exact: false }).waitFor();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
-});
-
 test("no Save before there are changes; Save asks to sign in first, then for a new branch and a message", async () => {
   await expect(page.getByRole("button", { name: "Save to GitHub…" })).toHaveCount(0);
   await page.locator("#schema-list").getByText("ACInput", { exact: true }).click();
@@ -208,8 +200,7 @@ test("no Save before there are changes; Save asks to sign in first, then for a n
   await page.getByRole("button", { name: "Done" }).click();
   await page.getByRole("button", { name: "Save to GitHub…" }).click();
   await page.getByRole("dialog").getByText("Sign in to GitHub", { exact: true }).waitFor();
-  await page.locator("#github-token").fill("good-token");
-  await page.locator("#github-token").press("Enter");
+  await continueWithGitHub(page);
   await page.locator("#signed-in-as").getByText("@tester").waitFor();
   await page.getByRole("dialog").getByText("Save to GitHub", { exact: true }).waitFor();
   await expect(page.locator("#save-branch")).toHaveValue(/^taxonomy-edits-\d{8}-\d{4}$/);
@@ -224,16 +215,14 @@ test("a branch that exists is refused", async () => {
   await page.getByText(`A branch named taken already exists in ${repo}. Choose another name.`).waitFor();
 });
 
-test("a token that can only read is told which permission it lacks", async () => {
-  fake.readOnly = true;
-  await page.locator("#save-branch").fill("read-only");
+test("a save GitHub does not allow says what it said, and who may have to approve the editor", async () => {
+  fake.refuse = true;
+  await page.locator("#save-branch").fill("refused");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByText(`The token is not allowed to do this (POST /repos/${repo}/git/blobs: Resource not accessible by personal access token).`, { exact: false }).waitFor();
-  await expect(dialog).toContainText(`To commit, a fine-grained token needs Contents set to Read and write on ${repo}.`);
-  await expect(dialog).toContainText(`Repository access is "Public repositories" can only read`);
-  await expect(dialog).toContainText("A classic token needs the public_repo scope.");
-  fake.readOnly = false;
+  await expect(dialog).toContainText(`GitHub did not allow this (POST /repos/${repo}/git/blobs: The organization has enabled OAuth App access restrictions).`);
+  await expect(dialog).toContainText("one of its owners may have to approve the editor first.");
+  fake.refuse = false;
 });
 
 test("Save commits the YAML on a new branch from the workspace's commit, opens no pull request, and the workspace becomes the branch", async () => {
@@ -478,8 +467,7 @@ test("a reload reopens the branch from its URL, still signed out after Sign out"
 
 test("a reload keeps the sign-in, and the token goes with GitHub calls", async () => {
   await page.getByRole("button", { name: "Sign in to GitHub" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.locator("#github-token").press("Enter");
+  await continueWithGitHub(page);
   await page.locator("#signed-in-as").getByText("@tester").waitFor();
   fake.sent = [];
   await page.reload();
@@ -495,8 +483,7 @@ test("a reload keeps the sign-in, and the token goes with GitHub calls", async (
 test("the start screen suggests owners, their forks and branches, and opens what is chosen", async () => {
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in to GitHub" }).click();
-  await page.locator("#github-token").fill("good-token");
-  await page.locator("#github-token").press("Enter");
+  await continueWithGitHub(page);
   await page.locator("#signed-in-as").getByText("@tester").waitFor();
   const options = id => page.locator(`#${id}-options [role=option]`);
   // owners: the taxonomy repository's, the person signed in, the owners of its forks
