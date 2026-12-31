@@ -54,16 +54,23 @@
 
 (defn ^:async save-new!
   "Saves the workspace on a new branch. Where that starts at main, what main brought is taken
-  into the workspace once the commit is made."
+  into the workspace once the commit is made, unless that would undo an edit made meanwhile."
   [w branch message]
   (let [start (js-await (github/new-branch-start (:github w)))
         replayed (when (:main start) (js-await (on-main w start)))
         exported (workspace/exported w (if replayed (:db replayed) (:conn w)))
-        brought (when replayed (replay/difference (:conn w) (:db replayed)))]
+        brought (when replayed (replay/difference (:conn w) (:db replayed)))
+        own (when replayed (workspace/exported w (:conn w)))]
     (some-> replayed :db .close)
     (let [r (js-await (github/commit-new! start branch (:text exported) message))]
       (when brought
-        (let [taken (replay/take-in! (:conn w) brought)]
+        (let [before (when (not= (:edits own) (:edits w))
+                       (:db (js-await (import/import-yaml (:text own)))))
+              ;; nothing waits from here on, so no edit comes between the check and the taking in
+              taken (try (if (and before (seq (:clashes (replay/plan (diff/diff before (:conn w)) (:edits brought)))))
+                           {:ok false}
+                           (replay/take-in! (:conn w) brought))
+                         (finally (some-> before .close)))]
           (workspace/taken-in! w)
           (when-not (:ok taken)
             ;; only an edit made while the save ran can be in its way
@@ -96,14 +103,15 @@
 
 (defn ^:async open-pull!
   "Opens a pull request from the workspace's branch, with its change log since the branch
-  left the taxonomy repository's default branch as the description. From then on the
-  workspace measures its changes from there."
+  left the taxonomy repository's default branch as the description: of what is saved, as edits
+  since are not in it. From then on the workspace measures its changes from there."
   [w title]
   (let [{:keys [repo branch]} (:branch w)
+        saved (js-await (workspace/conn-of (:saved w)))
         {:keys [text base]} (js-await (github/pull-base repo branch))
         base-db (js-await (source/import-base text))
         log (when base-db
-              (try (changelog/change-log (diff/diff base-db (:conn w)) (changes/kind-in [(:conn w) base-db]))
+              (try (changelog/change-log (diff/diff base-db saved) (changes/kind-in [saved base-db]))
                    (finally (.close base-db))))
         info (js-await (github/open-pull! {:repo repo :branch branch :base base :title title
                                            :body (pull-request-body log)}))]

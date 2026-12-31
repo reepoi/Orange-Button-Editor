@@ -2,7 +2,7 @@
 // and whether there is anything to save. GitHub is a fake, where every commit holds the bundled file.
 import test, { after, before, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { start } from "./app.mjs";
+import { start, taxonomy } from "./app.mjs";
 
 let app;
 let id = 0;
@@ -29,6 +29,7 @@ async function open(source) {
 
 beforeEach(async () => {
   app.meanwhile = null;
+  app.main = null;
   await send("Close");
 });
 
@@ -177,4 +178,39 @@ test("bringing in is refused when the other side holds another change than the o
   await ok(send("BringIn", { ...other, dropped: [], listed: now }), "Applied");
   assert.equal(await description("w", "Device"), "Not listed.");
   await ok(send("Close", { db: "other" }), "Closed");
+});
+
+// main holds what others merged since the bundled file was made
+const mergedSince = change => { app.main = change(taxonomy); };
+const acInput = /(\n    ACInput:\n(?:      .*\n)*?      description: ).*\n/;
+
+test("an edit made while a save runs is not lost to what main brought", async () => {
+  mergedSince(text => {
+    assert.match(text, acInput);
+    return text.replace(acInput, "$1Merged by others.\n");
+  });
+  await open({ kind: "bundled" });
+  await ok(describeIn("w", "Device", "Edited."), "Applied");
+  const wasEdited = editDuringSave(); // of ACInput too
+  const saved = await saveNew();
+  wasEdited();
+  assert.equal(await description("w", "ACInput"), "Edited while saving.");
+  assert.equal(saved.tag, "Failed");
+  assert.match(saved.error, /The save itself was made/);
+});
+
+test("a pull request's description holds only what is in it", async () => {
+  await open({ kind: "github", owner: "bob", repo: "Taxonomy", ref: "units" });
+  await ok(describe("In the pull request."), "Applied");
+  await ok(saveOnto(), "Saved");
+  let body = null;
+  app.meanwhile = async (method, path, sent) => {
+    if (path.includes("/compare/")) await ok(describeIn("w", "Device", "Made meanwhile."), "Applied");
+    if (method === "POST" && path.endsWith("/pulls")) ({ body } = JSON.parse(sent));
+  };
+  await ok(send("OpenPull", { title: "t" }), "Pull");
+  assert.match(body, /ACInput/);
+  assert.doesNotMatch(body, /Device/);
+  app.meanwhile = null;
+  assert.equal((await ok(send("Changes"), "Changes")).unsaved, 1);
 });

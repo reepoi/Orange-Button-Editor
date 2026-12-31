@@ -46,14 +46,16 @@ function signIn() {
 }
 
 export async function start() {
-  // meanwhile(method, path) runs before GitHub answers, for what happens while a request waits
-  const app = { delivered: [], meanwhile: null };
+  // main is the taxonomy on main when it is not the bundled one;
+  // meanwhile(method, path, body) runs before GitHub answers, for what happens while a request waits
+  const app = { delivered: [], main: null, meanwhile: null };
   globalThis.fetch = async (input, options) => {
     const url = new URL(input, "http://app");
-    if (url.host === "api.github.com") await app.meanwhile?.(options.method, url.pathname);
+    if (url.host === "api.github.com") await app.meanwhile?.(options.method, url.pathname, options.body);
     const body = url.pathname.startsWith("/auth/") ? { token: "t", expiresIn: 28800 }
       : url.host !== "api.github.com" ? taxonomy
       : url.pathname.endsWith("/pulls") ? (options.method === "POST" ? pull : [pull])
+      : app.main && url.pathname.includes("/contents/") && url.searchParams.get("ref") === "main-sha" ? app.main
       : gitHub(url);
     assert.notEqual(body, null, `the fake has no ${url}`);
     return new Response(typeof body === "string" ? body : JSON.stringify(body), { status: 200 });
