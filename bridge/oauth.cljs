@@ -97,9 +97,9 @@
 
 (defn random [] (base64url (js/crypto.getRandomValues (js/Uint8Array. 32))))
 
-(defn ^:async sign-in!
-  "Opens GitHub's sign-in in a popup, and gives the function's answer once the popup is back
-  with a code. The popup opens at once, as a browser allows one only in answer to a click.
+(defn ^:async ask-code!
+  "Opens GitHub's sign-in in a popup, and gives what post trades for a token once the popup
+  is back with a code: {:code :verifier}. The popup opens at once, as a browser allows one only in answer to a click.
   GitHub's pages cut a popup off from the tab that opened it, so that it was closed cannot be
   seen from here: this then waits for good, and the person asks again."
   []
@@ -120,7 +120,7 @@
                      :code_challenge_method "S256"})))
     (let [m (js-await back)]
       (cond
-        (.-code m) (js-await (post "/auth/token" #js {:code (.-code m) :verifier verifier}))
+        (.-code m) #js {:code (.-code m) :verifier verifier}
         (= "access_denied" (.-error m)) (throw (js/Error. "The sign-in was cancelled on GitHub."))
         :else (throw (js/Error. (str "GitHub refused the sign-in (" (.-error m) ").")))))))
 

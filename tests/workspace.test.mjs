@@ -214,3 +214,17 @@ test("a pull request's description holds only what is in it", async () => {
   app.meanwhile = null;
   assert.equal((await ok(send("Changes"), "Changes")).unsaved, 1);
 });
+
+test("an edit that is refused, or an undo of nothing, leaves what is unsaved as it was counted", async () => {
+  await open({ kind: "bundled" });
+  const refused = () => ok(send("Apply", { edit: { tag: "RenameSchema", id: "ACInput", name: "Device" } }), "Failed");
+  await ok(describe("Edited."), "Applied");
+  await ok(saveNew(), "Saved");
+  await refused();
+  assert.equal(unsaved(), false);
+  await ok(send("Undo"), "Applied");
+  assert.equal((await ok(send("Changes"), "Changes")).unsaved, 1);
+  await refused();
+  await ok(send("Undo"), "Nothing");
+  assert.equal(unsaved(), true);
+});

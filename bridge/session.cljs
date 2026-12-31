@@ -118,8 +118,14 @@
 (defn ^:async sign-in!
   "Signs in with GitHub, for every tab. The user."
   []
-  (happened! {:type "signed-in" :session (js-await (issued (js-await (oauth/sign-in!)) nil (oauth/random)))})
-  (user))
+  (let [code (js-await (oauth/ask-code!))]
+    ;; the cookie is of whichever answer comes last, so a renewal or a signing out under way,
+    ;; which may be of another account, ends first
+    (js-await (oauth/alone
+               ^:async (fn []
+                 (let [got (js-await (oauth/post "/auth/token" code))]
+                   (happened! {:type "signed-in" :session (js-await (issued got nil (oauth/random)))})))))
+    (user)))
 
 (defn ^:async sign-out!
   "Forgets the token in every tab, and the cookie"

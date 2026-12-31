@@ -15,7 +15,7 @@ test.beforeEach(({ context }) => { context.on("weberror", e => errors.push(e.err
 test.afterEach(() => expect(errors.splice(0)).toEqual([]));
 
 test.beforeEach(async ({ context }) => {
-  gh = { n: 0, login: "tester", cookie: false, expiresIn: 28800, authorize: null, auth: [], deny: false };
+  gh = { n: 0, owners: {}, login: "tester", cookie: false, expiresIn: 28800, authorize: null, auth: [], deny: false };
   await context.route("https://github.com/login/oauth/authorize?*", route => {
     gh.authorize = new URL(route.request().url()).searchParams;
     const back = new URL(gh.authorize.get("redirect_uri"));
@@ -34,8 +34,9 @@ test.beforeEach(async ({ context }) => {
       expect(body.code).toBe("the-code");
       expect(crypto.createHash("sha256").update(body.verifier).digest("base64url")).toBe(gh.authorize.get("code_challenge"));
     } else if (!gh.cookie) return json(route, 401, { error: "signed_out", message: "The GitHub sign-in has ended. Sign in again." });
-    gh.n++;
-    gh.cookie = true;
+    // the cookie is of the account that signed in, which a renewal keeps
+    if (path === "/auth/token") gh.cookie = gh.login;
+    gh.owners[`token-${++gh.n}`] = gh.cookie;
     return json(route, 200, { token: token(), expiresIn: gh.expiresIn });
   });
   await context.route("https://api.github.com/**", route => {
@@ -44,7 +45,7 @@ test.beforeEach(async ({ context }) => {
     const sent = req.headers().authorization;
     if (sent && sent !== `Bearer ${token()}`) return json(route, 401, { message: "Bad credentials" });
     const path = new URL(req.url()).pathname;
-    if (path === "/user") return json(route, 200, { login: gh.login, name: "Test Er" });
+    if (path === "/user") return json(route, 200, { login: gh.owners[sent?.replace("Bearer ", "")], name: "Test Er" });
     return json(route, 200, []);
   });
 });
@@ -240,6 +241,31 @@ test("a tab away from the editor while another changes accounts comes back as th
   expect(await other.evaluate(() => JSON.parse(sessionStorage.getItem("ob-editor.session")).token)).toBe(token());
   // from the tab that is signed in, with no renewal
   expect(gh.auth).toEqual(["/auth/token", "/auth/signout", "/auth/token"]);
+});
+
+test("signing in as someone else while a renewal is under way keeps the new account", async ({ page, context }) => {
+  await open(page);
+  await signIn(page);
+  let go;
+  const held = new Promise(resolve => { go = resolve; });
+  // GitHub has renewed the first account's sign-in, and its answer, with the cookie, is on its way
+  await context.route(/\/auth\/refresh$/, async route => { const was = gh.cookie; await held; gh.cookie = was; await route.fallback(); });
+  gh.n++; // ended early
+  const renewal = page.waitForRequest(/\/auth\/refresh$/);
+  await page.goto("/");
+  await renewal;
+  await page.getByRole("button", { name: "Sign out" }).click();
+  gh.login = "second";
+  await out(page).click();
+  const popup = page.waitForEvent("popup");
+  await page.getByRole("button", { name: "Continue with GitHub" }).click();
+  await popup;
+  await page.waitForTimeout(500);
+  go();
+  await expect.poll(() => gh.auth.length).toBe(4);
+  await expect(who(page)).toHaveText("@second");
+  await page.waitForTimeout(300);
+  expect(gh.cookie).toBe("second");
 });
 
 test("a sign-in that has ended signs out every tab", async ({ page, context }) => {

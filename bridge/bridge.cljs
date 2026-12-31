@@ -33,9 +33,10 @@
     :else (.replace message #"^SQLITE_\w+: sqlite3 result code \d+: " "")))
 
 (defn- edit-result
-  "The answer to an edit, undo or redo"
+  "The answer to an edit, undo or redo. One that was refused, or had nothing to do, changed
+  nothing."
   [w result]
-  (workspace/edited! w)
+  (when (:ok result) (workspace/edited! w))
   (cond (nil? result) {:tag "Nothing"}
         (:ok result) (assoc (state w) :tag "Applied" :warnings (:warnings result))
         :else {:tag "Failed" :error (friendly (:error result)) :problems (:problems result)}))
