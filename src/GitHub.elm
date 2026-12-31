@@ -16,6 +16,7 @@ import Dict
 import Model exposing (..)
 import Route exposing (Source(..))
 import Set
+import Url
 
 
 taxonomyOwnerAndName : GitHubInfo -> ( String, String )
@@ -159,7 +160,8 @@ uniqueBy key xs =
 
 
 {-| What a link to GitHub names, as people share branches and pull requests:
-https://github.com/{owner}/{repo}, with /tree/{ref} or not, or /pull/{n} -}
+https://github.com/{owner}/{repo}, with /tree/{ref} or not, or /pull/{n}. What follows a ? or #
+is about the page, and a name's own are written %3F and %23. -}
 type GitHubLink
     = RepoLink String String (Maybe String)
     | PullLink String String Int
@@ -173,9 +175,14 @@ gitHubLink text =
                 |> dropPrefix "https://"
                 |> dropPrefix "http://"
                 |> dropPrefix "www."
+                |> upTo "?"
+                |> upTo "#"
+
+        decoded part =
+            Url.percentDecode part |> Maybe.withDefault part
     in
     if String.startsWith "github.com/" bare then
-        case List.filter ((/=) "") (String.split "/" (String.dropLeft (String.length "github.com/") bare)) of
+        case String.dropLeft (String.length "github.com/") bare |> String.split "/" |> List.filter ((/=) "") |> List.map decoded of
             owner :: repo :: rest ->
                 let
                     name =
@@ -205,6 +212,11 @@ gitHubLink text =
 
     else
         Nothing
+
+
+upTo : String -> String -> String
+upTo mark s =
+    String.split mark s |> List.head |> Maybe.withDefault s
 
 
 dropPrefix : String -> String -> String
