@@ -7,10 +7,11 @@
     "core": "cd core && squint compile && node out/embed_sql.mjs",
     "dev": "npm run core && squint compile && vite",
     "build": "npm run core && squint compile && vite build",
+    "build:auth": "squint compile && vite build --config auth/vite.config.mjs",
     "preview": "vite preview",
     "test": "node scripts/check_scales.mjs && npm run test:core && squint compile && node --test 'tests/*.test.mjs' && node out/elm_fixtures.mjs && elm-test --compiler node_modules/.bin/elm",
     "test:core": "npm run core && cd core && node --test --test-concurrency=1 'out/taxonomy/*_test.mjs'",
-    "test:e2e": "npm run build && playwright test",
+    "test:e2e": "VITE_GITHUB_CLIENT_ID=${VITE_GITHUB_CLIENT_ID:-test-app} npm run build && playwright test",
     "roundtrip": "npm run core && node core/out/roundtrip.mjs"
   },
   "dependencies": {

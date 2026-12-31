@@ -92,6 +92,9 @@ type alias SavedState =
 {-| Who is signed in, and what GitHub said about the taxonomy repository, each asked for once -}
 type alias GitHubInfo =
     { taxonomyRepo : String
+
+    -- whether this build can sign in with GitHub, or only with a pasted token
+    , signIn : Bool
     , user : Maybe { login : String, name : String }
     , forks : Maybe (List Fork)
     , refs : Dict String { branches : List String, tags : List String }
@@ -175,6 +178,7 @@ type Purpose
       -- what to say once it is done
     | PDeliver String
     | PSignIn
+    | PGitHubSignIn
     | PSignOut
     | PForks
     | PRefs String
@@ -859,6 +863,7 @@ type DialogMsg
     = OpenSignIn
     | SetToken String
     | SignIn
+    | SignInWithGitHub
     | OpenSave
     | SaveFormAt Time.Posix
     | SetSaveOnto Bool

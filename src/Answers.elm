@@ -1,4 +1,4 @@
-module Answers exposing (changeLogMarkdown, respond, searchLabel, setUser)
+module Answers exposing (changeLogMarkdown, respond, searchLabel, setUser, userChanged)
 
 {-| What each answer from the bridge does.
 -}
@@ -210,6 +210,9 @@ failed purpose err model =
         PPulls ->
             { model | gitHub = { gitHub | pulls = Just (Err err) } }
 
+        PGitHubSignIn ->
+            failed PSignIn err model
+
         PSignIn ->
             case Maybe.map .body model.dialog of
                 Just (SignInDialog _) ->
@@ -400,6 +403,9 @@ answered purpose value model =
         PSignIn ->
             reading Answer.user (\user -> signedInAs user model)
 
+        PGitHubSignIn ->
+            reading Answer.user (\user -> signedInAs user model)
+
         PDeliver done ->
             ( { model | status = Just done }, Cmd.none )
 
@@ -438,6 +444,17 @@ signedInAs user model =
                     Nothing ->
                         ( m, Cmd.none )
             )
+
+
+{-| Who is signed in changed, other than by a request of this tab's -}
+userChanged : Maybe { login : String, name : String } -> Model -> ( Model, Cmd Msg )
+userChanged user model =
+    case user of
+        Just u ->
+            signedInAs u model
+
+        Nothing ->
+            ( setUser Nothing model, Cmd.none )
 
 
 setUser : Maybe { login : String, name : String } -> Model -> Model

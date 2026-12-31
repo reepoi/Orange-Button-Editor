@@ -116,6 +116,7 @@ module "dev" {
   oidc_provider_arn = one(concat(aws_iam_openid_connect_provider.github[*].arn, data.aws_iam_openid_connect_provider.github[*].arn))
   state_bucket_arn  = aws_s3_bucket.state.arn
   state_key         = "ob-editor/dev.tfstate"
+  secret_parameter  = "/ob-editor/dev/github-client-secret"
 }
 
 output "certificate_record" {

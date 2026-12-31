@@ -29,19 +29,37 @@ function gitHub(url) {
   return null;
 }
 
+// Signing in with GitHub: the popup comes straight back with a code
+function signIn() {
+  const channels = new Set();
+  globalThis.BroadcastChannel = class extends EventTarget {
+    constructor() { super(); channels.add(this); }
+    postMessage(data) { for (const c of channels) if (c !== this) queueMicrotask(() => c.dispatchEvent(new MessageEvent("message", { data }))); }
+  };
+  const popup = {
+    set location(url) {
+      new BroadcastChannel().postMessage({ type: "callback", code: "code", state: new URL(url).searchParams.get("state") });
+    },
+  };
+  globalThis.window = { open: () => popup };
+  globalThis.location = new URL("http://app/");
+}
+
 export async function start() {
   // meanwhile(method, path) runs before GitHub answers, for what happens while a request waits
   const app = { delivered: [], meanwhile: null };
   globalThis.fetch = async (input, options) => {
     const url = new URL(input, "http://app");
     if (url.host === "api.github.com") await app.meanwhile?.(options.method, url.pathname);
-    const body = url.host !== "api.github.com" ? taxonomy
+    const body = url.pathname.startsWith("/auth/") ? { token: "t", expiresIn: 28800 }
+      : url.host !== "api.github.com" ? taxonomy
       : url.pathname.endsWith("/pulls") ? (options.method === "POST" ? pull : [pull])
       : gitHub(url);
     assert.notEqual(body, null, `the fake has no ${url}`);
     return new Response(typeof body === "string" ? body : JSON.stringify(body), { status: 200 });
   };
-  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async text => app.delivered.push(text) } }, configurable: true });
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async text => app.delivered.push(text) }, locks: { request: async (_, f) => f() } }, configurable: true });
+  signIn();
   globalThis.document = { createElement: () => ({ click() { app.delivered.push(this.download); } }) };
   URL.createObjectURL = () => "blob:x";
   URL.revokeObjectURL = () => {};

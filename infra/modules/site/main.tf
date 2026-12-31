@@ -6,6 +6,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.75"
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.7"
+    }
   }
 }
 
@@ -125,6 +129,33 @@ resource "aws_cloudfront_distribution" "site" {
     origin_id                = "site"
     domain_name              = aws_s3_bucket.site.bucket_regional_domain_name
     origin_access_control_id = aws_cloudfront_origin_access_control.site.id
+  }
+
+  origin {
+    origin_id                = "auth"
+    domain_name              = split("/", aws_lambda_function_url.auth.function_url)[2]
+    origin_access_control_id = aws_cloudfront_origin_access_control.auth.id
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
+  # /auth/callback, where GitHub sends the popup back to, is a page of the app's, not one of these
+  dynamic "ordered_cache_behavior" {
+    for_each = ["/auth/token", "/auth/refresh", "/auth/signout"]
+    content {
+      path_pattern               = ordered_cache_behavior.value
+      target_origin_id           = "auth"
+      allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+      cached_methods             = ["GET", "HEAD"]
+      viewer_protocol_policy     = "https-only"
+      cache_policy_id            = data.aws_cloudfront_cache_policy.disabled.id
+      origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_but_host.id
+      response_headers_policy_id = aws_cloudfront_response_headers_policy.site.id
+    }
   }
 
   # Hashed files. A missing one stays an error.

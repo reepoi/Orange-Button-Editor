@@ -127,17 +127,45 @@ sendFooter progress { waiting, msg, label } =
 
 signInBody : GitHubInfo -> Progress -> String -> List (Element DialogMsg)
 signInBody gitHub progress token =
-    [ el [ Font.size 16, Font.semiBold ] (text "Sign in to GitHub")
-    , paragraph []
-        [ text "Paste a personal access token. The editor keeps it for this browser tab only: it is gone when you close the tab or sign out." ]
-    , paragraph [ Font.color grey, Font.size 12 ]
-        [ text ("A fine-grained token needs access to " ++ gitHub.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
-        , newTabLink [ Font.color linkBlue ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
-        ]
-    , Input.currentPassword [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), htmlAttribute (Html.Attributes.id "github-token"), onKey "Enter" SignIn ]
-        { onChange = SetToken, text = token, placeholder = Just (Input.placeholder [] (text "github_pat_…")), label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Token"), show = False }
-    ]
-        ++ sendFooter progress { waiting = "Checking…", msg = SignIn, label = "Sign in" }
+    let
+        small =
+            paragraph [ Font.color grey, Font.size 12 ]
+    in
+    el [ Font.size 16, Font.semiBold ] (text "Sign in to GitHub")
+        :: (if gitHub.signIn then
+                [ paragraph [] [ text "GitHub asks you, in a window of its own, to let the editor save branches and open pull requests for you." ]
+                , row [ spacing 12 ]
+                    [ primaryButton SignInWithGitHub "Continue with GitHub"
+                    , if progress == Sending && String.trim token == "" then
+                        el [ Font.color grey ] (text "Waiting for GitHub…")
+
+                      else
+                        none
+                    ]
+                , small [ text "This gives it access to all your public repositories, not only the taxonomy's. You stay signed in, in every tab, until you sign out or close the browser." ]
+                , el [ Border.widthEach { top = 1, right = 0, bottom = 0, left = 0 }, Border.color line, paddingEach { top = 12, right = 0, bottom = 0, left = 0 }, width fill ]
+                    (text "Or paste a personal access token.")
+                , small [ text "The editor keeps it for this browser tab only: it is gone when you close the tab or sign out." ]
+                ]
+
+            else
+                [ paragraph []
+                    [ text "Paste a personal access token. The editor keeps it for this browser tab only: it is gone when you close the tab or sign out." ]
+                ]
+           )
+        ++ [ small
+                [ text ("A fine-grained token needs access to " ++ gitHub.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
+                , newTabLink [ Font.color linkBlue ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
+                ]
+           , Input.currentPassword [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus (not gitHub.signIn)), htmlAttribute (Html.Attributes.id "github-token"), onKey "Enter" SignIn ]
+                { onChange = SetToken, text = token, placeholder = Just (Input.placeholder [] (text "github_pat_…")), label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Token"), show = False }
+           ]
+        ++ (if progress == Sending && String.trim token == "" then
+                [ row [ alignRight ] [ closeButton progress ] ]
+
+            else
+                sendFooter progress { waiting = "Checking…", msg = SignIn, label = "Sign in" }
+           )
 
 
 dialogBody : GitHubInfo -> Maybe Tab -> Progress -> TabDialog -> List (Element DialogMsg)

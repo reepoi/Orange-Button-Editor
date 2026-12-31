@@ -19,6 +19,7 @@ import Test exposing (Test, describe, test)
 expected : List ( String, Request )
 expected =
     [ ( "sign in", SignIn "good-token" )
+    , ( "sign in with GitHub", SignInWithGitHub )
     , ( "list the forks", Forks )
     , ( "list a repository's branches and tags", Refs { owner = "bob", repo = "Taxonomy" } )
     , ( "list the open pull requests", Pulls )

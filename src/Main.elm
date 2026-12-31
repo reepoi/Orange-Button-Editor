@@ -8,7 +8,7 @@ from the bridge does.
 -}
 
 import Answer
-import Answers exposing (changeLogMarkdown, respond, searchLabel, setUser)
+import Answers exposing (changeLogMarkdown, respond, searchLabel, setUser, userChanged)
 import Browser
 import Browser.Dom as Dom
 import Browser.Navigation as Nav
@@ -63,6 +63,7 @@ init flags url key =
         , dialog = Nothing
         , gitHub =
             { taxonomyRepo = taxonomyRepo
+            , signIn = D.decodeValue (D.field "gitHubSignIn" D.bool) flags |> Result.withDefault False
 
             -- kept by the bridge across a reload
             , user =
@@ -94,6 +95,15 @@ update msg model =
 
         FromBridge value ->
             case Answer.read (D.map2 Tuple.pair (D.field "id" D.int) (D.field "tag" D.string)) value of
+                -- another tab signed in or out, or the sign-in ended
+                Ok ( 0, _ ) ->
+                    case Answer.read (D.field "user" (D.nullable Answer.user)) value of
+                        Ok user ->
+                            userChanged user model
+
+                        Err why ->
+                            ( { model | error = Just why }, Cmd.none )
+
                 Ok ( id, tag ) ->
                     case Dict.get id model.pending of
                         Just purpose ->

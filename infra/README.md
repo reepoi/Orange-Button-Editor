@@ -2,6 +2,7 @@
 
 Pushes to `elm-rewrite` in `reepoi/Orange-Button-Editor` deploy to https://obeditordev.oballiance.org, once the tests pass (`.github/workflows/dev.yaml`).
 The site is static files in a private S3 bucket behind CloudFront.
+Signing in with GitHub also needs one Lambda function, `auth/`, which CloudFront calls for `/auth/token`, `/auth/refresh` and `/auth/signout`.
 
 | Folder | What it makes | Who applies it |
 | --- | --- | --- |
@@ -33,21 +34,32 @@ This is done once, with Terraform 1.17 and administrator access to the OB Allian
    When `terraform plan` then says "No changes", delete the local `terraform.tfstate` and `terraform.tfstate.backup`.
 4. At Wix, add the CNAME record that `terraform output certificate_record` shows, and leave it there, because the certificate renews through it.
    Wix may add `.oballiance.org` to the name itself; if so, leave that part out.
-   Until it is there, `use_hostname = false` in `infra/dev/main.tf` serves the site at CloudFront's own address only, and steps 6 to 8 work without it.
+   Until it is there, `use_hostname = false` in `infra/dev/main.tf` serves the site at CloudFront's own address only, and steps 6 to 9 work without it.
 5. Wait until the certificate is issued, then remove the `use_hostname` line:
 
    ```bash
    aws acm list-certificates --region us-east-1 --certificate-statuses ISSUED
    ```
 
-6. On GitHub, make an environment named `dev` (Settings, Environments), and under Deployment branches allow only `elm-rewrite`.
+6. On GitHub, register an OAuth app for this site only, with `https://<the site's address>/auth/callback` as a redirect URI for each address it has, wildcard matching off, and "Expire user access tokens" on.
+   Put its client ID in `infra/dev/main.tf` and in `.github/workflows/dev.yaml`.
+   Generate a client secret and store it, typing it at the prompt so that it is not in your shell's history:
+
+   ```bash
+   read -rs SECRET
+   aws ssm put-parameter --region us-east-1 --type SecureString --name /ob-editor/dev/github-client-secret --value "$SECRET"
+   unset SECRET
+   ```
+
+   To replace it later, add `--overwrite`, and then change something in the function's settings in `modules/site/auth.tf`, its `description` for example, as a running function keeps the secret it has read.
+7. On GitHub, make an environment named `dev` (Settings, Environments), and under Deployment branches allow only `elm-rewrite`.
    To approve each deploy, add yourself there as a required reviewer.
-7. On GitHub (Settings, Secrets and variables, Actions), set a repository secret `AWS_ACCOUNT_ID` to the account's number, and a repository variable `DEPLOY_DEV` to `true`.
+8. On GitHub (Settings, Secrets and variables, Actions), set a repository secret `AWS_ACCOUNT_ID` to the account's number, and a repository variable `DEPLOY_DEV` to `true`.
    The workflow makes the roles' and the state bucket's names from the number, which GitHub hides in the public logs because it is a secret.
    Until `DEPLOY_DEV` is `true`, the workflow only runs the tests.
-8. Push to `elm-rewrite`, or run the last workflow again.
+9. Push to `elm-rewrite`, or run the last workflow again.
    The deploy's summary shows the CloudFront address.
-9. At Wix, add a CNAME record from `obeditordev` to that address.
+10. At Wix, add a CNAME record from `obeditordev` to that address.
 
 ## Changing the infrastructure
 
@@ -58,6 +70,7 @@ The merge applies it.
 To plan locally with your own AWS sign-in:
 
 ```bash
+npm run build:auth
 cd infra/dev
 terraform init -backend-config="bucket=oballiance-terraform-state-<account number>"
 terraform plan -lock=false

@@ -1,5 +1,5 @@
-# What an environment needs before GitHub Actions can deploy it: its certificate, and the two
-# roles the workflow signs in as, one to plan and one to apply.
+# What an environment needs before GitHub Actions can deploy it: its certificate, the two roles
+# the workflow signs in as, one to plan and one to apply, and the sign-in function's role.
 
 terraform {
   required_providers {
@@ -51,6 +51,11 @@ variable "state_key" {
   type = string
 }
 
+variable "secret_parameter" {
+  description = "Name of the SSM parameter, made by hand, that holds the GitHub OAuth app's secret"
+  type        = string
+}
+
 data "aws_caller_identity" "current" {}
 
 locals {
@@ -58,6 +63,7 @@ locals {
   account     = data.aws_caller_identity.current.account_id
   site_bucket = "arn:aws:s3:::${var.name}-${local.account}"
   function    = "arn:aws:cloudfront::${local.account}:function/${var.name}-*"
+  auth        = "arn:aws:lambda:us-east-1:${local.account}:function:${var.name}-auth"
 }
 
 resource "aws_acm_certificate" "site" {
@@ -130,6 +136,11 @@ data "aws_iam_policy_document" "read" {
     ]
     resources = ["*"]
   }
+  statement {
+    sid       = "ReadSignInFunction"
+    actions   = ["lambda:Get*", "lambda:List*"]
+    resources = [local.auth, "${local.auth}:*"]
+  }
 }
 
 resource "aws_iam_role" "plan" {
@@ -141,6 +152,47 @@ resource "aws_iam_role_policy" "plan" {
   name   = "read"
   role   = aws_iam_role.plan.id
   policy = data.aws_iam_policy_document.read.json
+}
+
+# The sign-in function (infra/modules/site/auth.tf): it can read its secret and write its log,
+# nothing else. The deploy role cannot change this role, only give it to that function.
+data "aws_iam_policy_document" "auth_trust" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["lambda.amazonaws.com"]
+    }
+  }
+}
+
+data "aws_iam_policy_document" "auth" {
+  statement {
+    sid       = "ReadSecret"
+    actions   = ["ssm:GetParameter"]
+    resources = ["arn:aws:ssm:us-east-1:${local.account}:parameter${var.secret_parameter}"]
+  }
+  statement {
+    sid       = "WriteLog"
+    actions   = ["logs:CreateLogStream", "logs:PutLogEvents"]
+    resources = ["${aws_cloudwatch_log_group.auth.arn}:*"]
+  }
+}
+
+resource "aws_iam_role" "auth" {
+  name               = "${var.name}-auth"
+  assume_role_policy = data.aws_iam_policy_document.auth_trust.json
+}
+
+resource "aws_iam_role_policy" "auth" {
+  name   = "sign-in"
+  role   = aws_iam_role.auth.id
+  policy = data.aws_iam_policy_document.auth.json
+}
+
+resource "aws_cloudwatch_log_group" "auth" {
+  name              = "/aws/lambda/${var.name}-auth"
+  retention_in_days = 30
 }
 
 # Deploying: only from the one branch. AWS checks the branch itself, so this holds even if the
@@ -246,6 +298,21 @@ data "aws_iam_policy_document" "deploy" {
       "cloudfront:UntagResource",
     ]
     resources = [local.function]
+  }
+  statement {
+    sid       = "SignInFunction"
+    actions   = ["lambda:*"]
+    resources = [local.auth, "${local.auth}:*"]
+  }
+  statement {
+    sid       = "SignInFunctionRole"
+    actions   = ["iam:PassRole"]
+    resources = [aws_iam_role.auth.arn]
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values   = ["lambda.amazonaws.com"]
+    }
   }
   # These take no tags and get random ids, so AWS cannot tell one environment's from another's.
   # Before production shares this account, list the two ids here in place of *.

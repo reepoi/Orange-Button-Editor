@@ -1,8 +1,10 @@
 (ns github
   "GitHub, through its REST API, which accepts requests from any origin (design doc, GitHub
-  integration). The token is a pasted personal access token for now; sign-in through the
-  token-exchange function comes later. It is kept here and in the tab's sessionStorage, so a
-  reload stays signed in and closing the tab signs out. It never reaches Elm.")
+  integration). The token comes from signing in with GitHub (oauth.cljs) or is a pasted personal
+  access token. It is kept here and in the tab's sessionStorage, so a reload stays signed in. A
+  pasted one stays in its tab; the other is shared with the browser's other tabs, and renewed
+  before it expires. It never reaches Elm."
+  (:require [oauth :as oauth]))
 
 (def taxonomy-repo
   "owner/name of the taxonomy repository: where main is opened from, pull requests are listed
@@ -22,6 +24,7 @@
   "ob-editor.github")
 
 (def ^:private session
+  ;; .-oauth is whether it is a shared sign-in, .-expiresAt when its token ends, in ms or nil
   (or (try (when-let [s (js/sessionStorage.getItem stored)]
              (let [s (js/JSON.parse s)] (when (.-token s) s)))
            (catch :default _ nil))
@@ -69,8 +72,13 @@
   [status body method path]
   (let [said (or (some-> body .-message) "")]
     (cond
-      (= 401 status) "GitHub did not accept the token. It may be mistyped, expired or revoked."
+      (= 401 status) (if (.-oauth session)
+                       "GitHub no longer accepts this sign-in. Sign out, then sign in again."
+                       "GitHub did not accept the token. It may be mistyped, expired or revoked.")
       (and (= 403 status) (.includes said "rate limit")) (str "GitHub's rate limit was reached. " said)
+      (and (= 403 status) (.-oauth session))
+      (str "GitHub did not allow this (" method " " path ": " said "). If the repository belongs to an"
+           " organization, one of its owners may have to approve the editor first.")
       (= 403 status) (str "The token is not allowed to do this (" method " " path ": " said "). "
                           (needed-permission method path))
       (= 404 status) (str "GitHub has nothing at " path ", or the token cannot see it.")
@@ -82,6 +90,28 @@
                             ""))
       :else (str "GitHub answered " status ": " said))))
 
+(declare renew!)
+
+(defn- expiring? []
+  (and (.-oauth session) (.-expiresAt session) (< (- (.-expiresAt session) (js/Date.now)) 300000)))
+
+(defn- ^:async send!
+  "GitHub's response to one call. A shared sign-in is renewed when its token is about to expire,
+  or when GitHub refuses it, as another tab's renewal may have cancelled it; then the call is
+  made once more."
+  [url options]
+  (let [call (fn []
+               (let [headers (js/Object.assign #js {} (.-headers options))]
+                 (when-let [t (.-token session)] (aset headers "Authorization" (str "Bearer " t)))
+                 (js/fetch url (js/Object.assign #js {} options #js {:headers headers}))))]
+    (when (expiring?) (js-await (renew! (.-token session))))
+    (let [used (.-token session)
+          res (js-await (call))]
+      (if (and (= 401 (.-status res)) used (.-oauth session))
+        (do (when (= used (.-token session)) (js-await (renew! used)))
+            (js-await (call)))
+        res))))
+
 (defn ^:async request
   "One API call. accept defaults to JSON; the raw media type gives a file's text. A failure
   throws, with :status on the error."
@@ -90,11 +120,10 @@
   ([method path body accept]
    (let [headers #js {"Accept" (or accept "application/vnd.github+json")
                       "X-GitHub-Api-Version" "2022-11-28"}
-         _ (when-let [t (.-token session)] (aset headers "Authorization" (str "Bearer " t)))
          _ (when body (aset headers "Content-Type" "application/json"))
-         res (js-await (js/fetch (str "https://api.github.com" path)
-                                 #js {:method method :headers headers
-                                      :body (when body (js/JSON.stringify body))}))
+         res (js-await (send! (str "https://api.github.com" path)
+                               #js {:method method :headers headers
+                                    :body (when body (js/JSON.stringify body))}))
          text (js-await (.text res))]
      (if (.-ok res)
        (if (and accept (not (.includes accept "json"))) text (when (seq text) (js/JSON.parse text)))
@@ -103,16 +132,105 @@
          (aset e "status" (.-status res))
          (throw e))))))
 
-(defn sign-out! []
-  (aset session "token" nil)
-  (aset session "login" nil)
-  (aset session "name" nil)
+(defn- set-session! [fields]
+  (doseq [k ["token" "login" "name" "oauth" "expiresAt"]] (aset session k (or (aget fields k) nil)))
   (keep!))
+
+(def ^:private changed
+  "Told who is signed in, or nil, when that changes other than in answer to Elm"
+  (atom (fn [_] nil)))
+
+(defn- shared [] #js {:type "token" :token (.-token session) :expiresAt (.-expiresAt session)
+                      :login (.-login session) :name (.-name session)})
+
+(defn- take-shared!
+  "Takes up the sign-in another tab sent"
+  [m]
+  (let [before (.-login session)]
+    (set-session! #js {:token (.-token m) :login (.-login m) :name (.-name m) :oauth true :expiresAt (.-expiresAt m)})
+    (when (not= before (.-login m)) (@changed (user)))))
+
+(defn- ^:async take-new!
+  "Takes up a token from the function in auth/, once GitHub has said whose it is, and shares it"
+  [got]
+  (let [token (.-token got)
+        res (js-await (js/fetch "https://api.github.com/user"
+                                #js {:headers #js {"Accept" "application/vnd.github+json" "Authorization" (str "Bearer " token)}}))
+        who (when (.-ok res) (js-await (.json res)))
+        ;; a renewed token is kept whatever GitHub says of it, as the one before no longer works
+        login (or (some-> who .-login) (.-login session)
+                  (throw (js/Error. "GitHub did not say who signed in. Try again in a minute.")))]
+    (set-session! #js {:token token :login login :name (or (some-> who .-name) (.-name session) "") :oauth true
+                       :expiresAt (when (.-expiresIn got) (+ (js/Date.now) (* 1000 (.-expiresIn got))))})
+    (oauth/set-flag! true)
+    (oauth/tell! (shared))))
+
+(defn- end! []
+  (set-session! #js {}))
+
+(defn- renew!
+  "A newer token than stale for the shared sign-in: another tab's, else a new one"
+  [stale]
+  (oauth/alone
+   ^:async (fn []
+     ;; it may have come, or the sign-in ended, while this waited for its turn
+     (when (= stale (.-token session))
+       (if-let [theirs (when (oauth/flagged?) (js-await (oauth/ask-tabs stale)))]
+         (take-shared! theirs)
+         (try
+           (when-not (oauth/flagged?)
+             (throw (js/Object.assign (js/Error. "The GitHub sign-in has ended. Sign in again.") #js {:code "signed_out"})))
+           (let [before (.-login session)]
+             (js-await (take-new! (js-await (oauth/post "/auth/refresh" #js {}))))
+             (when (not= before (.-login session)) (@changed (user))))
+           (catch :default e
+             (when (= "signed_out" (.-code e))
+               (end!)
+               (oauth/set-flag! false)
+               (oauth/tell! #js {:type "signed-out"})
+               (@changed nil))
+             (throw e))))))))
+
+(defn- heard
+  "A message from another tab. A pasted token is this tab's own, and is neither sent nor replaced."
+  [m]
+  (let [own (and (.-token session) (not (.-oauth session)))]
+    (case (.-type m)
+      "want" (when (and (.-oauth session) (.-login session) (not (expiring?))) (oauth/tell! (shared)))
+      ;; never an older token than the one here, which its renewal ended
+      "token" (when-not (or own (< (or (.-expiresAt m) js/Infinity) (or (.-expiresAt session) 0))) (take-shared! m))
+      "signed-out" (when (.-oauth session) (end!) (@changed nil))
+      nil)))
+
+(defn start!
+  "Joins the sign-in the browser's tabs share, if there is one. on-change is told who is signed
+  in, or nil, when another tab or an ended sign-in changes that."
+  [on-change]
+  (reset! changed on-change)
+  (when oauth/client-id
+    (oauth/listen! heard)
+    (when (and (nil? (.-token session)) (oauth/flagged?))
+      ;; no one asked for this, so its failure is not shown
+      (.catch (renew! nil) (fn [_] nil)))))
+
+(defn ^:async sign-in-with-github! []
+  (js-await (take-new! (js-await (oauth/sign-in!))))
+  {:login (.-login session) :name (.-name session)})
+
+(defn ^:async sign-out!
+  "Forgets the token here, and a shared sign-in in every tab and in the cookie"
+  []
+  (let [shared? (.-oauth session)]
+    (end!)
+    (when shared?
+      (oauth/set-flag! false)
+      (oauth/tell! #js {:type "signed-out"})
+      (js-await (oauth/alone #(oauth/post "/auth/signout" #js {}))))))
 
 (defn ^:async sign-in!
   "Checks a token by asking whose it is, and keeps it if GitHub accepts it"
   [token]
-  (aset session "token" (.trim token))
+  (set-session! #js {:token (.trim token)})
   (try
     (let [user (js-await (request "GET" "/user"))]
       (aset session "login" (.-login user))
@@ -120,7 +238,7 @@
       (keep!)
       {:login (.-login user) :name (or (.-name user) "")})
     (catch :default e
-      (sign-out!)
+      (end!)
       (throw e))))
 
 (defn- sleep [ms] (js/Promise. (fn [resolve] (js/setTimeout resolve ms))))

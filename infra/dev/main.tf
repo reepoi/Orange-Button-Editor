@@ -9,6 +9,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.75"
     }
+    archive = {
+      source  = "hashicorp/archive"
+      version = "~> 2.7"
+    }
   }
 
   # The bucket is given at init, as its name holds the AWS account's number:
@@ -39,6 +43,11 @@ module "site" {
 
   # Remove this line once the certificate is issued
   use_hostname = false
+
+  # The OAuth app "Orange Button Editor (dev)". The workflow builds the editor with the same ID.
+  github_client_id = "Ov23liHELnw21XE4wysg"
+  secret_parameter = "/ob-editor/dev/github-client-secret"
+  auth_bundle      = "${path.root}/../../dist-auth/index.mjs"
 }
 
 output "bucket" {

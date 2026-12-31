@@ -38,6 +38,10 @@ update msg model =
                 _ ->
                     ( model, Cmd.none )
 
+        -- asked again, it opens another window, for when the first was closed
+        SignInWithGitHub ->
+            send PGitHubSignIn Request.SignInWithGitHub (setProgress Sending model)
+
         OpenSave ->
             signedIn OpenSave (\m -> ( m, Task.perform (InDialog << SaveFormAt) Time.now )) model
 
