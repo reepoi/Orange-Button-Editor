@@ -74,8 +74,8 @@ headerView ctx ws header =
                         , checked = header.deprecated
                         , label = Input.labelRight [] (text "Deprecated")
                         }
-                    , button [] OpenRename "Rename…"
-                    , quietButton red OpenDelete "Delete…"
+                    , button [] (InDialog OpenRename) "Rename…"
+                    , quietButton red (InDialog OpenDelete) "Delete…"
                     ]
 
               else
@@ -267,7 +267,7 @@ referenceAction header r =
 
 {-| How an array's items are chosen: one schema, or all, one or any of several. One schema
 is offered only while there is at most one. -}
-itemsAreChoice : Int -> Relation -> (Relation -> Msg) -> Element Msg
+itemsAreChoice : Int -> Relation -> (Relation -> msg) -> Element msg
 itemsAreChoice count current onChange =
     Input.radioRow [ spacing 16 ]
         { onChange = onChange

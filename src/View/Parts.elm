@@ -3,7 +3,6 @@ module View.Parts exposing
     , actionLink
     , button
     , clamped
-    , closeButton
     , closeMark
     , codeWidth
     , countedHeading
@@ -92,7 +91,7 @@ restOfHeight =
     [ height fill, htmlAttribute (Html.Attributes.style "flex-basis" "0"), minHeightZero ]
 
 
-button : List (Attribute Msg) -> Msg -> String -> Element Msg
+button : List (Attribute msg) -> msg -> String -> Element msg
 button attrs msg label =
     Input.button
         ([ paddingXY 12 6, Border.rounded 4, Border.width 1, Border.color line, mouseOver [ Background.color hairline ] ] ++ attrs)
@@ -101,7 +100,7 @@ button attrs msg label =
 
 {-| The × that takes a pill or chip away: grey, darkening on hover, as every × is (an
 element's item types, a workspace tab). The mark says remove; it needs no colour to. -}
-closeMark : String -> Msg -> Element Msg
+closeMark : String -> msg -> Element msg
 closeMark label msg =
     Input.button [ Font.color grey, mouseOver [ Font.color ink ], htmlAttribute (Html.Attributes.attribute "aria-label" label) ]
         { onPress = Just msg, label = text "×" }
@@ -239,7 +238,7 @@ oneLine attrs s =
         )
 
 
-onKey : String -> Msg -> Attribute Msg
+onKey : String -> msg -> Attribute msg
 onKey key msg =
     htmlAttribute
         (Html.Events.on "keydown"
@@ -305,7 +304,7 @@ pickerView picker =
             , placeholder = Just (Input.placeholder [] (text "Type part of a name"))
             , label = Input.labelHidden "Schema"
             }
-        , column (suggestionBox "picker-options" ForPicker)
+        , column (suggestionBox "picker-options" SuggestionsScrolled)
             (List.map
                 (\( n, k ) ->
                     row
@@ -332,8 +331,8 @@ pickerView picker =
 
 
 {-| A list of suggestions that scrolls inside itself and loads its next page near the end -}
-suggestionBox : String -> SuggestFor -> List (Attribute Msg)
-suggestionBox id for =
+suggestionBox : String -> (Scroll -> msg) -> List (Attribute msg)
+suggestionBox id onScroll =
     [ width fill
     -- in CSS: elm-ui gives a column's children flex-basis 0px and min-height: min-content,
     -- which beats any maximum height, so the list would grow to all its rows. Its own
@@ -349,7 +348,7 @@ suggestionBox id for =
                 (D.at [ "target", "scrollTop" ] D.float)
                 (D.at [ "target", "scrollHeight" ] D.float)
                 (D.at [ "target", "clientHeight" ] D.float)
-                |> D.map (SuggestionsScrolled for)
+                |> D.map onScroll
             )
         )
     ]
@@ -423,7 +422,7 @@ smallCheck label checked onChange =
         { onChange = onChange, icon = Input.defaultCheckbox, checked = checked, label = Input.labelRight [] (text label) }
 
 
-dialogError : Maybe String -> Element Msg
+dialogError : Maybe String -> Element msg
 dialogError err =
     case err of
         Just e ->
@@ -433,22 +432,9 @@ dialogError err =
             none
 
 
-primaryButton : Msg -> String -> Element Msg
+primaryButton : msg -> String -> Element msg
 primaryButton =
     button [ Background.color ink, Font.color white, Border.color ink, mouseOver [ Background.color inkSoft ] ]
-
-
-{-| Closes a form sent to GitHub: Cancel, until it is sent. Then closing does not stop it. -}
-closeButton : Progress -> Element Msg
-closeButton progress =
-    button []
-        CloseDialog
-        (if progress == Sending then
-            "Close"
-
-         else
-            "Cancel"
-        )
 
 
 firstLineWhole : String -> String

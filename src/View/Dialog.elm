@@ -17,7 +17,7 @@ import Request
 import Route exposing (Source(..))
 import Taxonomy as T exposing (kindLabel)
 import View.Palette exposing (..)
-import View.Parts exposing (button, closeButton, closeMark, dialogError, kindTag, kindTitle, mixedKindTag, onKey, primaryButton, relationLabel, suggestionBox, thousands)
+import View.Parts exposing (button, closeMark, dialogError, kindTag, kindTitle, mixedKindTag, onKey, primaryButton, relationLabel, suggestionBox, thousands)
 import View.Primitive exposing (primitiveProps)
 import View.Schema exposing (itemsAreChoice)
 
@@ -29,30 +29,31 @@ dialogView model =
             none
 
         Just dialog ->
-            el [ width fill, height fill, Background.color scrim ]
-                (column
-                    [ centerX
-                    , centerY
-                    , width (px 560)
-                    , Background.color white
-                    , padding 24
-                    , spacing 16
-                    , Border.rounded 6
-                    , onKey "Escape" CloseDialog
-                    , htmlAttribute (Html.Attributes.attribute "role" "dialog")
-                    , htmlAttribute (Html.Attributes.attribute "aria-modal" "true")
-                    ]
-                    (case dialog.body of
-                        SignInDialog d ->
-                            signInBody model.gitHub dialog.progress d.token
+            Element.map InDialog <|
+                el [ width fill, height fill, Background.color scrim ]
+                    (column
+                        [ centerX
+                        , centerY
+                        , width (px 560)
+                        , Background.color white
+                        , padding 24
+                        , spacing 16
+                        , Border.rounded 6
+                        , onKey "Escape" CloseDialog
+                        , htmlAttribute (Html.Attributes.attribute "role" "dialog")
+                        , htmlAttribute (Html.Attributes.attribute "aria-modal" "true")
+                        ]
+                        (case dialog.body of
+                            SignInDialog d ->
+                                signInBody model.gitHub dialog.progress d.token
 
-                        AboutTab db body ->
-                            dialogBody model.gitHub (Dict.get db model.tabs) dialog.progress body
+                            AboutTab db body ->
+                                dialogBody model.gitHub (Dict.get db model.tabs) dialog.progress body
+                        )
                     )
-                )
 
 
-usersSummary : String -> Maybe (List T.User) -> String -> Element Msg
+usersSummary : String -> Maybe (List T.User) -> String -> Element DialogMsg
 usersSummary name users consequence =
     case users of
         Nothing ->
@@ -93,14 +94,27 @@ refusal progress =
 
 
 {-| Why the last try was refused, and the buttons -}
-footer : Progress -> List (Element Msg) -> List (Element Msg)
+footer : Progress -> List (Element DialogMsg) -> List (Element DialogMsg)
 footer progress buttons =
     [ dialogError (refusal progress), row [ spacing 8, alignRight ] buttons ]
 
 
+{-| Closes a form sent to GitHub: Cancel, until it is sent. Then closing does not stop it. -}
+closeButton : Progress -> Element DialogMsg
+closeButton progress =
+    button []
+        CloseDialog
+        (if progress == Sending then
+            "Close"
+
+         else
+            "Cancel"
+        )
+
+
 {-| The footer of a form sent to GitHub, which takes a while: waiting shows in place of the
 button until the answer comes -}
-sendFooter : Progress -> { waiting : String, msg : Msg, label : String } -> List (Element Msg)
+sendFooter : Progress -> { waiting : String, msg : DialogMsg, label : String } -> List (Element DialogMsg)
 sendFooter progress { waiting, msg, label } =
     footer progress
         [ closeButton progress
@@ -112,7 +126,7 @@ sendFooter progress { waiting, msg, label } =
         ]
 
 
-signInBody : GitHubInfo -> Progress -> String -> List (Element Msg)
+signInBody : GitHubInfo -> Progress -> String -> List (Element DialogMsg)
 signInBody gitHub progress token =
     [ el [ Font.size 16, Font.semiBold ] (text "Sign in to GitHub")
     , paragraph []
@@ -127,7 +141,7 @@ signInBody gitHub progress token =
         ++ sendFooter progress { waiting = "Checking…", msg = SignIn, label = "Sign in" }
 
 
-dialogBody : GitHubInfo -> Maybe Tab -> Progress -> TabDialog -> List (Element Msg)
+dialogBody : GitHubInfo -> Maybe Tab -> Progress -> TabDialog -> List (Element DialogMsg)
 dialogBody gitHub tab progress dialog =
     let
         ws =
@@ -371,7 +385,7 @@ dialogBody gitHub tab progress dialog =
                             )
                         , Input.text [ paddingXY 8 6 ]
                             { onChange = NewQuery, text = d.query, placeholder = Just (Input.placeholder [] (text "Type part of a name")), label = Input.labelHidden "Find" }
-                        , column (suggestionBox "new-options" ForNew)
+                        , column (suggestionBox "new-options" NewSuggestionsScrolled)
                             (List.map
                                 (\( n, k ) ->
                                     row [ width fill, spacing 8, paddingXY 4 4, pointer, mouseOver [ Background.color wash ], Events.onClick (NewAddChild n), kindTitle k ]

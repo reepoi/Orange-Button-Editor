@@ -233,12 +233,12 @@ pullBar gitHub pr =
         , el [ Font.color grey, Font.size 12, htmlAttribute (Html.Attributes.id "pull-standing") ] (text standing)
         , el [ width fill ] none
         , if pr.state == "open" && not mine then
-            row [ spacing 8 ] [ button [] (OpenReview Request.Approve) "Approve…", button [] (OpenReview Request.RequestChanges) "Request changes…" ]
+            row [ spacing 8 ] [ button [] (InDialog (OpenReview Request.Approve)) "Approve…", button [] (InDialog (OpenReview Request.RequestChanges)) "Request changes…" ]
 
           else
             none
         , if pr.state == "open" && pr.canMerge && pr.mergeable == Just True && gitHub.user /= Nothing then
-            primaryButton OpenMerge "Merge…"
+            primaryButton (InDialog OpenMerge) "Merge…"
 
           else
             none

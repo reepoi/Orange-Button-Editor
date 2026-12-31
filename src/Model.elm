@@ -318,7 +318,7 @@ type alias Dialog =
 
 {-| All but signing in are about a tab, and act on that one whichever is on screen -}
 type DialogBody
-    = SignInDialog { token : String, andThen : Maybe Msg }
+    = SignInDialog { token : String, andThen : Maybe DialogMsg }
     | AboutTab String TabDialog
 
 
@@ -775,6 +775,7 @@ type Msg
     | FromBridge D.Value
     | OpenBundled
     | PickFile
+    | InDialog DialogMsg
     | CloseWorkspace String
     | OpenAgain String
     | SourceInput FormPlace SourceField String
@@ -783,25 +784,8 @@ type Msg
     | SourceKey FormPlace SourceField String
     | SourcePick FormPlace SourceField String
     | SourceSubmit FormPlace
-    | OpenSignIn
-    | SetToken String
-    | SignIn
     | SignOut
-    | OpenSave
-    | SaveFormAt Time.Posix
-    | SetSaveOnto Bool
-    | SetSaveBranch String
-    | SetSaveMessage String
-    | SaveToGitHub
-    | OpenPullDialog String
-    | SetPullTitle String
-    | CreatePull
     | RefreshPull
-    | OpenReview Request.Review
-    | SetReviewBody String
-    | SubmitReview
-    | OpenMerge
-    | MergePull
     | FilePicked File
     | FileRead String String
     | SearchChanged String
@@ -810,7 +794,7 @@ type Msg
     | RemovePill Int
     | CloseCompletions
     | ListScrolled Scroll
-    | SuggestionsScrolled SuggestFor Scroll
+    | SuggestionsScrolled Scroll
     | Select String
     | Drill String String
     | SearchFor String
@@ -849,18 +833,6 @@ type Msg
     | OpenPicker Relation
     | PickerText String
     | ClosePicker
-    | OpenRename
-    | OpenDelete
-    | OpenNew
-    | DialogText String
-    | NewKind String
-    | NewPrimitive String
-    | NewQuery String
-    | NewItemsAre Relation
-    | NewAddChild String
-    | NewRemoveChild String
-    | ConfirmDialog
-    | CloseDialog
     | ShowChanges Bool
     | ShowEdits Bool
     | ChooseCompare CompareChoice
@@ -870,6 +842,40 @@ type Msg
     | ConfirmRevert
     | CancelRevert
     | CopyLog (List String)
+
+
+{-| Opening the dialogs, and what one does while it is open (Update.Dialog) -}
+type DialogMsg
+    = OpenSignIn
+    | SetToken String
+    | SignIn
+    | OpenSave
+    | SaveFormAt Time.Posix
+    | SetSaveOnto Bool
+    | SetSaveBranch String
+    | SetSaveMessage String
+    | SaveToGitHub
+    | OpenPullDialog String
+    | SetPullTitle String
+    | CreatePull
+    | OpenReview Request.Review
+    | SetReviewBody String
+    | SubmitReview
+    | OpenMerge
+    | MergePull
+    | OpenRename
+    | OpenDelete
+    | OpenNew
+    | DialogText String
+    | NewKind String
+    | NewPrimitive String
+    | NewQuery String
+    | NewSuggestionsScrolled Scroll
+    | NewItemsAre Relation
+    | NewAddChild String
+    | NewRemoveChild String
+    | ConfirmDialog
+    | CloseDialog
 
 
 setDraft : Field -> Draft -> SchemaPage -> SchemaPage

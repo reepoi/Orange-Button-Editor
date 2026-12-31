@@ -197,7 +197,7 @@ leftPanel p ws =
                         el [ htmlAttribute (Html.Attributes.title "No changes. Compare it with another branch or workspace.") ]
                             (actionLink grey (ShowChanges True) "Compare…")
                     )
-                , el [ paddingXY 12 0 ] (actionLink grey OpenNew "+ New schema")
+                , el [ paddingXY 12 0 ] (actionLink grey (InDialog OpenNew) "+ New schema")
                 ]
             , case l.state of
                 ListFailed err ->

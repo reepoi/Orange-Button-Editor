@@ -2,18 +2,12 @@ module Dialogs exposing
     ( changeDialog
     , closeDialogOf
     , commitsOnto
-    , dialogTab
-    , editDialog
-    , editSave
     , isAbout
     , moveDialog
     , newRelation
-    , refuse
     , setNew
     , setProgress
-    , setToken
     , showDialog
-    , signedIn
     )
 
 {-| Changing the open dialog, and what its forms work out.
@@ -93,11 +87,6 @@ setProgress progress model =
     { model | dialog = Maybe.map (\d -> { d | progress = progress }) model.dialog }
 
 
-refuse : String -> Model -> ( Model, Cmd Msg )
-refuse why model =
-    ( setProgress (Refused why) model, Cmd.none )
-
-
 {-| Changes what a dialog about a tab holds -}
 changeDialog : (TabDialog -> TabDialog) -> Model -> Model
 changeDialog f model =
@@ -108,38 +97,6 @@ changeDialog f model =
                     { model | dialog = Just { dialog | body = AboutTab db (f body) } }
 
                 SignInDialog _ ->
-                    model
-
-        Nothing ->
-            model
-
-
-{-| The person changed the form: its last refusal no longer holds. One being sent still is. -}
-edited : Model -> Model
-edited model =
-    case Maybe.map .progress model.dialog of
-        Just (Refused _) ->
-            setProgress NotSent model
-
-        _ ->
-            model
-
-
-{-| The person changes a dialog about a tab -}
-editDialog : (TabDialog -> TabDialog) -> Model -> ( Model, Cmd Msg )
-editDialog f model =
-    ( edited (changeDialog f model), Cmd.none )
-
-
-setToken : String -> Model -> Model
-setToken token model =
-    case model.dialog of
-        Just dialog ->
-            case dialog.body of
-                SignInDialog d ->
-                    edited { model | dialog = Just { dialog | body = SignInDialog { d | token = token } } }
-
-                AboutTab _ _ ->
                     model
 
         Nothing ->
@@ -157,20 +114,6 @@ setNew f dialog =
             dialog
 
 
-{-| The person changes the save form -}
-editSave : (SaveForm -> SaveForm) -> Model -> ( Model, Cmd Msg )
-editSave f =
-    editDialog
-        (\dialog ->
-            case dialog of
-                SaveDialog d ->
-                    SaveDialog (f d)
-
-                _ ->
-                    dialog
-        )
-
-
 {-| Closes the dialog when it is about this tab: what it asked for is done -}
 closeDialogOf : String -> Model -> Model
 closeDialogOf db model =
@@ -179,16 +122,6 @@ closeDialogOf db model =
 
     else
         model
-
-
-{-| Opens a dialog that needs GitHub, or asks to sign in first and then does what was asked -}
-signedIn : Msg -> (Model -> ( Model, Cmd Msg )) -> Model -> ( Model, Cmd Msg )
-signedIn msg go model =
-    if model.gitHub.user == Nothing then
-        ( showDialog (SignInDialog { token = "", andThen = Just msg }) model, Cmd.none )
-
-    else
-        go model
 
 
 {-| The branch a save can commit onto: the workspace's, but for a pull request only when the

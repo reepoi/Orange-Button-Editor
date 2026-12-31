@@ -139,10 +139,10 @@ topBar model =
                               else
                                 none
                             , if ws.changes.unsaved > 0 then
-                                button [] OpenSave "Save to GitHub…"
+                                button [] (InDialog OpenSave) "Save to GitHub…"
 
                               else if ws.saved.pull == Nothing && ws.saved.branch /= Nothing then
-                                button [] (OpenPullDialog "Update the taxonomy") "Open a pull request…"
+                                button [] (InDialog (OpenPullDialog "Update the taxonomy")) "Open a pull request…"
 
                               else
                                 none
@@ -161,7 +161,7 @@ topBar model =
                             ]
 
                     Nothing ->
-                        button [] OpenSignIn "Sign in to GitHub"
+                        button [] (InDialog OpenSignIn) "Sign in to GitHub"
                ]
         )
 

@@ -17,6 +17,7 @@ import Set
 import Suggest exposing (suggestionsArrived, suggestionsDecoder)
 import Task
 import Taxonomy as T
+import Update.Dialog as Dialog
 
 
 capitalize : String -> String
@@ -168,8 +169,8 @@ recheck db value model =
 
 {-| Acts on the bridge's answer to a request. Signing in goes on to what asked for it, so this
 takes the app's update to run that with -}
-respond : (Msg -> Model -> ( Model, Cmd Msg )) -> Purpose -> String -> D.Value -> Model -> ( Model, Cmd Msg )
-respond resume purpose tag value model =
+respond : Purpose -> String -> D.Value -> Model -> ( Model, Cmd Msg )
+respond purpose tag value model =
     let
         err =
             D.decodeValue (D.field "error" D.string) value |> Result.withDefault "The request failed"
@@ -189,7 +190,7 @@ respond resume purpose tag value model =
                 ( failed purpose err model, Cmd.none )
 
             ( _, False ) ->
-                answered resume purpose value model
+                answered purpose value model
 
 
 failed : Purpose -> String -> Model -> Model
@@ -371,8 +372,8 @@ unreadableInTab db purpose why model =
             failedInTab db purpose why model
 
 
-answered : (Msg -> Model -> ( Model, Cmd Msg )) -> Purpose -> D.Value -> Model -> ( Model, Cmd Msg )
-answered resume purpose value model =
+answered : Purpose -> D.Value -> Model -> ( Model, Cmd Msg )
+answered purpose value model =
     let
         gitHub =
             model.gitHub
@@ -397,7 +398,7 @@ answered resume purpose value model =
             reading Answer.pulls (\pulls -> ( { model | gitHub = { gitHub | pulls = Just (Ok pulls) } }, Cmd.none ))
 
         PSignIn ->
-            reading Answer.user (\user -> signedInAs resume user model)
+            reading Answer.user (\user -> signedInAs user model)
 
         PDeliver done ->
             ( { model | status = Just done }, Cmd.none )
@@ -414,8 +415,8 @@ answered resume purpose value model =
 
 
 {-| Signed in: what asked for it goes on -}
-signedInAs : (Msg -> Model -> ( Model, Cmd Msg )) -> { login : String, name : String } -> Model -> ( Model, Cmd Msg )
-signedInAs resume user model =
+signedInAs : { login : String, name : String } -> Model -> ( Model, Cmd Msg )
+signedInAs user model =
     let
         ( dialog, next ) =
             case Maybe.map .body model.dialog of
@@ -432,7 +433,7 @@ signedInAs resume user model =
             (\m ->
                 case next of
                     Just msg ->
-                        resume msg m
+                        Dialog.update msg m
 
                     Nothing ->
                         ( m, Cmd.none )
