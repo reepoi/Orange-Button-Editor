@@ -5,7 +5,7 @@ module Answers exposing (changeLogMarkdown, respond, searchLabel, setUser)
 
 import Answer
 import Browser.Dom as Dom
-import Dialogs exposing (closeDialogOf, dialogDb, editDialog, setProgress)
+import Dialogs exposing (changeDialog, closeDialogOf, setProgress, showDialog)
 import Dict exposing (Dict)
 import Json.Decode as D
 import Json.Encode as E
@@ -41,26 +41,8 @@ rejected db after err model =
                 { model | error = Just (name ++ " was not changed: " ++ err) }
 
         inDialog =
-            if Maybe.andThen dialogDb model.dialog == Just db then
-                { model
-                    | dialog =
-                        Maybe.map
-                            (\dialog ->
-                                case dialog of
-                                    RenameDialog d ->
-                                        RenameDialog { d | error = Just err }
-
-                                    DeleteDialog d ->
-                                        DeleteDialog { d | error = Just err }
-
-                                    NewDialog d ->
-                                        NewDialog { d | error = Just err }
-
-                                    _ ->
-                                        dialog
-                            )
-                            model.dialog
-                }
+            if sentByDialog db (PApply after) model then
+                setProgress (Refused err) model
 
             else
                 atTop
@@ -228,9 +210,9 @@ failed purpose err model =
             { model | gitHub = { gitHub | pulls = Just (Err err) } }
 
         PSignIn ->
-            case model.dialog of
+            case Maybe.map .body model.dialog of
                 Just (SignInDialog _) ->
-                    { model | dialog = Maybe.map (setProgress (Refused err)) model.dialog }
+                    setProgress (Refused err) model
 
                 _ ->
                     { model | error = Just err }
@@ -246,7 +228,7 @@ failedInTab db purpose err model =
         -- in the dialog that sent it, if it is still open
         inDialog why =
             if sentByDialog db purpose model then
-                { model | dialog = Maybe.map (setProgress (Refused err)) model.dialog }
+                setProgress (Refused err) model
 
             else
                 { model | error = Just why }
@@ -318,27 +300,41 @@ failedInTab db purpose err model =
             { model | status = Nothing, error = Just err }
 
 
-{-| Whether the dialog on screen is the one that sent a request to GitHub for this tab -}
+{-| Whether the dialog on screen is the one that sent a request about this tab -}
 sentByDialog : String -> TabPurpose -> Model -> Bool
 sentByDialog db purpose model =
-    Maybe.andThen dialogDb model.dialog
-        == Just db
-        && (case ( purpose, model.dialog ) of
-                ( PSave _, Just (SaveDialog _) ) ->
-                    True
+    case Maybe.map .body model.dialog of
+        Just (AboutTab about dialog) ->
+            about
+                == db
+                && (case ( purpose, dialog ) of
+                        ( PSave _, SaveDialog _ ) ->
+                            True
 
-                ( POpenPull, Just (PullDialog _) ) ->
-                    True
+                        ( POpenPull, PullDialog _ ) ->
+                            True
 
-                ( PPullAction, Just (ReviewDialog _) ) ->
-                    True
+                        ( PPullAction, ReviewDialog _ ) ->
+                            True
 
-                ( PPullAction, Just (MergeDialog _) ) ->
-                    True
+                        ( PPullAction, MergeDialog ) ->
+                            True
 
-                _ ->
-                    False
-           )
+                        ( PApply (AfterRename _), RenameDialog _ ) ->
+                            True
+
+                        ( PApply AfterDelete, DeleteDialog _ ) ->
+                            True
+
+                        ( PApply (AfterCreate _), NewDialog _ ) ->
+                            True
+
+                        _ ->
+                            False
+                   )
+
+        _ ->
+            False
 
 
 {-| A request about a tab was answered, but not in a form the app reads. What GitHub was asked
@@ -422,12 +418,12 @@ signedInAs : (Msg -> Model -> ( Model, Cmd Msg )) -> { login : String, name : St
 signedInAs resume user model =
     let
         ( dialog, next ) =
-            case model.dialog of
+            case Maybe.map .body model.dialog of
                 Just (SignInDialog d) ->
                     ( Nothing, d.andThen )
 
-                other ->
-                    ( other, Nothing )
+                _ ->
+                    ( model.dialog, Nothing )
     in
     -- the pull requests' bars learn whether one can merge
     Dict.keys model.tabs
@@ -672,19 +668,21 @@ answeredInTab db purpose value model =
         PDialogUsers ->
             reading (Answer.rows T.userDecoder)
                 (\users ->
-                    editDialog
-                        (\dialog ->
-                            case dialog of
-                                RenameDialog d ->
-                                    RenameDialog { d | users = Just users }
+                    only
+                        (changeDialog
+                            (\dialog ->
+                                case dialog of
+                                    RenameDialog d ->
+                                        RenameDialog { d | users = Just users }
 
-                                DeleteDialog d ->
-                                    DeleteDialog { d | users = Just users }
+                                    DeleteDialog d ->
+                                        DeleteDialog { d | users = Just users }
 
-                                _ ->
-                                    dialog
+                                    _ ->
+                                        dialog
+                            )
+                            model
                         )
-                        model
                 )
 
         PSave { onto } ->
@@ -739,12 +737,12 @@ savedTo db from onto saved value model =
                     from
 
         said =
-            case model.dialog of
-                Just (SaveDialog d) ->
-                    if d.db == db then
-                        { model | dialog = Just (SavedDialog { db = db, repo = saved.repo, branch = saved.branch, url = saved.url, message = d.message, theirs = saved.theirs }) }
-
-                    else
+            case ( sentByDialog db (PSave { onto = onto }) model, Maybe.map .body model.dialog ) of
+                ( True, Just (AboutTab _ (SaveDialog d)) ) ->
+                    showDialog
+                        (AboutTab db
+                            (SavedDialog { repo = saved.repo, branch = saved.branch, url = saved.url, message = d.message, theirs = saved.theirs })
+                        )
                         model
 
                 _ ->

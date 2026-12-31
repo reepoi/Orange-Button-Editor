@@ -33,7 +33,7 @@ module Requests exposing
 -}
 
 import Browser.Navigation as Nav
-import Dialogs exposing (dialogDb, setDialogDb)
+import Dialogs exposing (moveDialog)
 import Dict
 import Edit exposing (Edit)
 import GitHub exposing (sourceTitle)
@@ -798,16 +798,7 @@ renameTab from to source model =
 
                     else
                         model.page
-                , dialog =
-                    Maybe.map
-                        (\d ->
-                            if dialogDb d == Just from then
-                                setDialogDb to d
-
-                            else
-                                d
-                        )
-                        model.dialog
+                , dialog = Maybe.map (moveDialog from to) model.dialog
             }
 
         Nothing ->

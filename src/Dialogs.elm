@@ -1,15 +1,18 @@
 module Dialogs exposing
-    ( closeDialogOf
+    ( changeDialog
+    , closeDialogOf
     , commitsOnto
-    , dialogDb
+    , dialogTab
     , editDialog
-    , edited
     , editSave
+    , isAbout
+    , moveDialog
     , newRelation
     , refuse
-    , setDialogDb
     , setNew
     , setProgress
+    , setToken
+    , showDialog
     , signedIn
     )
 
@@ -47,147 +50,131 @@ newRelation d =
         childRelation d.kind
 
 
+{-| Opens a dialog -}
+showDialog : DialogBody -> Model -> Model
+showDialog body model =
+    { model | dialog = Just { body = body, progress = NotSent } }
+
+
 {-| The tab a dialog is about -}
-dialogDb : Dialog -> Maybe String
-dialogDb dialog =
-    case dialog of
-        RenameDialog d ->
-            Just d.db
-
-        DeleteDialog d ->
-            Just d.db
-
-        NewDialog d ->
-            Just d.db
-
-        CloseWorkspaceDialog d ->
-            Just d.db
+dialogTab : Dialog -> Maybe String
+dialogTab dialog =
+    case dialog.body of
+        AboutTab db _ ->
+            Just db
 
         SignInDialog _ ->
             Nothing
 
-        SaveDialog d ->
-            Just d.db
 
-        SavedDialog d ->
-            Just d.db
-
-        PullDialog d ->
-            Just d.db
-
-        ReviewDialog d ->
-            Just d.db
-
-        MergeDialog d ->
-            Just d.db
+{-| Whether the open dialog is about this tab -}
+isAbout : String -> Model -> Bool
+isAbout db model =
+    Maybe.andThen dialogTab model.dialog == Just db
 
 
-setDialogDb : String -> Dialog -> Dialog
-setDialogDb db dialog =
-    case dialog of
-        RenameDialog d ->
-            RenameDialog { d | db = db }
+{-| A tab got a new name: the dialog about it goes along -}
+moveDialog : String -> String -> Dialog -> Dialog
+moveDialog from to dialog =
+    case dialog.body of
+        AboutTab db body ->
+            if db == from then
+                { dialog | body = AboutTab to body }
 
-        DeleteDialog d ->
-            DeleteDialog { d | db = db }
-
-        NewDialog d ->
-            NewDialog { d | db = db }
-
-        CloseWorkspaceDialog d ->
-            CloseWorkspaceDialog { d | db = db }
+            else
+                dialog
 
         SignInDialog _ ->
             dialog
 
-        SaveDialog d ->
-            SaveDialog { d | db = db }
 
-        SavedDialog d ->
-            SavedDialog { d | db = db }
-
-        PullDialog d ->
-            PullDialog { d | db = db }
-
-        ReviewDialog d ->
-            ReviewDialog { d | db = db }
-
-        MergeDialog d ->
-            MergeDialog { d | db = db }
+setProgress : Progress -> Model -> Model
+setProgress progress model =
+    { model | dialog = Maybe.map (\d -> { d | progress = progress }) model.dialog }
 
 
-{-| How sending the dialog's form is going, for the ones that send one to GitHub -}
-setProgress : Progress -> Dialog -> Dialog
-setProgress progress dialog =
-    case dialog of
-        SignInDialog d ->
-            SignInDialog { d | progress = progress }
-
-        SaveDialog d ->
-            SaveDialog { d | progress = progress }
-
-        PullDialog d ->
-            PullDialog { d | progress = progress }
-
-        ReviewDialog d ->
-            ReviewDialog { d | progress = progress }
-
-        MergeDialog d ->
-            MergeDialog { d | progress = progress }
-
-        _ ->
-            dialog
+refuse : String -> Model -> ( Model, Cmd Msg )
+refuse why model =
+    ( setProgress (Refused why) model, Cmd.none )
 
 
-editDialog : (Dialog -> Dialog) -> Model -> ( Model, Cmd Msg )
-editDialog f model =
-    ( { model | dialog = Maybe.map f model.dialog }, Cmd.none )
-
-
-setNew : (NewSchema -> NewSchema) -> Model -> Model
-setNew f model =
+{-| Changes what a dialog about a tab holds -}
+changeDialog : (TabDialog -> TabDialog) -> Model -> Model
+changeDialog f model =
     case model.dialog of
-        Just (NewDialog d) ->
-            { model | dialog = Just (NewDialog (f d)) }
+        Just dialog ->
+            case dialog.body of
+                AboutTab db body ->
+                    { model | dialog = Just { dialog | body = AboutTab db (f body) } }
+
+                SignInDialog _ ->
+                    model
+
+        Nothing ->
+            model
+
+
+{-| The person changed the form: its last refusal no longer holds. One being sent still is. -}
+edited : Model -> Model
+edited model =
+    case Maybe.map .progress model.dialog of
+        Just (Refused _) ->
+            setProgress NotSent model
 
         _ ->
             model
 
 
-{-| A changed form's last refusal no longer holds; one being sent still is -}
-edited : Progress -> Progress
-edited progress =
-    case progress of
-        Refused _ ->
-            NotSent
+{-| The person changes a dialog about a tab -}
+editDialog : (TabDialog -> TabDialog) -> Model -> ( Model, Cmd Msg )
+editDialog f model =
+    ( edited (changeDialog f model), Cmd.none )
+
+
+setToken : String -> Model -> Model
+setToken token model =
+    case model.dialog of
+        Just dialog ->
+            case dialog.body of
+                SignInDialog d ->
+                    edited { model | dialog = Just { dialog | body = SignInDialog { d | token = token } } }
+
+                AboutTab _ _ ->
+                    model
+
+        Nothing ->
+            model
+
+
+{-| Changes the new schema's form -}
+setNew : (NewSchema -> NewSchema) -> TabDialog -> TabDialog
+setNew f dialog =
+    case dialog of
+        NewDialog d ->
+            NewDialog (f d)
 
         _ ->
-            progress
+            dialog
 
 
-{-| Changes the save form, whose last refusal no longer holds -}
+{-| The person changes the save form -}
 editSave : (SaveForm -> SaveForm) -> Model -> ( Model, Cmd Msg )
 editSave f =
     editDialog
         (\dialog ->
             case dialog of
                 SaveDialog d ->
-                    SaveDialog (f { d | progress = edited d.progress })
+                    SaveDialog (f d)
 
                 _ ->
                     dialog
         )
 
 
-refuse : String -> Model -> ( Model, Cmd Msg )
-refuse why =
-    editDialog (setProgress (Refused why))
-
-
 {-| Closes the dialog when it is about this tab: what it asked for is done -}
 closeDialogOf : String -> Model -> Model
 closeDialogOf db model =
-    if Maybe.andThen dialogDb model.dialog == Just db then
+    if isAbout db model then
         { model | dialog = Nothing }
 
     else
@@ -198,7 +185,7 @@ closeDialogOf db model =
 signedIn : Msg -> (Model -> ( Model, Cmd Msg )) -> Model -> ( Model, Cmd Msg )
 signedIn msg go model =
     if model.gitHub.user == Nothing then
-        ( { model | dialog = Just (SignInDialog { token = "", progress = NotSent, andThen = Just msg }) }, Cmd.none )
+        ( showDialog (SignInDialog { token = "", andThen = Just msg }) model, Cmd.none )
 
     else
         go model

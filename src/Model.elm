@@ -311,21 +311,31 @@ type alias ConstraintForm =
     }
 
 
-{-| The dialogs. One about a tab names it, and acts on that one. -}
-type Dialog
-    = RenameDialog { db : String, name : String, kind : String, text : String, users : Maybe (List T.User), error : Maybe String }
-    | DeleteDialog { db : String, name : String, users : Maybe (List T.User), error : Maybe String }
+{-| The open dialog, and how sending what it asks for is going -}
+type alias Dialog =
+    { body : DialogBody, progress : Progress }
+
+
+{-| All but signing in are about a tab, and act on that one whichever is on screen -}
+type DialogBody
+    = SignInDialog { token : String, andThen : Maybe Msg }
+    | AboutTab String TabDialog
+
+
+type TabDialog
+    = RenameDialog { name : String, kind : String, text : String, users : Maybe (List T.User) }
+    | DeleteDialog { name : String, users : Maybe (List T.User) }
     | NewDialog NewSchema
-    | CloseWorkspaceDialog { db : String, title : String, changes : Int }
-    | SignInDialog { token : String, progress : Progress, andThen : Maybe Msg }
+    | CloseWorkspaceDialog { title : String, changes : Int }
     | SaveDialog SaveForm
-    | SavedDialog { db : String, repo : String, branch : String, url : String, message : String, theirs : Int }
-    | PullDialog { db : String, title : String, progress : Progress }
-    | ReviewDialog { db : String, review : Request.Review, body : String, progress : Progress }
-    | MergeDialog { db : String, progress : Progress }
+    | SavedDialog { repo : String, branch : String, url : String, message : String, theirs : Int }
+    | PullDialog { title : String }
+    | ReviewDialog { review : Request.Review, body : String }
+    | MergeDialog
 
 
-{-| How sending a dialog's form to GitHub is going -}
+{-| How sending a dialog's form is going: to GitHub, or an edit to the workspace, which is
+too quick to show as Sending -}
 type Progress
     = NotSent
     | Sending
@@ -336,11 +346,9 @@ type Progress
 (design doc, GitHub integration, Saving). No pull request is opened; that is a step of its
 own. -}
 type alias SaveForm =
-    { db : String
-    , onto : Bool
+    { onto : Bool
     , branch : String
     , message : String
-    , progress : Progress
     }
 
 
@@ -376,8 +384,7 @@ type alias Fork =
 
 
 type alias NewSchema =
-    { db : String
-    , kind : String
+    { kind : String
     , name : String
     , children : List String
     , query : String
@@ -387,7 +394,6 @@ type alias NewSchema =
 
     -- an item type's first primitive, which it needs unless it composes another
     , primitive : Maybe String
-    , error : Maybe String
     }
 
 

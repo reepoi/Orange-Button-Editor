@@ -11,7 +11,7 @@ import Answers exposing (changeLogMarkdown, respond, searchLabel, setUser)
 import Browser
 import Browser.Dom as Dom
 import Browser.Navigation as Nav
-import Dialogs exposing (commitsOnto, editDialog, edited, editSave, newRelation, refuse, setNew, setProgress, signedIn)
+import Dialogs exposing (changeDialog, commitsOnto, editDialog, editSave, newRelation, refuse, setNew, setProgress, setToken, showDialog, signedIn)
 import Dict
 import Edit exposing (Relation(..))
 import Fields exposing (constValue, fieldEdit, firstPrimitive, parseConst, toProperty, usualPrimitive)
@@ -244,22 +244,13 @@ update msg model =
                 setSourceForm place { f | open = Nothing } model |> useSource place (GitHub g)
 
         OpenSignIn ->
-            ( { model | dialog = Just (SignInDialog { token = "", progress = NotSent, andThen = Nothing }) }, Cmd.none )
+            ( showDialog (SignInDialog { token = "", andThen = Nothing }) model, Cmd.none )
 
         SetToken token ->
-            editDialog
-                (\dialog ->
-                    case dialog of
-                        SignInDialog d ->
-                            SignInDialog { d | token = token, progress = edited d.progress }
-
-                        _ ->
-                            dialog
-                )
-                model
+            ( setToken token model, Cmd.none )
 
         SignIn ->
-            case model.dialog of
+            case Maybe.map .body model.dialog of
                 Just (SignInDialog d) ->
                     if String.trim d.token == "" then
                         refuse "Paste a token first." model
@@ -279,12 +270,11 @@ update msg model =
         SaveFormAt now ->
             onCurrent
                 (\db _ ws m ->
-                    ( { m
-                        | dialog =
-                            Just
+                    ( m
+                        |> showDialog
+                            (AboutTab db
                                 (SaveDialog
-                                    { db = db
-                                    , onto = commitsOnto m.gitHub ws.saved /= Nothing
+                                    { onto = commitsOnto m.gitHub ws.saved /= Nothing
                                     , branch = "taxonomy-edits-" ++ stamp now
                                     , message =
                                         case Maybe.map .log ws.changes.own of
@@ -293,16 +283,16 @@ update msg model =
 
                                             _ ->
                                                 "Update the taxonomy"
-                                    , progress =
-                                        -- one whose dialog was closed is still running
-                                        if isPending db isSave m then
-                                            Sending
-
-                                        else
-                                            NotSent
                                     }
                                 )
-                      }
+                            )
+                        |> (if isPending db isSave m then
+                                -- one whose dialog was closed is still running
+                                setProgress Sending
+
+                            else
+                                identity
+                           )
                     , Cmd.none
                     )
                 )
@@ -318,17 +308,17 @@ update msg model =
             editSave (\d -> { d | message = message }) model
 
         SaveToGitHub ->
-            case model.dialog of
-                Just (SaveDialog d) ->
+            case Maybe.map .body model.dialog of
+                Just (AboutTab db (SaveDialog d)) ->
                     if (not d.onto && String.trim d.branch == "") || String.trim d.message == "" then
                         refuse "The branch and the commit message cannot be empty." model
 
-                    else if isPending d.db isSave model then
+                    else if isPending db isSave model then
                         ( model, Cmd.none )
 
                     else
-                        sendDialog (InTab d.db (PSave { onto = d.onto }))
-                            (Request.About d.db
+                        sendDialog (InTab db (PSave { onto = d.onto }))
+                            (Request.About db
                                 (Request.Save
                                     (if d.onto then
                                         Request.ItsOwn
@@ -346,7 +336,7 @@ update msg model =
 
         OpenPullDialog title ->
             signedIn (OpenPullDialog title)
-                (onCurrent (\db _ _ m -> ( { m | dialog = Just (PullDialog { db = db, title = title, progress = NotSent }) }, Cmd.none )))
+                (onCurrent (\db _ _ m -> ( showDialog (AboutTab db (PullDialog { title = title })) m, Cmd.none )))
                 model
 
         SetPullTitle title ->
@@ -354,7 +344,7 @@ update msg model =
                 (\dialog ->
                     case dialog of
                         PullDialog d ->
-                            PullDialog { d | title = title, progress = edited d.progress }
+                            PullDialog { d | title = title }
 
                         _ ->
                             dialog
@@ -362,13 +352,13 @@ update msg model =
                 model
 
         CreatePull ->
-            case model.dialog of
-                Just (PullDialog d) ->
+            case Maybe.map .body model.dialog of
+                Just (AboutTab db (PullDialog d)) ->
                     if String.trim d.title == "" then
                         refuse "The title cannot be empty." model
 
                     else
-                        sendDialog (InTab d.db POpenPull) (Request.About d.db (Request.OpenPull d.title)) model
+                        sendDialog (InTab db POpenPull) (Request.About db (Request.OpenPull d.title)) model
 
                 _ ->
                     ( model, Cmd.none )
@@ -378,7 +368,7 @@ update msg model =
 
         OpenReview review ->
             signedIn (OpenReview review)
-                (onCurrent (\db _ _ m -> ( { m | dialog = Just (ReviewDialog { db = db, review = review, body = "", progress = NotSent }) }, Cmd.none )))
+                (onCurrent (\db _ _ m -> ( showDialog (AboutTab db (ReviewDialog { review = review, body = "" })) m, Cmd.none )))
                 model
 
         SetReviewBody body ->
@@ -386,7 +376,7 @@ update msg model =
                 (\dialog ->
                     case dialog of
                         ReviewDialog d ->
-                            ReviewDialog { d | body = body, progress = edited d.progress }
+                            ReviewDialog { d | body = body }
 
                         _ ->
                             dialog
@@ -394,24 +384,24 @@ update msg model =
                 model
 
         SubmitReview ->
-            case model.dialog of
-                Just (ReviewDialog d) ->
+            case Maybe.map .body model.dialog of
+                Just (AboutTab db (ReviewDialog d)) ->
                     if d.review == Request.RequestChanges && String.trim d.body == "" then
                         refuse "Say what should change." model
 
                     else
-                        pullAction d.db (\pull -> Request.Review pull { review = d.review, body = d.body }) model
+                        pullAction db (\pull -> Request.Review pull { review = d.review, body = d.body }) model
 
                 _ ->
                     ( model, Cmd.none )
 
         OpenMerge ->
-            onCurrent (\db _ _ m -> ( { m | dialog = Just (MergeDialog { db = db, progress = NotSent }) }, Cmd.none )) model
+            onCurrent (\db _ _ m -> ( showDialog (AboutTab db MergeDialog) m, Cmd.none )) model
 
         MergePull ->
-            case model.dialog of
-                Just (MergeDialog d) ->
-                    pullAction d.db Request.Merge model
+            case Maybe.map .body model.dialog of
+                Just (AboutTab db MergeDialog) ->
+                    pullAction db Request.Merge model
 
                 _ ->
                     ( model, Cmd.none )
@@ -420,7 +410,7 @@ update msg model =
             case ( Dict.get db model.tabs, workspaceIn db model ) of
                 ( Just tab, Just ws ) ->
                     if ws.changes.unsaved > 0 then
-                        ( { model | dialog = Just (CloseWorkspaceDialog { db = db, title = tab.title, changes = ws.changes.unsaved }) }, Cmd.none )
+                        ( showDialog (AboutTab db (CloseWorkspaceDialog { title = tab.title, changes = ws.changes.unsaved })) model, Cmd.none )
 
                     else
                         closeWorkspace db model
@@ -816,17 +806,17 @@ update msg model =
         OpenRename ->
             onHeader
                 (\db _ h ->
-                    askUsers db h.name (RenameDialog { db = db, name = h.name, kind = h.kind, text = h.name, users = Nothing, error = Nothing })
+                    askUsers db h.name (RenameDialog { name = h.name, kind = h.kind, text = h.name, users = Nothing })
                 )
                 model
 
         OpenDelete ->
-            onHeader (\db _ h -> askUsers db h.name (DeleteDialog { db = db, name = h.name, users = Nothing, error = Nothing })) model
+            onHeader (\db _ h -> askUsers db h.name (DeleteDialog { name = h.name, users = Nothing })) model
 
         OpenNew ->
             onCurrent
                 (\db _ _ m ->
-                    newSuggestions { m | dialog = Just (NewDialog (newSchema db "" "element")) }
+                    newSuggestions (showDialog (AboutTab db (NewDialog (newSchema "" "element"))) m)
                 )
                 model
 
@@ -835,10 +825,10 @@ update msg model =
                 (\dialog ->
                     case dialog of
                         RenameDialog d ->
-                            RenameDialog { d | text = text, error = Nothing }
+                            RenameDialog { d | text = text }
 
                         NewDialog d ->
-                            NewDialog { d | name = text, error = Nothing }
+                            NewDialog { d | name = text }
 
                         _ ->
                             dialog
@@ -846,54 +836,53 @@ update msg model =
                 model
 
         NewKind kind ->
-            setNew (\d -> newSchema d.db d.name kind) model |> newSuggestions
+            editDialog (setNew (\d -> newSchema d.name kind)) model |> andThen newSuggestions
 
         NewItemsAre relation ->
-            ( setNew (\d -> { d | itemsAre = relation }) model, Cmd.none )
+            ( changeDialog (setNew (\d -> { d | itemsAre = relation })) model, Cmd.none )
 
         NewPrimitive prop ->
-            ( setNew (\d -> { d | primitive = Just prop, error = Nothing }) model, Cmd.none )
+            editDialog (setNew (\d -> { d | primitive = Just prop })) model
 
         NewQuery text ->
-            setNew (\d -> { d | query = text }) model |> newSuggestions
+            changeDialog (setNew (\d -> { d | query = text })) model |> newSuggestions
 
         NewAddChild name ->
-            ( setNew
-                (\d ->
-                    { d
-                        | children =
-                            -- a second click on a chosen one takes it out
-                            if List.member name d.children then
-                                List.filter ((/=) name) d.children
+            editDialog
+                (setNew
+                    (\d ->
+                        { d
+                            | children =
+                                -- a second click on a chosen one takes it out
+                                if List.member name d.children then
+                                    List.filter ((/=) name) d.children
 
-                            else
-                                d.children ++ [ name ]
-                        , error = Nothing
-                    }
+                                else
+                                    d.children ++ [ name ]
+                        }
+                    )
                 )
                 model
-            , Cmd.none
-            )
 
         NewRemoveChild name ->
-            ( setNew (\d -> { d | children = List.filter ((/=) name) d.children }) model, Cmd.none )
+            ( changeDialog (setNew (\d -> { d | children = List.filter ((/=) name) d.children })) model, Cmd.none )
 
         ConfirmDialog ->
-            case model.dialog of
-                Just (RenameDialog d) ->
+            case Maybe.map .body model.dialog of
+                Just (AboutTab db (RenameDialog d)) ->
                     if d.text == d.name then
                         ( { model | dialog = Nothing }, Cmd.none )
 
                     else
-                        applyEdit d.db (AfterRename (String.trim d.text)) (Edit.RenameSchema d.name (String.trim d.text)) model
+                        applyEdit db (AfterRename (String.trim d.text)) (Edit.RenameSchema d.name (String.trim d.text)) model
 
-                Just (DeleteDialog d) ->
-                    applyEdit d.db AfterDelete (Edit.DeleteSchema d.name) model
+                Just (AboutTab db (DeleteDialog d)) ->
+                    applyEdit db AfterDelete (Edit.DeleteSchema d.name) model
 
-                Just (CloseWorkspaceDialog d) ->
-                    closeWorkspace d.db { model | dialog = Nothing }
+                Just (AboutTab db (CloseWorkspaceDialog d)) ->
+                    closeWorkspace db { model | dialog = Nothing }
 
-                Just (NewDialog d) ->
+                Just (AboutTab db (NewDialog d)) ->
                     let
                         references =
                             case newRelation d of
@@ -909,7 +898,7 @@ update msg model =
                         create =
                             Edit.CreateSchema { name = name, kind = d.kind, references = references }
                     in
-                    applyEdit d.db
+                    applyEdit db
                         (AfterCreate name)
                         (case firstPrimitive d of
                             Just prop ->
@@ -1062,7 +1051,7 @@ sendDialog purpose request model =
         ( model, Cmd.none )
 
     else
-        send purpose request { model | dialog = Maybe.map (setProgress Sending) model.dialog }
+        send purpose request (setProgress Sending model)
 
 
 isSave : TabPurpose -> Bool
@@ -1121,23 +1110,23 @@ pick picker =
 
 
 {-| Opens a dialog that says which schemas use one -}
-askUsers : String -> String -> Dialog -> Model -> ( Model, Cmd Msg )
+askUsers : String -> String -> TabDialog -> Model -> ( Model, Cmd Msg )
 askUsers db name dialog model =
-    query PDialogUsers db (Query.Users name) { model | dialog = Just dialog }
+    query PDialogUsers db (Query.Users name) (showDialog (AboutTab db dialog) model)
 
 
-newSchema : String -> String -> String -> NewSchema
-newSchema db name kind =
-    { db = db, kind = kind, name = name, children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, primitive = Nothing, error = Nothing }
+newSchema : String -> String -> NewSchema
+newSchema name kind =
+    { kind = kind, name = name, children = [], query = "", suggestions = [], next = Nothing, itemsAre = AllOf, primitive = Nothing }
 
 
 newSuggestions : Model -> ( Model, Cmd Msg )
 newSuggestions model =
-    case model.dialog of
-        Just (NewDialog d) ->
+    case Maybe.map .body model.dialog of
+        Just (AboutTab db (NewDialog d)) ->
             case newRelation d of
                 Just relation ->
-                    suggest ForNew d.db d.kind relation "" d.query model
+                    suggest ForNew db d.kind relation "" d.query model
 
                 Nothing ->
                     ( model, Cmd.none )

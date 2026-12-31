@@ -3,7 +3,7 @@ module View.Dialog exposing (dialogView)
 {-| The dialogs.
 -}
 
-import Dialogs exposing (commitsOnto, dialogDb)
+import Dialogs exposing (commitsOnto)
 import Dict
 import Element exposing (..)
 import Element.Background as Background
@@ -29,11 +29,6 @@ dialogView model =
             none
 
         Just dialog ->
-            let
-                -- the tab it is about
-                tab =
-                    dialogDb dialog |> Maybe.andThen (\db -> Dict.get db model.tabs)
-            in
             el [ width fill, height fill, Background.color scrim ]
                 (column
                     [ centerX
@@ -47,7 +42,13 @@ dialogView model =
                     , htmlAttribute (Html.Attributes.attribute "role" "dialog")
                     , htmlAttribute (Html.Attributes.attribute "aria-modal" "true")
                     ]
-                    (dialogBody model.gitHub tab dialog)
+                    (case dialog.body of
+                        SignInDialog d ->
+                            signInBody model.gitHub dialog.progress d.token
+
+                        AboutTab db body ->
+                            dialogBody model.gitHub (Dict.get db model.tabs) dialog.progress body
+                    )
                 )
 
 
@@ -91,8 +92,43 @@ refusal progress =
             Nothing
 
 
-dialogBody : GitHubInfo -> Maybe Tab -> Dialog -> List (Element Msg)
-dialogBody gitHub tab dialog =
+{-| Why the last try was refused, and the buttons -}
+footer : Progress -> List (Element Msg) -> List (Element Msg)
+footer progress buttons =
+    [ dialogError (refusal progress), row [ spacing 8, alignRight ] buttons ]
+
+
+{-| The footer of a form sent to GitHub, which takes a while: waiting shows in place of the
+button until the answer comes -}
+sendFooter : Progress -> { waiting : String, msg : Msg, label : String } -> List (Element Msg)
+sendFooter progress { waiting, msg, label } =
+    footer progress
+        [ closeButton progress
+        , if progress == Sending then
+            el [ paddingXY 12 6, Font.color grey ] (text waiting)
+
+          else
+            primaryButton msg label
+        ]
+
+
+signInBody : GitHubInfo -> Progress -> String -> List (Element Msg)
+signInBody gitHub progress token =
+    [ el [ Font.size 16, Font.semiBold ] (text "Sign in to GitHub")
+    , paragraph []
+        [ text "Paste a personal access token. The editor keeps it for this browser tab only: it is gone when you close the tab or sign out." ]
+    , paragraph [ Font.color grey, Font.size 12 ]
+        [ text ("A fine-grained token needs access to " ++ gitHub.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
+        , newTabLink [ Font.color linkBlue ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
+        ]
+    , Input.currentPassword [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), htmlAttribute (Html.Attributes.id "github-token"), onKey "Enter" SignIn ]
+        { onChange = SetToken, text = token, placeholder = Just (Input.placeholder [] (text "github_pat_…")), label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Token"), show = False }
+    ]
+        ++ sendFooter progress { waiting = "Checking…", msg = SignIn, label = "Sign in" }
+
+
+dialogBody : GitHubInfo -> Maybe Tab -> Progress -> TabDialog -> List (Element Msg)
+dialogBody gitHub tab progress dialog =
     let
         ws =
             Maybe.andThen workspaceOf tab
@@ -109,38 +145,15 @@ dialogBody gitHub tab dialog =
               else
                 paragraph [ Font.size 12, Font.color amber ]
                     [ text "Property names equal schema names, so every document that uses this one as a key must change too: a breaking change." ]
-            , dialogError d.error
-            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", primaryButton ConfirmDialog "Rename" ]
             ]
+                ++ footer progress [ button [] CloseDialog "Cancel", primaryButton ConfirmDialog "Rename" ]
 
         DeleteDialog d ->
             [ el [ Font.size 16, Font.semiBold ] (text ("Delete " ++ d.name ++ "?"))
             , usersSummary d.name d.users "their references to it are removed too."
             , paragraph [ Font.color grey, Font.size 12 ] [ text "Undo brings it back with its references." ]
-            , dialogError d.error
-            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color white, Border.color red ] ConfirmDialog "Delete" ]
             ]
-
-        SignInDialog d ->
-            [ el [ Font.size 16, Font.semiBold ] (text "Sign in to GitHub")
-            , paragraph []
-                [ text "Paste a personal access token. The editor keeps it for this browser tab only: it is gone when you close the tab or sign out." ]
-            , paragraph [ Font.color grey, Font.size 12 ]
-                [ text ("A fine-grained token needs access to " ++ gitHub.taxonomyRepo ++ ", or to your fork of it, with Contents and Pull requests set to Read and write. A classic token needs the public_repo scope. ")
-                , newTabLink [ Font.color linkBlue ] { url = "https://github.com/settings/personal-access-tokens/new", label = text "Create a token on GitHub" }
-                ]
-            , Input.currentPassword [ paddingXY 8 6, htmlAttribute (Html.Attributes.autofocus True), htmlAttribute (Html.Attributes.id "github-token"), onKey "Enter" SignIn ]
-                { onChange = SetToken, text = d.token, placeholder = Just (Input.placeholder [] (text "github_pat_…")), label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Token"), show = False }
-            , dialogError (refusal d.progress)
-            , row [ spacing 8, alignRight ]
-                [ closeButton d.progress
-                , if d.progress == Sending then
-                    el [ paddingXY 12 6, Font.color grey ] (text "Checking…")
-
-                  else
-                    primaryButton SignIn "Sign in"
-                ]
-            ]
+                ++ footer progress [ button [] CloseDialog "Cancel", button [ Background.color red, Font.color white, Border.color red ] ConfirmDialog "Delete" ]
 
         SavedDialog saved ->
             [ el [ Font.size 16, Font.semiBold ] (text "Saved to GitHub")
@@ -236,16 +249,8 @@ dialogBody gitHub tab dialog =
                 newBranchField
             , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "save-message"), onKey "Enter" SaveToGitHub ]
                 { onChange = SetSaveMessage, text = d.message, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Commit message") }
-            , dialogError (refusal d.progress)
-            , row [ spacing 8, alignRight ]
-                [ closeButton d.progress
-                , if d.progress == Sending then
-                    el [ paddingXY 12 6, Font.color grey ] (text "Saving…")
-
-                  else
-                    primaryButton SaveToGitHub "Save"
-                ]
             ]
+                ++ sendFooter progress { waiting = "Saving…", msg = SaveToGitHub, label = "Save" }
 
         PullDialog d ->
             let
@@ -264,16 +269,8 @@ dialogBody gitHub tab dialog =
                 ]
             , Input.text [ paddingXY 8 6, htmlAttribute (Html.Attributes.id "pull-title"), htmlAttribute (Html.Attributes.autofocus True), onKey "Enter" CreatePull ]
                 { onChange = SetPullTitle, text = d.title, placeholder = Nothing, label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text "Title") }
-            , dialogError (refusal d.progress)
-            , row [ spacing 8, alignRight ]
-                [ closeButton d.progress
-                , if d.progress == Sending then
-                    el [ paddingXY 12 6, Font.color grey ] (text "Opening…")
-
-                  else
-                    primaryButton CreatePull "Open pull request"
-                ]
             ]
+                ++ sendFooter progress { waiting = "Opening…", msg = CreatePull, label = "Open pull request" }
 
         ReviewDialog d ->
             let
@@ -288,18 +285,10 @@ dialogBody gitHub tab dialog =
                 , label = Input.labelAbove [ Font.color grey, Font.size 12 ] (text (if approve then "Comment (optional)" else "What should change"))
                 , spellcheck = True
                 }
-            , dialogError (refusal d.progress)
-            , row [ spacing 8, alignRight ]
-                [ closeButton d.progress
-                , if d.progress == Sending then
-                    el [ paddingXY 12 6, Font.color grey ] (text "Sending…")
-
-                  else
-                    primaryButton SubmitReview (if approve then "Approve" else "Request changes")
-                ]
             ]
+                ++ sendFooter progress { waiting = "Sending…", msg = SubmitReview, label = (if approve then "Approve" else "Request changes") }
 
-        MergeDialog d ->
+        MergeDialog ->
             case Maybe.andThen (.saved >> .pull) ws of
                 Just pr ->
                     [ el [ Font.size 16, Font.semiBold ] (text ("Merge pull request #" ++ String.fromInt pr.number ++ "?"))
@@ -318,16 +307,8 @@ dialogBody gitHub tab dialog =
                                    )
                             )
                         ]
-                    , dialogError (refusal d.progress)
-                    , row [ spacing 8, alignRight ]
-                        [ closeButton d.progress
-                        , if d.progress == Sending then
-                            el [ paddingXY 12 6, Font.color grey ] (text "Merging…")
-
-                          else
-                            primaryButton MergePull "Merge"
-                        ]
                     ]
+                        ++ sendFooter progress { waiting = "Merging…", msg = MergePull, label = "Merge" }
 
                 Nothing ->
                     [ button [] CloseDialog "Close" ]
@@ -423,6 +404,5 @@ dialogBody gitHub tab dialog =
 
               else
                 none
-            , dialogError d.error
-            , row [ spacing 8, alignRight ] [ button [] CloseDialog "Cancel", primaryButton ConfirmDialog "Create" ]
             ]
+                ++ footer progress [ button [] CloseDialog "Cancel", primaryButton ConfirmDialog "Create" ]

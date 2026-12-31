@@ -12,7 +12,7 @@ module Suggest exposing
 -}
 
 import Answer
-import Dialogs exposing (newRelation, setNew)
+import Dialogs exposing (changeDialog, isAbout, newRelation, setNew)
 import Edit exposing (Relation)
 import Json.Decode as D
 import Model exposing (..)
@@ -89,14 +89,12 @@ suggestionsArrived db for append rows model =
             setSchema db (\s -> { s | picker = Maybe.map (\p -> { p | suggestions = extend p.suggestions found, next = next }) s.picker }) model
 
         ForNew ->
-            setNew
-                (\d ->
-                    if d.db == db then
-                        { d | suggestions = extend d.suggestions (List.filter (\( n, _ ) -> not (List.member n d.children)) found), next = next }
+            if isAbout db model then
+                changeDialog
+                    (setNew (\d -> { d | suggestions = extend d.suggestions (List.filter (\( n, _ ) -> not (List.member n d.children)) found), next = next }))
+                    model
 
-                    else
-                        d
-                )
+            else
                 model
 
 
@@ -107,7 +105,7 @@ moreSuggestions for s model =
         ( model, Cmd.none )
 
     else
-        case ( for, model.dialog ) of
+        case ( for, Maybe.map .body model.dialog ) of
             ( ForPicker, _ ) ->
                 onHeader
                     (\db page header m ->
@@ -121,11 +119,11 @@ moreSuggestions for s model =
                     )
                     model
 
-            ( ForNew, Just (NewDialog d) ) ->
+            ( ForNew, Just (AboutTab db (NewDialog d)) ) ->
                 case ( d.next, newRelation d ) of
                     ( Just after, Just relation ) ->
-                        setNew (\x -> { x | next = Nothing }) model
-                            |> suggestPage (PSuggestMore for) d.db d.kind relation "" d.query after
+                        changeDialog (setNew (\x -> { x | next = Nothing })) model
+                            |> suggestPage (PSuggestMore for) db d.kind relation "" d.query after
 
                     _ ->
                         ( model, Cmd.none )
