@@ -5,7 +5,8 @@ PRAGMA foreign_keys = ON;
 
 -- One row per entry in components.schemas
 CREATE TABLE schema (
-  id          INTEGER PRIMARY KEY,
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,  -- a deleted schema's id is not given to
+                                        -- another, since undoing the delete needs it back
   name        TEXT NOT NULL UNIQUE,
   kind        TEXT NOT NULL CHECK (kind IN ('array', 'object', 'element', 'item_type')),
   description TEXT NOT NULL DEFAULT '',  -- always exported, even when empty

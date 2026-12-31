@@ -220,3 +220,22 @@
                  (assert/deepEqual (dump db) end "redo"))
                (.close db))))
           (clj->js (h/fc-options 30))))))
+
+(test "undo and redo still work after a schema others made is taken in, where one of mine was deleted"
+      ^:async (fn []
+        (let [{:keys [db]} (js-await (import/import-yaml h/master-text))
+              mine {:tag "CreateSchema" :name "FooMine" :kind "object" :references []}
+              before (dump db)]
+          (ok! db mine)
+          (ok! db {:tag "DeleteSchema" :id "FooMine"})
+          (assert/ok (:ok (edit/apply-unlogged! db (assoc mine :name "BarTheirs"))))
+          (undo-all! db)
+          (assert/equal (id-of db "FooMine") js/undefined)
+          ;; undone now, FooMine's place is still not another's
+          (assert/ok (:ok (edit/apply-unlogged! db (assoc mine :name "BazTheirs"))))
+          (redo-all! db)
+          (undo-all! db)
+          (doseq [n ["BarTheirs" "BazTheirs"]]
+            (assert/ok (:ok (edit/apply-unlogged! db {:tag "DeleteSchema" :id n}))))
+          (assert/deepEqual (dump db) before)
+          (.close db))))
