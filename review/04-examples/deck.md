@@ -34,13 +34,13 @@ A node's generator, from the seed and its path.
 `model` reads the taxonomy into maps once.
 It lives in its own namespace, since the resolved definition (deck 11) walks the same maps.
 
-@code bridge/bridge.cljs::taxonomy-model
+@code bridge/workspace.cljs::taxonomy-model
 
 The bridge keeps it per workspace.
 
-@code bridge/bridge.cljs::changed!
+@code bridge/workspace.cljs::edited!
 
-It drops it after any edit (`changed!`), so Regenerate does not query SQLite.
+It drops it after any edit (`edited!`), so Regenerate does not query SQLite.
 
 # Values
 

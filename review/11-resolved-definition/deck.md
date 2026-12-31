@@ -73,7 +73,7 @@ The result is the data, the text, and the text's lines split into code, comment 
 
 ## In the app {#app}
 
-@code bridge/bridge.cljs::handle.Definition
+@code bridge/bridge.cljs::definition-answer
 
 The bridge answers from the cached model and the workspace's connection; Copy and Download get the same text.
 

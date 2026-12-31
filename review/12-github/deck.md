@@ -48,7 +48,7 @@ The workspace learns whether it is on a branch, which a save can commit to, unle
 
 The YAML is read if the commit has it, else the JSON it was converted from.
 
-@code bridge/bridge.cljs::source-text
+@code bridge/source.cljs::read-source
 
 The workspace keeps the repository and commit it came from, and the branch it is on.
 
@@ -106,9 +106,9 @@ The branch name defaults to the time, so it is unlikely to be taken; a taken one
 On a pull request, only the person who opened it commits onto its branch; a reviewer's edits go to a branch of their own.
 The bridge refuses it too.
 
-@code bridge/bridge.cljs::saved!
+@code bridge/workspace.cljs::saved-onto!
 
-After a save the commit is the workspace's saved state: nothing is left to save, and the next save builds on it.
+After a save the commit is the workspace's saved state: nothing is left to save but edits made while it ran, and the next save builds on it.
 A pull request saved to a new branch becomes that branch's workspace, its changes counted from the commit.
 
 @code src/Requests.elm::moveWorkspace
@@ -119,7 +119,7 @@ A workspace is known by its source, so a save to a new branch moves it there: it
 
 A new branch from the current main must not undo what was merged since the workspace's file was made.
 
-@code bridge/bridge.cljs::start-text
+@code bridge/saving.cljs::start-text
 
 What the workspace changed is measured from where it started: the bundled file as built in, or the commit where a fork's branch left main.
 A branch with nothing in common with main is refused.
@@ -133,17 +133,17 @@ Those changes are made again on main as it is now.
 Where both sides changed the same thing, or one deletes what the other uses, nothing is saved and the dialog names the changes that clash.
 So neither side's work is overwritten unseen.
 
-@code bridge/bridge.cljs::save-new!
+@code bridge/saving.cljs::save-new!
 
 Once the commit is made, the workspace takes in what main brought, so it shows what was saved.
 
-@code bridge/bridge.cljs::on-main
+@code bridge/saving.cljs::on-main
 
 A file from disk has no known past, so it is saved whole, and the form says so.
 
 ## Pull requests {#pulls}
 
-@code bridge/bridge.cljs::open-pull!
+@code bridge/saving.cljs::open-pull!
 
 Open a pull request, offered after a save and on a branch with nothing to save, asks only for a title.
 The description is the change log since the branch left the taxonomy repository's default branch.
@@ -155,7 +155,7 @@ A pull request opens at its head commit.
 Its changes are measured from the merge base, where its branch left the base, as GitHub's own diff is, so the Changes view shows the whole pull request.
 A base with no taxonomy the editor reads leaves them measured from the head.
 
-@code bridge/bridge.cljs::changes
+@code bridge/changes.cljs::changes
 
 So a pull request's workspace has two counts: its changes since the base, and what is not yet saved, which Save and the warning on closing go by.
 

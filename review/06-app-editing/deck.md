@@ -213,7 +213,7 @@ They appear with the first edit, beside Save to GitHub…, since all three are a
 
 ## Unsaved work {#unsaved}
 
-@code bridge/bridge.cljs::unsaved?
+@code bridge/workspace.cljs::unsaved?
 
 Workspaces live only in the page.
 

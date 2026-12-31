@@ -43,9 +43,10 @@ That is how a slow answer never overwrites a newer view.
 
 ## The bridge answers {#handle}
 
-@code bridge/bridge.cljs::handle
+@code bridge/bridge.cljs::handlers
 
-`handle` is one `case` over the request's tag.
+`handlers` maps each request's tag to what answers it, and `handle` adds the id and turns an error into an answer.
+The work is in modules beside it: `workspace` (the open files, and the only code that sets what one holds), `source`, `changes`, `saving`, `deliver` and `github`.
 
 @code core/src/taxonomy/queries.cljs::run
 
@@ -58,7 +59,7 @@ Edits, undo and redo go through the core's `edit` namespace and come back with t
 
 ## Workspaces {#workspaces}
 
-@code bridge/bridge.cljs::workspaces
+@code bridge/workspace.cljs::workspaces
 
 Each open file is a workspace: an in-memory SQLite database named by its source (`bundled`, `local-1` for the first file opened from disk, or a GitHub branch or pull request).
 The bridge keeps the text it was opened from too, for the Changes view (deck 07).

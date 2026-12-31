@@ -26,7 +26,7 @@ A tab's file is loading, could not open, or is open as a `Workspace`.
 Any YAML file opens from disk through elm/file, into its own workspace (`local-1`, `local-2`...).
 A file read from disk lives only in this page: after a reload its tab says to open it again.
 
-@code bridge/bridge.cljs::source-text
+@code bridge/source.cljs::read-source
 
 The bridge fetches the bundled file, asks GitHub for a branch or a pull request, or takes the text Elm read from disk.
 
@@ -37,7 +37,7 @@ The bridge fetches the bundled file, asks GitHub for a branch or a pull request,
 A tab that is still loading says so.
 One that failed gives the reason and Try again, which loads into the same tab; a file from disk cannot be read again, so its tab offers Open a file… instead.
 
-@code bridge/bridge.cljs::opening
+@code bridge/workspace.cljs::opening
 
 A tab can be closed while its file loads, and the same file opened again before the first answer comes.
 The bridge remembers which request is loading each file, and discards what any other request loaded.
@@ -313,7 +313,7 @@ The rest stays as it was.
 
 Copy (in the corner of the code box, deck 11) and Download ask for the whole example and the bridge delivers it itself, so megabytes of JSON never cross the ports.
 
-@code bridge/bridge.cljs::download!
+@code bridge/deliver.cljs::download!
 
 A download is a link to a Blob, clicked.
 

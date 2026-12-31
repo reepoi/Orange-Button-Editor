@@ -2,7 +2,7 @@
 
 ## Changes are a diff {#idea}
 
-@code bridge/bridge.cljs::changes
+@code bridge/changes.cljs::changes
 
 The Changes view does not keep its own record of what you did: it diffs the workspace against the file it was opened from (deck 03).
 So it shows the net change (an edit undone by hand does not appear), in the same edits a pull request would carry, and it can never drift from the database.
@@ -10,12 +10,12 @@ It compares schemas only, which are all the editor edits.
 
 ## The base, imported once {#base}
 
-@code bridge/bridge.cljs::base-of
+@code bridge/workspace.cljs::conn-of
 
 The bridge keeps the text each workspace was opened from.
 The first time the changes are asked for, it imports that text again as the base and keeps it; a diff of the whole taxonomy then takes about 100 ms.
 
-@code bridge/bridge.cljs::workspaces
+@code bridge/workspace.cljs::close-all!
 
 Closing the workspace closes its base too.
 
@@ -29,7 +29,7 @@ The app asks for the changes after every edit, undo and redo, so the counts and 
 
 The answer updates the workspace's count and changed names, and refreshes the list if it is showing the `changed` filter.
 
-@code bridge/bridge.cljs::changed-names
+@code bridge/changes.cljs::changed-names
 
 The answer names the schemas changed by their names after the edits (a deleted schema is not listed, since there is nothing to show).
 
@@ -87,7 +87,7 @@ While it asks, the list stays open even if it was folded (`editsList`), so the h
 
 The request carries how many edits the list showed.
 
-@code bridge/bridge.cljs::revert!
+@code bridge/changes.cljs::revert!
 
 If the diff no longer has that many, the indexes may point at other edits, so it refuses and asks you to look again.
 Otherwise `revert!` builds the goal (the source with the other changes applied), then applies the diff from the workspace to the goal as one Compound edit.
@@ -119,12 +119,12 @@ A file from disk sends no source: it can only be compared with while it is open.
 
 ## The other side {#other}
 
-@code bridge/bridge.cljs::other-of
+@code bridge/changes.cljs::other-of
 
 An open workspace is compared as it is now, edits and all.
 Anything else is read and imported once and kept with the workspace until it is compared with something else; closing the workspace closes it.
 
-@code bridge/bridge.cljs::compare
+@code bridge/changes.cljs::compare
 
 The list is the diff from the workspace to the other taxonomy: the edits that would make it match.
 That is a two-way diff, with no common base, so it also lists taking back this workspace's own changes that the other side lacks.
@@ -144,7 +144,7 @@ Every edit starts ticked.
 Unticking one unticks the edits that depend on it (`neededBy`); ticking one ticks the edits it needs (`needs`), so what is ticked always stands on its own.
 The list stays ticked as it is only while its edits stay the same.
 
-@code bridge/bridge.cljs::bring-in!
+@code bridge/changes.cljs::bring-in!
 
 Bring in sends the unticked indexes and how many edits were listed.
 As with Take back, a different count means the indexes may name other edits, so it refuses.
