@@ -44,7 +44,7 @@ The core refuses a pattern JavaScript cannot compile (deck 02).
 
 ## Declaring a primitive {#declare}
 
-@code src/View/Primitive.elm::primitiveProps
+@code src/Taxonomy.elm::primitiveProps
 
 The Declare buttons add the primitives the item type lacks, of these six.
 An inherited primitive has one too, because constants go only on a primitive declared here: under an inherited Unit the page says "Declare Unit here to narrow its enumeration."
