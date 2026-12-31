@@ -181,3 +181,26 @@
                                             "x-ob-usage-tips" ""}}}})
                                export/yaml-options))]
           (assert/equal (js-await (h/round-trip (doc {:Value {:minLength 3}}))) (doc {})))))
+
+(defn- ^:async refused
+  "Checks that the text is not imported, for the reason given"
+  [text why]
+  (js-await (assert/rejects (import/import-yaml text) (fn [e] (assert/match (.-message e) why) true))))
+
+(test "an object's member that is not named as the schema it refers to is refused, not renamed"
+      ^:async (fn []
+        (let [doc (import/parse h/master-text)
+              members (.. doc -components -schemas -Device -properties)
+              [n] (js/Object.keys members)]
+          (aset members "Foo" (aget members n))
+          (js-delete members n)
+          (js-await (refused (yaml/dump doc export/yaml-options)
+                             (js/RegExp. (str "Device \\(member_name: Foo refers to " n)))))))
+
+(test "a file that holds no taxonomy is refused"
+      ^:async (fn []
+        (doseq [text ["" "just text" "- a\n- b\n" "services:\n  db:\n    image: postgres\n" "components: {}\n"
+                      "components:\n  schemas:\n" "components:\n  schemas: []\n"]]
+          (js-await (refused text #"no components\.schemas")))
+        ;; one with no schemas yet is a taxonomy
+        (.close (:db (js-await (import/import-yaml "components:\n  schemas: {}\n"))))))

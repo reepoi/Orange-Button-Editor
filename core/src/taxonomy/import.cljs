@@ -13,6 +13,16 @@
   [text]
   (yaml/load text #js {:schema yaml/CORE_SCHEMA}))
 
+(defn- object? [x] (and (some? x) (= "object" (js/typeof x)) (not (array? x))))
+
+(defn- taxonomy!
+  "The document, when it is one with schemas, though it may have none yet. Any other file would
+  open as an empty taxonomy, and saving it would delete every schema."
+  [doc]
+  (if (and (object? doc) (object? (.-components doc)) (object? (.. doc -components -schemas)))
+    doc
+    (throw (js/Error. "The file is not a taxonomy: it has no components.schemas."))))
+
 (defn- load-rows! [conn doc]
   (.exec conn (.-staging_sql sql))
   (db/run! conn "INSERT INTO temp.raw_document VALUES (?)" [(js/JSON.stringify doc)])
@@ -34,7 +44,7 @@
   "A new database holding the taxonomy in text, and its problems from a full check. Throws
   when the file cannot be imported at all; nothing is kept then."
   [text]
-  (let [doc (sugar/desugar (parse text))
+  (let [doc (sugar/desugar (taxonomy! (parse text)))
         conn (js-await (db/open))]
     (try
       (db/transact! conn #(load-rows! conn doc))

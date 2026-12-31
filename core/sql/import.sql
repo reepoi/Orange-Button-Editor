@@ -55,26 +55,27 @@ SELECT name, kind,
 FROM part
 ORDER BY name;
 
--- References, by name first so a dangling $ref can be reported
-CREATE TEMP TABLE raw_reference (parent TEXT, relation TEXT, ref TEXT);
+-- References, by name first so a dangling $ref can be reported. member is the name an object's
+-- member has.
+CREATE TEMP TABLE raw_reference (parent TEXT, relation TEXT, ref TEXT, member TEXT);
 
-INSERT INTO temp.raw_reference  -- allOf entries of elements, item types and objects
+INSERT INTO temp.raw_reference (parent, relation, ref)  -- allOf entries of elements, item types and objects
 SELECT p.name, 'allOf', a.value ->> '$."$ref"'
 FROM part p, json_each(p.top, '$.allOf') a
 WHERE p.kind <> 'array' AND a.value -> '$."$ref"' IS NOT NULL;
 
 INSERT INTO temp.raw_reference  -- object members
-SELECT p.name, 'properties', m.value ->> '$."$ref"'
+SELECT p.name, 'properties', m.value ->> '$."$ref"', m.key
 FROM part p, json_each(p.own, '$.properties') m
 WHERE p.kind = 'object' AND m.value -> '$."$ref"' IS NOT NULL;
 
-INSERT INTO temp.raw_reference  -- an object's variants: oneOf | anyOf: [$ref, ...] beside allOf
+INSERT INTO temp.raw_reference (parent, relation, ref)  -- an object's variants: oneOf | anyOf: [$ref, ...] beside allOf
 SELECT p.name, rel.value, v.value ->> '$."$ref"'
 FROM part p, json_each('["oneOf","anyOf"]') rel,
      json_each(p.top, '$.' || rel.value) v
 WHERE p.kind = 'object' AND v.value -> '$."$ref"' IS NOT NULL;
 
-INSERT INTO temp.raw_reference  -- items: {allOf | oneOf | anyOf: [$ref, ...]}; one item schema is a one-entry allOf
+INSERT INTO temp.raw_reference (parent, relation, ref)  -- items: {allOf | oneOf | anyOf: [$ref, ...]}; one item schema is a one-entry allOf
 SELECT p.name, rel.value, i.value ->> '$."$ref"'
 FROM part p, json_each('["allOf","oneOf","anyOf"]') rel,
      json_each(p.own, '$.items.' || rel.value) i
@@ -85,6 +86,14 @@ SELECT 'dangling_ref', r.parent, r.ref
 FROM temp.raw_reference r
 LEFT JOIN schema c ON '#/components/schemas/' || c.name = r.ref
 WHERE c.id IS NULL;
+
+-- A member is named as the schema it refers to. Its name is not kept, and export would write
+-- the schema's in its place.
+INSERT INTO temp.import_problem (rule, name, detail)
+SELECT 'member_name', r.parent, r.member || ' refers to ' || c.name
+FROM temp.raw_reference r
+JOIN schema c ON '#/components/schemas/' || c.name = r.ref
+WHERE r.ref <> '#/components/schemas/' || r.member;
 
 INSERT INTO schema_reference (parent_id, child_id, relation)
 SELECT p.id, c.id, r.relation
