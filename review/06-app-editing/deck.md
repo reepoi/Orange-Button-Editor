@@ -156,8 +156,11 @@ In the New schema dialog an array gets the same choice.
 
 @code src/Model.elm::Dialog
 
-Each dialog has its own form.
-One about a tab names the tab.
+What every dialog has is kept once: how sending its form is going, and why it was last refused.
+
+@code src/Model.elm::DialogBody
+
+All but signing in are about a tab, which is named here, so each dialog's own form holds only what it asks.
 
 @code src/Main.elm::update.OpenRename
 
