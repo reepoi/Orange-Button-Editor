@@ -225,6 +225,24 @@ test("export after edits", async () => {
   expect(y).not.toContain("deprecated: false");
 });
 
+test("a schema created again after its creation was undone is shown", async () => {
+  const create = async () => {
+    await page.getByText("+ New schema").click();
+    await page.getByRole("dialog").getByRole("radio", { name: "object" }).click();
+    await page.getByLabel("Name").fill("MadeTwice");
+    await page.getByRole("button", { name: "Create" }).click();
+    await page.getByRole("dialog").waitFor({ state: "detached" });
+  };
+  const missing = page.getByText(/There is no schema named/);
+  await create();
+  await page.waitForURL(/s=MadeTwice/);
+  await page.getByRole("button", { name: /^Undo/ }).click();
+  await missing.waitFor();
+  await create();
+  await missing.waitFor({ state: "detached" });
+  await page.getByRole("button", { name: "Delete…" }).waitFor();
+});
+
 test("no page errors", () => {
   expect(errors).toEqual([]);
 });

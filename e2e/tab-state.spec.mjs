@@ -17,7 +17,7 @@ const R = `/repos/${repo}`;
 const bundled = fs.readFileSync(new URL("../Master-OB-OpenAPI.yaml", import.meta.url), "utf8");
 
 async function gitHub(page) {
-  const fake = { hold: null, holdPulls: null, saves: 0, reviews: [], opened: 0 };
+  const fake = { hold: null, holdPulls: null, saves: 0, reviews: [], opened: 0, limited: false };
   const pull = {
     number: 8, title: "Mine", html_url: `https://github.com/${repo}/pull/8`, user: { login: "tester" },
     state: "open", merged: false, draft: false, mergeable: true, mergeable_state: "clean",
@@ -39,6 +39,7 @@ async function gitHub(page) {
     if (path === `${R}/pulls/12`) return json(200, { ...pull, number: 12 });
     if (path === `${R}/pulls` && method === "POST") { fake.opened++; if (fake.holdPulls) await fake.holdPulls; return json(201, { ...pull, number: 12 }); }
     if (path === `${R}/pulls/8/reviews`) { fake.reviews.push(JSON.parse(req.postData())); return json(200, { id: 1 }); }
+    if (path === `${R}/pulls` && fake.limited) return json(403, { message: "API rate limit exceeded" });
     if (path === `${R}/pulls`) return json(200, [pull]);
     if (path.startsWith(`${R}/compare/`)) return json(200, { merge_base_commit: { sha: "main-sha" } });
     if (path === `${R}/commits/main`) return text("main-sha");
@@ -237,4 +238,23 @@ test("a workspace is not saved while a pull request is being opened from it", as
   await page.getByText("Commit to my-edits").click();
   await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
   await expect.poll(() => fake.saves).toBe(2);
+});
+
+test("the open pull requests are asked for again after a failure: on signing in, and on coming back", async ({ page }) => {
+  const fake = await gitHub(page);
+  const pulls = page.locator("#open-pulls");
+  fake.limited = true;
+  await page.goto("/");
+  await expect(pulls).toContainText("rate limit");
+  await page.getByRole("button", { name: `Open ${B}` }).click();
+  await loaded(page);
+  fake.limited = false;
+  await page.getByRole("link", { name: "Orange Button Taxonomy Editor" }).click();
+  await expect(pulls).toContainText("Mine");
+  fake.limited = true;
+  await page.goto("/");
+  await expect(pulls).toContainText("rate limit");
+  fake.limited = false;
+  await signIn(page);
+  await expect(pulls).toContainText("Mine");
 });

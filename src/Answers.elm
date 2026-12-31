@@ -10,7 +10,7 @@ import Dict exposing (Dict)
 import Json.Decode as D
 import Json.Encode as E
 import Model exposing (..)
-import Requests exposing (andThen, forget, load, moveWorkspace, refresh, refreshList, refreshPull, requestChanges, requestCompare, setParamsOf, settle)
+import Requests exposing (andThen, forget, load, loadPulls, moveWorkspace, refresh, refreshList, refreshPull, requestChanges, requestCompare, setParamsOf, settle)
 import Route exposing (SchemaTab(..), Source(..))
 import Search
 import Set
@@ -108,8 +108,21 @@ applied db after value model =
                     updated
                 )
 
+        -- the schema gone to is loaded as the params change to it; when it was selected already,
+        -- as one is that was not there, it is loaded again
         go push change =
-            refreshList db (closeDialogOf db updated) |> andThen (setParamsOf db push change)
+            let
+                stays =
+                    Dict.get db model.tabs |> Maybe.map (\tab -> (change tab.params).selected == tab.params.selected)
+            in
+            closeDialogOf db updated
+                |> (if stays == Just True then
+                        refresh db
+
+                    else
+                        refreshList db
+                   )
+                |> andThen (setParamsOf db push change)
     in
     (case after of
         AfterDraft name key ->
@@ -201,11 +214,12 @@ failed purpose err model =
     in
     case purpose of
         PForks ->
-            -- suggestions are a help: without them the fields still take any text
-            { model | gitHub = { gitHub | forks = Just [] } }
+            -- suggestions are a help: without them the fields still take any text, and entering
+            -- one asks again
+            model
 
-        PRefs key ->
-            { model | gitHub = { gitHub | refs = Dict.insert key { branches = [], tags = [] } gitHub.refs } }
+        PRefs _ ->
+            model
 
         PPulls ->
             { model | gitHub = { gitHub | pulls = Just (Err err) } }
@@ -435,6 +449,16 @@ signedInAs user model =
     -- the pull requests' bars learn whether one can merge
     Dict.keys model.tabs
         |> List.foldl (\db -> andThen (refreshPull db)) ( setUser (Just user) { model | dialog = dialog }, Cmd.none )
+        |> andThen
+            (\m ->
+                -- GitHub answers more to someone signed in
+                case m.gitHub.pulls of
+                    Just (Err _) ->
+                        loadPulls m
+
+                    _ ->
+                        ( m, Cmd.none )
+            )
         |> andThen
             (\m ->
                 case next of

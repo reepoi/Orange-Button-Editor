@@ -12,6 +12,7 @@ module Requests exposing
     , loadExample
     , loadForks
     , loadMore
+    , loadPulls
     , loadRefs
     , moveWorkspace
     , openTab
@@ -712,14 +713,26 @@ forEdit i lists =
 
 
 {-| The taxonomy repository's open pull requests, for the start screen: asked for once a
-page load -}
+page load, and again after a failure -}
 loadPulls : Model -> ( Model, Cmd Msg )
 loadPulls model =
-    if model.gitHub.pulls /= Nothing || List.member PPulls (Dict.values model.pending) then
+    let
+        gitHub =
+            model.gitHub
+
+        listed =
+            case gitHub.pulls of
+                Just (Ok _) ->
+                    True
+
+                _ ->
+                    False
+    in
+    if listed || List.member PPulls (Dict.values model.pending) then
         ( model, Cmd.none )
 
     else
-        send PPulls Request.Pulls model
+        send PPulls Request.Pulls { model | gitHub = { gitHub | pulls = Nothing } }
 
 
 {-| Gives a workspace a new source, which a save to a new branch or a new pull request does:
