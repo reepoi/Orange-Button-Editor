@@ -1,6 +1,6 @@
 # Tests every pull request and push, and deploys pushes to elm-rewrite to
-# https://obeditordev.oballiance.org (see infra/README.md). Until the repository has the variables
-# that infra/README.md sets, only the tests run.
+# https://obeditordev.oballiance.org (see infra/README.md). Until the repository's
+# DEPLOY_DEV variable is true, only the tests run.
 name: Dev site
 
 on:
@@ -62,7 +62,7 @@ jobs:
     name: Terraform plan
     # A pull request from a fork gets no AWS sign-in, and so no plan
     if: >-
-      github.event_name == 'pull_request' && vars.DEV_PLAN_ROLE_ARN != ''
+      github.event_name == 'pull_request' && vars.DEPLOY_DEV == 'true'
       && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -73,14 +73,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/infra
         with:
-          role: ${{ vars.DEV_PLAN_ROLE_ARN }}
-          state-bucket: ${{ vars.TF_STATE_BUCKET }}
+          role: ob-editor-dev-plan
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
       - run: bb infra/ci.clj plan
 
   deploy:
     name: Deploy
     needs: [unit, browser]
-    if: github.event_name == 'push' && vars.DEV_DEPLOY_ROLE_ARN != ''
+    if: github.event_name == 'push' && vars.DEPLOY_DEV == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # One at a time, and one that has started is never cut off halfway
@@ -101,8 +101,8 @@ jobs:
           path: dist
       - uses: ./.github/actions/infra
         with:
-          role: ${{ vars.DEV_DEPLOY_ROLE_ARN }}
-          state-bucket: ${{ vars.TF_STATE_BUCKET }}
+          role: ob-editor-dev-deploy
+          account-id: ${{ secrets.AWS_ACCOUNT_ID }}
       - run: terraform -chdir=infra/dev apply -input=false -auto-approve
       - run: bb infra/ci.clj upload dist
       - run: bb infra/ci.clj check dist

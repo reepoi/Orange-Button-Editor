@@ -35,8 +35,9 @@ This is done once, with Terraform 1.17 and administrator access to the OB Allian
 
 6. On GitHub, make an environment named `dev` (Settings, Environments), and under Deployment branches allow only `elm-rewrite`.
    To approve each deploy, add yourself there as a required reviewer.
-7. On GitHub, set the three variables that `terraform output github_variables` shows (Settings, Secrets and variables, Actions, Variables), as repository variables.
-   Until they are set, the workflow only runs the tests.
+7. On GitHub (Settings, Secrets and variables, Actions), set a repository secret `AWS_ACCOUNT_ID` to the account's number, and a repository variable `DEPLOY_DEV` to `true`.
+   The workflow makes the roles' and the state bucket's names from the number, which GitHub hides in the public logs because it is a secret.
+   Until `DEPLOY_DEV` is `true`, the workflow only runs the tests.
 8. Push to `elm-rewrite`, or run the last workflow again.
    The deploy's summary shows the CloudFront address.
 9. At Wix, add a CNAME record from `obeditordev` to that address.
@@ -51,7 +52,7 @@ To plan locally with your own AWS sign-in:
 
 ```bash
 cd infra/dev
-terraform init -backend-config="bucket=<TF_STATE_BUCKET>"
+terraform init -backend-config="bucket=oballiance-terraform-state-<account number>"
 terraform plan -lock=false
 ```
 

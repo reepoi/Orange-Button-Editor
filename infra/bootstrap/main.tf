@@ -113,12 +113,3 @@ output "certificate_record" {
   description = "To add at Wix"
   value       = module.dev.certificate_record
 }
-
-output "github_variables" {
-  description = "To set as variables of the GitHub repository"
-  value = {
-    TF_STATE_BUCKET     = aws_s3_bucket.state.id
-    DEV_PLAN_ROLE_ARN   = module.dev.plan_role_arn
-    DEV_DEPLOY_ROLE_ARN = module.dev.deploy_role_arn
-  }
-}

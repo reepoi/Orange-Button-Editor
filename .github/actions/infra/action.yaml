@@ -4,10 +4,10 @@ description: Installs Babashka and Terraform, signs in to AWS and opens infra/de
 
 inputs:
   role:
-    description: ARN of the AWS role to sign in as
+    description: Name of the AWS role to sign in as
     required: true
-  state-bucket:
-    description: The bucket that holds Terraform's state
+  account-id:
+    description: The AWS account's number, from a secret, so that GitHub hides it in the public logs
     required: true
 
 runs:
@@ -32,10 +32,11 @@ runs:
         terraform_wrapper: false
     - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
       with:
-        role-to-assume: ${{ inputs.role }}
+        role-to-assume: arn:aws:iam::${{ inputs.account-id }}:role/${{ inputs.role }}
+        mask-aws-account-id: true
         aws-region: us-east-1
     - name: Open Terraform's state
       shell: bash
       env:
-        BUCKET: ${{ inputs.state-bucket }}
+        BUCKET: oballiance-terraform-state-${{ inputs.account-id }}
       run: terraform -chdir=infra/dev init -input=false -lockfile=readonly -backend-config="bucket=$BUCKET"

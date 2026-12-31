@@ -275,14 +275,6 @@ resource "aws_iam_role_policy" "deploy" {
   policy = data.aws_iam_policy_document.deploy.json
 }
 
-output "plan_role_arn" {
-  value = aws_iam_role.plan.arn
-}
-
-output "deploy_role_arn" {
-  value = aws_iam_role.deploy.arn
-}
-
 output "certificate_record" {
   description = "The DNS record that proves the hostname is ours, so the certificate is issued and renewed"
   value = one([
