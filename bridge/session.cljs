@@ -13,7 +13,8 @@
 
 (def ^:private state
   (atom (signin/initial (try (js/JSON.parse (js/sessionStorage.getItem stored))
-                             (catch :default _ nil)))))
+                             (catch :default _ nil))
+                        (oauth/flagged?))))
 
 (defn- session [] (or (:session @state) nil))
 

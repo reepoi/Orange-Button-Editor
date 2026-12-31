@@ -18,9 +18,10 @@
     (and (some? ends) (< (- ends now) 300000))))
 
 (defn initial
-  "The state of a tab that kept session, or nil, from before a reload"
-  [session]
-  (if (:login session) {:is "in" :session session} {:is "out"}))
+  "The state of a tab that kept session, or nil, from before a reload. flagged tells whether the
+  browser has a sign-in: if not, another tab signed out while this one could not hear it."
+  [session flagged]
+  (if (and flagged (:login session)) {:is "in" :session session} {:is "out"}))
 
 (defn awaits?
   "Whether a renewal in place of the token stale, nil for a tab that is joining, is still of use"

@@ -209,6 +209,21 @@ test("signing out while a new tab is joining from the cookie stays signed out", 
   expect(gh.cookie).toBe(false);
 });
 
+test("a tab away from the editor while another signs out comes back signed out", async ({ page, context }) => {
+  await open(page);
+  await signIn(page);
+  const other = await context.newPage();
+  await open(other);
+  await expect(who(other)).toHaveText("@tester");
+  await other.goto("about:blank"); // hears nothing there, as during a reload
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect.poll(() => gh.auth.at(-1)).toBe("/auth/signout");
+  await open(other);
+  await expect(out(other)).toBeVisible();
+  expect(await other.evaluate(() => sessionStorage.getItem("ob-editor.session"))).toBe(null);
+  await expect(out(page)).toBeVisible();
+});
+
 test("a sign-in that has ended signs out every tab", async ({ page, context }) => {
   await open(page);
   await signIn(page);

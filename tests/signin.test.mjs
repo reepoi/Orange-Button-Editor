@@ -11,8 +11,9 @@ const out = { is: "out" };
 const does = result => result.effects.map(e => e.do);
 
 test("a tab starts signed in, joining or signed out", () => {
-  assert.deepEqual(initial(session("a")), signedIn("a"));
-  assert.deepEqual(initial(null), out);
+  assert.deepEqual(initial(session("a"), true), signedIn("a"));
+  assert.deepEqual(initial(session("a"), false), out);
+  assert.deepEqual(initial(null, true), out);
   assert.deepEqual(step(out, { type: "start", flagged: false }), { state: out, effects: [] });
   assert.deepEqual(step(out, { type: "start", flagged: true }), { state: joining, effects: [{ do: "renew" }] });
   assert.deepEqual(step(signedIn("a"), { type: "start", flagged: true }), { state: signedIn("a"), effects: [] });
