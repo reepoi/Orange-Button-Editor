@@ -5,6 +5,7 @@
 @code playwright.config.mjs
 
 `npm run test:e2e` builds the app, and Playwright serves the build with `vite preview` and drives it in headless Chromium.
+The build is served with the deployed site's Content-Security-Policy, so anything that would be blocked there fails here (deck 13).
 The files run in parallel, and no two share a page or its in-memory workspaces, so they cannot interfere.
 
 ## One page per story {#serial}
@@ -16,7 +17,7 @@ Most files are one story: their steps run in order on one shared page, as a pers
 
 @code e2e/tabs.spec.mjs
 
-`tabs`, `tab-state` and `replay` give each test a page of its own instead, since each needs a fresh start; `afterEach` asserts the page had no errors.
+`tabs`, `tab-state`, `replay` and `sign-in` give each test a page of its own instead, since each needs a fresh start; `afterEach` asserts the page had no errors.
 
 ## Finding things as a person would {#locators}
 
@@ -83,7 +84,11 @@ A file opens while another is still loading, a failure stays in its tab with Try
 
 @code e2e/github.spec.mjs
 
-`github`: a pasted token, opening a branch and a file in the old JSON format, saving to a branch, through a fork too, opening a pull request from it, reviewing and merging one, and a reload that keeps the sign-in until Sign out, against a fake GitHub that records what the editor sent (deck 12).
+`github`: opening a branch and a file in the old JSON format, saving to a branch, through a fork too, opening a pull request from it, reviewing and merging one, and a reload that keeps the sign-in until Sign out, against a fake GitHub that records what the editor sent (deck 12).
+
+@code e2e/sign-in.spec.mjs
+
+`sign-in`: signing in through a popup, one sign-in shared and renewed by all tabs, and signing out of all of them, against a fake GitHub and a fake sign-in function (deck 12).
 
 @code e2e/replay.spec.mjs
 

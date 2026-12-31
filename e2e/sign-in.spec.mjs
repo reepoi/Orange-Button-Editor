@@ -9,6 +9,11 @@ const CORS = { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Headers
 const json = (route, status, body) => route.fulfill({ status, headers: CORS, json: body });
 const token = () => `token-${gh.n}`;
 
+// each test fails on any error in its pages, popups too
+const errors = [];
+test.beforeEach(({ context }) => { context.on("weberror", e => errors.push(e.error().message)); });
+test.afterEach(() => expect(errors.splice(0)).toEqual([]));
+
 test.beforeEach(async ({ context }) => {
   gh = { n: 0, cookie: false, expiresIn: 28800, authorize: null, auth: [], deny: false };
   await context.route("https://github.com/login/oauth/authorize?*", route => {

@@ -8,15 +8,19 @@ The editor has three layers, and each deck in `review/` follows one feature thro
   It runs in Node for the tests and in the browser for the app.
 - **The bridge** (`bridge/`, squint): owns the SQLite databases in the browser and answers requests from Elm.
 - **The app** (`src/`, Elm with elm-ui): views and state.
-  It never touches SQLite directly; it sends queries by name, and edits, through two ports.
+  It never touches SQLite directly; it sends queries by name, and edits, through ports.
+
+One part runs outside the browser: a small function (`auth/`, squint) that signing in with GitHub needs (decks 12 and 13).
 
 @code bridge/main.cljs
 
 The page starts here: Vite loads `bridge/main.cljs`, which starts Elm and wires its ports to `bridge/handle`.
+In the GitHub sign-in's popup it starts no app, and only hands over the code (deck 12).
 
 @code src/Ports.elm
 
-The two ports: one out to the bridge, one back in.
+Requests go out to the bridge on one port, and answers come back on another.
+A third, `userChanged`, is no answer: it says who is signed in when another tab signed in or out.
 
 ## One request, one answer {#ports}
 
@@ -51,7 +55,7 @@ That is how a slow answer never overwrites a newer view.
 @code bridge/bridge.cljs::handlers
 
 `handlers` maps each request's tag to what answers it, and `handle` adds the id and turns an error into an answer.
-The work is in modules beside it: `workspace` (the open files, and the only code that sets what one holds), `source`, `changes`, `saving`, `deliver` and `github`.
+The work is in modules beside it: `workspace` (the open files, and the only code that sets what one holds), `source`, `changes`, `saving`, `deliver`, `github`, and `session`, which knows who is signed in.
 
 @code core/src/taxonomy/queries.cljs::run
 
@@ -179,6 +183,7 @@ Each layer is tested where its guarantees live:
 - **The Elm tests** cover the app's pure logic: URLs read back as the route they wrote, the search language and box as properties (deck 09), what the app says of an answer it cannot read (`AnswerTest`), and that its list of primitives is the core's (`TaxonomyTest`).
 - **The browser tests** drive the built app as a person would, one story per feature, and fail on any page error (deck 10).
   GitHub is always a fake answering inside the page, so no test writes to a real repository (deck 12).
+- **The sign-in function and the site's routing** are tested in Node (decks 12 and 13).
 - `scripts/check_scales.mjs` runs first and fails on a spacing, radius or colour off the design's scales (deck 05).
 
 @code core/test/taxonomy/helpers.cljs::fc-options
@@ -189,7 +194,7 @@ Properties use a fixed seed, so a failure repeats; `FC_SEED=random` tries new ca
 
 @code package.json
 
-- `npm test`: the core's tests (example tests and fast-check properties, under `core/test/`), the bridge's, then the Elm tests (both in `tests/`).
+- `npm test`: the core's tests (example tests and fast-check properties, under `core/test/`), those of the bridge, the sign-in function and the site's routing, then the Elm tests (all in `tests/`).
 - `npm run test:e2e`: Playwright drives the built app (`e2e/`, deck 10).
 - `core/test/fixtures/edits.json` is shared: the core applies each edit, and the Elm tests check that `Edit.encode` produces it exactly.
 

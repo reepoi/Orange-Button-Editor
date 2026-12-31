@@ -16,7 +16,8 @@ Slide decks that walk through the implementation, one feature each, for slopscoo
 | `09-search` | the search language, pills and completions |
 | `10-browser-tests` | the Playwright tests |
 | `11-resolved-definition` | the OpenAPI tab: a schema as the file writes it, its elements resolved, with comments on where parts come from |
-| `12-github` | GitHub: a pasted token, opening a branch, saving to one, pull requests |
+| `12-github` | GitHub: signing in, opening a branch, saving to one, pull requests |
+| `13-deployment` | the dev site: S3, CloudFront and the sign-in function, and how a push deploys them |
 
 Anchors name their code, so they follow it as it moves:
 
