@@ -5,7 +5,7 @@ export default defineConfig({
   testDir: "e2e",
   testMatch: "*.spec.mjs",
   timeout: 60000,
-  fullyParallel: true, // files in parallel; the steps of a file in order
+  fullyParallel: true, // files in parallel, and their tests too, unless a file runs its steps in order (serial)
   reporter: [["list"]],
   use: {
     baseURL: "http://localhost:4173",

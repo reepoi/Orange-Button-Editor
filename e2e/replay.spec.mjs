@@ -8,6 +8,11 @@ import yaml from "js-yaml";
 // a save here reads the whole file twice, which takes seconds while other tests run beside it
 test.beforeEach(({ page }) => page.setDefaultTimeout(15000));
 
+// each test has a page of its own, and fails on any error in it
+const errors = [];
+test.beforeEach(({ page }) => { page.on("pageerror", e => errors.push(e.message)); });
+test.afterEach(() => expect(errors.splice(0)).toEqual([]));
+
 const repo = "reepoi/Orange-Button-Taxonomy";
 const fork = "bob/Taxonomy-Copy";
 const bundled = fs.readFileSync(new URL("../Master-OB-OpenAPI.yaml", import.meta.url), "utf8");

@@ -8,6 +8,7 @@ test.describe.configure({ mode: "serial" });
 const repo = "reepoi/Orange-Button-Taxonomy";
 const bundled = fs.readFileSync(new URL("../Master-OB-OpenAPI.yaml", import.meta.url), "utf8");
 const fake = { title: null, login: 5, reviews: 0 };
+const errors = [];
 let page;
 
 function gitHub(route) {
@@ -38,6 +39,7 @@ function gitHub(route) {
 test.beforeAll(async ({ browser, baseURL }) => {
   page = await browser.newPage({ baseURL });
   page.setDefaultTimeout(8000);
+  page.on("pageerror", e => errors.push(e.message));
   await page.route("https://api.github.com/**", gitHub);
 });
 
@@ -70,3 +72,5 @@ test("a review made whose answer cannot be read is not offered again", async () 
   await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(fake.reviews).toBe(1);
 });
+
+test("no page errors", () => expect(errors).toEqual([]));

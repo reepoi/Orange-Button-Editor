@@ -4,7 +4,7 @@
 
 @code bridge/changes.cljs::changes
 
-The Changes view does not keep its own record of what you did: it diffs the workspace against the file it was opened from (deck 03).
+The Changes view does not keep its own record of what you did: it diffs the workspace against the file it was opened from, or last saved as (deck 03).
 So it shows the net change (an edit undone by hand does not appear), in the same edits a pull request would carry, and it can never drift from the database.
 It compares schemas only, which are all the editor edits.
 
@@ -12,8 +12,12 @@ It compares schemas only, which are all the editor edits.
 
 @code bridge/workspace.cljs::conn-of
 
-The bridge keeps the text each workspace was opened from.
+The bridge keeps the text each workspace was opened from, or last saved as.
 The first time the changes are asked for, it imports that text again as the base and keeps it; a diff of the whole taxonomy then takes about 100 ms.
+
+@code bridge/workspace.cljs::measured-from
+
+A pull request's changes are measured from where its branch left the base instead (deck 12).
 
 @code bridge/workspace.cljs::close-all!
 

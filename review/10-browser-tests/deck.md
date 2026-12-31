@@ -5,14 +5,18 @@
 @code playwright.config.mjs
 
 `npm run test:e2e` builds the app, and Playwright serves the build with `vite preview` and drives it in headless Chromium.
-Each file is one story; the files run in parallel, each with its own page and therefore its own in-memory workspaces, so they cannot interfere.
+The files run in parallel, and no two share a page or its in-memory workspaces, so they cannot interfere.
 
 ## One page per story {#serial}
 
 @code e2e/changes.spec.mjs
 
-The steps of a file run in order on one shared page, as a person would use the app: each step starts where the last one left off.
+Most files are one story: their steps run in order on one shared page, as a person would use the app: each step starts where the last one left off.
 `beforeAll` opens the page and records page errors; the last test asserts there were none.
+
+@code e2e/tabs.spec.mjs
+
+`tabs`, `tab-state` and `replay` give each test a page of its own instead, since each needs a fresh start; `afterEach` asserts the page had no errors.
 
 ## Finding things as a person would {#locators}
 
@@ -38,6 +42,7 @@ The search box's value is polled until it matches.
 
 Two steps in `edit` still sleep 300 ms before reading: here, for the picker's suggestions, and before checking a retitled enumeration constant.
 They could wait for the text instead.
+Scrolling through every option sleeps 120 ms a page, and `tabs` gives the bridge 500 ms to read a late file, since a file that is discarded leaves nothing to wait for.
 
 # The stories
 

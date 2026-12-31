@@ -109,7 +109,8 @@ Figures are set right, header too, in tabular digits, so they line up.
 
 @code src/View/Palette.elm::ink
 
-Colours are named, all in one module: greys from `ink` through `grey`, `faint`, `line` and `hairline` to `wash` and `white`, one blue for links, and one colour per meaning (orange, amber, red).
+Colours are named, all in one module: greys from `ink` through `grey`, `faint`, `line` and `hairline` to `wash` and `white`, one blue for links, and one colour per meaning: orange for the current tab and what changed, amber for warnings, red for problems and what removes, green and purple for an open and a merged pull request.
+The code boxes have their own (deck 11).
 
 @code scripts/check_scales.mjs
 

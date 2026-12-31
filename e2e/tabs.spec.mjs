@@ -4,6 +4,11 @@
 import { test, expect } from "@playwright/test";
 import fs from "node:fs";
 
+// each test has a page of its own, and fails on any error in it
+const errors = [];
+test.beforeEach(({ page }) => { page.on("pageerror", e => errors.push(e.message)); });
+test.afterEach(() => expect(errors.splice(0)).toEqual([]));
+
 const bundled = fs.readFileSync(new URL("../Master-OB-OpenAPI.yaml", import.meta.url), "utf8");
 const small = name => `openapi: 3.2.1
 info:
