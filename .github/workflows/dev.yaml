@@ -103,14 +103,25 @@ jobs:
       id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      # A commit whose tests took longer than a newer one's, or an old run started again, would
+      # put the site back: only the branch's newest commit is deployed
+      - id: branch
+        run: head=$(git ls-remote --exit-code origin refs/heads/elm-rewrite) && echo "head=${head%%[[:space:]]*}" >> "$GITHUB_OUTPUT"
+      - if: steps.branch.outputs.head != github.sha
+        run: echo "::notice::Not deployed, as elm-rewrite has moved on to ${{ steps.branch.outputs.head }}"
+      - if: steps.branch.outputs.head == github.sha
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
-      - uses: ./.github/actions/infra
+      - if: steps.branch.outputs.head == github.sha
+        uses: ./.github/actions/infra
         with:
           role: ob-editor-dev-deploy
           account-id: ${{ secrets.AWS_ACCOUNT_ID }}
-      - run: terraform -chdir=infra/dev apply -input=false -auto-approve
-      - run: bb infra/ci.clj upload dist
+      - if: steps.branch.outputs.head == github.sha
+        run: terraform -chdir=infra/dev apply -input=false -auto-approve
+      - if: steps.branch.outputs.head == github.sha
+        run: bb infra/ci.clj upload dist
       - id: check
+        if: steps.branch.outputs.head == github.sha
         run: bb infra/ci.clj check dist

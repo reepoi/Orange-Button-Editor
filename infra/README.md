@@ -1,6 +1,7 @@
 # Deploying the editor
 
 Pushes to `elm-rewrite` in `reepoi/Orange-Button-Editor` deploy to https://obeditordev.oballiance.org, once the tests pass (`.github/workflows/dev.yaml`).
+Only the branch's newest commit is deployed, so to go back to an older one, revert on the branch rather than run its workflow again.
 The site is static files in a private S3 bucket behind CloudFront.
 Signing in with GitHub also needs one Lambda function, `auth/`, which CloudFront calls for `/auth/token`, `/auth/refresh` and `/auth/signout`.
 
