@@ -161,6 +161,28 @@ test("signing out signs out every tab, and a new one", async ({ page, context })
   expect(gh.auth).toEqual(["/auth/token", "/auth/signout"]);
 });
 
+test("signing out while the token is being renewed stays signed out", async ({ page, context }) => {
+  await open(page);
+  await signIn(page);
+  const other = await context.newPage();
+  await open(other);
+  await expect(who(other)).toHaveText("@tester");
+  let go;
+  const held = new Promise(resolve => { go = resolve; });
+  await context.route(/\/auth\/refresh$/, async route => { await held; await route.fallback(); });
+  gh.n++; // ended early
+  const renewal = page.waitForRequest(/\/auth\/refresh$/);
+  await page.goto("/");
+  await renewal;
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(out(other)).toBeVisible();
+  go();
+  await expect.poll(() => gh.auth.at(-1)).toBe("/auth/signout");
+  await page.waitForTimeout(300);
+  for (const p of [page, other]) await expect(out(p)).toBeVisible();
+  expect(gh.cookie).toBe(false);
+});
+
 test("a sign-in that has ended signs out every tab", async ({ page, context }) => {
   await open(page);
   await signIn(page);

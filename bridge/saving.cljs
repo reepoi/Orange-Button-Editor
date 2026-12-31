@@ -7,6 +7,7 @@
             ["../core/out/taxonomy/replay.mjs" :as replay]
             [changes :as changes]
             [github :as github]
+            [session :as session]
             [source :as source]
             [workspace :as workspace]))
 
@@ -76,7 +77,7 @@
   [w message]
   ;; only the author commits onto a pull request's branch; a reviewer saves to a branch of their
   ;; own
-  (when (and (:pull w) (not= (:author (:pull w)) (github/signed-in)))
+  (when (and (:pull w) (not= (:author (:pull w)) (session/login)))
     (throw (js/Error. (str "Only " (:author (:pull w)) ", who opened the pull request, commits to its branch here. Save to a new branch instead."))))
   (let [exported (workspace/exported w (:conn w))
         r (js-await (github/commit-onto! (:branch w) (:sha (:github w)) (:text exported) message))]
