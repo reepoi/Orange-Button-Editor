@@ -15,10 +15,9 @@
   (let [app (.init (.-Main Elm) #js {:flags #js {:taxonomyRepo github/taxonomy-repo
                                                  :gitHub (session/user)
                                                  :gitHubSignIn (some? oauth/client-id)}})
-        answer (fn [res] (.send (.. app -ports -fromBridge) res))]
-    (.subscribe (.. app -ports -toBridge) (fn [req] (.then (bridge/handle req) answer)))
-    ;; Elm's requests are numbered from 1; this answers none of them
-    (session/start! (fn [user] (answer #js {:id 0 :tag "User" :user user})))))
+        {:keys [toBridge fromBridge userChanged]} (.-ports app)]
+    (.subscribe toBridge (fn [req] (.then (bridge/handle req) #(.send fromBridge %))))
+    (session/start! #(.send userChanged %))))
 
 (if (= oauth/callback-path js/location.pathname)
   (oauth/finish-popup!)

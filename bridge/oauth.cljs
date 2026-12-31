@@ -43,17 +43,24 @@
   [f]
   (js/navigator.locks.request "ob-editor.sign-in" f))
 
+(defn- next-message
+  "The next message from another tab that wanted? holds for; nil when there is none within ms,
+  if that is given"
+  [wanted? ms]
+  (js/Promise.
+   (fn [resolve]
+     (let [stop (atom nil)
+           done (fn [m] (@stop) (resolve m))]
+       (reset! stop (listen! (fn [m] (when (wanted? m) (done m)))))
+       (when ms (js/setTimeout #(done nil) ms))))))
+
 (defn ask-tabs
   "The sign-in another tab holds, when it is not the one with the token stale; nil when none
   answers soon"
   [stale]
-  (js/Promise.
-   (fn [resolve]
-     (let [stop (atom nil)
-           done (fn [x] (@stop) (resolve x))]
-       (reset! stop (listen! (fn [m] (when (and (= "token" (.-type m)) (not= stale (.-token m))) (done m)))))
-       (tell! #js {:type "want"})
-       (js/setTimeout #(done nil) 300)))))
+  (let [answer (next-message #(and (= "token" (.-type %)) (not= stale (.-token %))) 300)]
+    (tell! #js {:type "want"})
+    answer))
 
 ;; ---- The function in auth/
 
@@ -84,63 +91,34 @@
 
 ;; ---- The popup
 
-(def ^:private attempt
-  "The sign-in under way: {:state :verifier :promise :resolve :reject}"
-  (atom nil))
-
 (defn- random [] (base64url (js/crypto.getRandomValues (js/Uint8Array. 32))))
 
-(defn- finish! [how value]
-  (let [a @attempt]
-    (reset! attempt nil)
-    ((get a how) value)))
-
-(defn- ^:async called-back
-  "The popup is back from GitHub. A message for another tab's sign-in has another state."
-  [m]
-  (when (and @attempt (= "callback" (.-type m)) (= (:state @attempt) (.-state m)))
-    (let [{:keys [verifier]} @attempt]
-      (cond
-        (.-code m)
-        (do (swap! attempt assoc :state nil) ; a code is used once
-            (try (finish! :resolve (js-await (post "/auth/token" #js {:code (.-code m) :verifier verifier})))
-                 (catch :default e (finish! :reject e))))
-
-        (= "access_denied" (.-error m)) (finish! :reject (js/Error. "The sign-in was cancelled on GitHub."))
-        :else (finish! :reject (js/Error. (str "GitHub refused the sign-in (" (.-error m) ").")))))))
-
-(def ^:private listening (atom false))
-
-(defn sign-in!
-  "Opens GitHub's sign-in in a popup, and gives the function's answer. The popup opens at once,
-  as a browser allows one only in answer to a click. Called again, when the popup was closed or
-  lost, it opens another for the same sign-in. GitHub's pages cut a popup off from the tab that
-  opened it, so that it was closed cannot be seen from here."
+(defn ^:async sign-in!
+  "Opens GitHub's sign-in in a popup, and gives the function's answer once the popup is back
+  with a code. The popup opens at once, as a browser allows one only in answer to a click.
+  GitHub's pages cut a popup off from the tab that opened it, so that it was closed cannot be
+  seen from here: this then waits for good, and the person asks again."
   []
   (let [popup (or (js/window.open "" "ob-editor-sign-in" "popup,width=600,height=760")
                   (throw (js/Error. "The browser blocked the GitHub window. Allow pop-ups for this site, then try again.")))
-        state (random)
-        verifier (random)]
-    (when-not @listening
-      (reset! listening true)
-      (listen! called-back))
-    (when-not @attempt
-      (let [a {}]
-        (assoc! a :promise (js/Promise. (fn [resolve reject] (assoc! a :resolve resolve :reject reject))))
-        (reset! attempt a)))
-    (swap! attempt assoc :state state :verifier verifier)
-    (.then (sha256 verifier)
-           (fn [challenge]
-             (set! (.-location popup)
-                   (str "https://github.com/login/oauth/authorize?"
-                        (js/URLSearchParams.
-                         #js {:client_id client-id
-                              :redirect_uri (str js/location.origin callback-path)
-                              :scope "public_repo"
-                              :state state
-                              :code_challenge (base64url challenge)
-                              :code_challenge_method "S256"})))))
-    (:promise @attempt)))
+        state (random) ; tells this sign-in's code from any other
+        verifier (random)
+        back (next-message #(and (= "callback" (.-type %)) (= state (.-state %))) nil)
+        challenge (base64url (js-await (sha256 verifier)))]
+    (set! (.-location popup)
+          (str "https://github.com/login/oauth/authorize?"
+               (js/URLSearchParams.
+                #js {:client_id client-id
+                     :redirect_uri (str js/location.origin callback-path)
+                     :scope "public_repo"
+                     :state state
+                     :code_challenge challenge
+                     :code_challenge_method "S256"})))
+    (let [m (js-await back)]
+      (cond
+        (.-code m) (js-await (post "/auth/token" #js {:code (.-code m) :verifier verifier}))
+        (= "access_denied" (.-error m)) (throw (js/Error. "The sign-in was cancelled on GitHub."))
+        :else (throw (js/Error. (str "GitHub refused the sign-in (" (.-error m) ").")))))))
 
 (defn finish-popup!
   "In the popup, back from GitHub: hands the code to the editor's tab, and closes"

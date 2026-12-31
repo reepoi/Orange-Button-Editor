@@ -36,6 +36,11 @@ provider "aws" {
   }
 }
 
+variable "github_client_id" {
+  description = "Of the OAuth app \"Orange Button Editor (dev)\". Set in terraform.tfvars.json, where vite.config.mjs also reads it to build the editor."
+  type        = string
+}
+
 module "site" {
   source   = "../modules/site"
   name     = "ob-editor-dev"
@@ -44,8 +49,7 @@ module "site" {
   # Remove this line once the certificate is issued
   use_hostname = false
 
-  # The OAuth app "Orange Button Editor (dev)". The workflow builds the editor with the same ID.
-  github_client_id = "Ov23liHELnw21XE4wysg"
+  github_client_id = var.github_client_id
   secret_parameter = "/ob-editor/dev/github-client-secret"
   auth_bundle      = "${path.root}/../../dist-auth/index.mjs"
 }

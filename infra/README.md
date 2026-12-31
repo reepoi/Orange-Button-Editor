@@ -42,7 +42,7 @@ This is done once, with Terraform 1.17 and administrator access to the OB Allian
    ```
 
 6. On GitHub, register an OAuth app for this site only, with `https://<the site's address>/auth/callback` as a redirect URI for each address it has, wildcard matching off, and "Expire user access tokens" on.
-   Put its client ID in `infra/dev/main.tf` and in `.github/workflows/dev.yaml`.
+   Put its client ID in `infra/dev/terraform.tfvars.json`, which Terraform and `vite.config.mjs` both read.
    Generate a client secret and store it, typing it at the prompt so that it is not in your shell's history:
 
    ```bash

@@ -777,6 +777,7 @@ type Msg
     = UrlRequested Browser.UrlRequest
     | UrlChanged Url
     | FromBridge D.Value
+    | UserChanged D.Value
     | OpenBundled
     | PickFile
     | InDialog DialogMsg

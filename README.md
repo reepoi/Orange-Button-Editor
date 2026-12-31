@@ -40,7 +40,8 @@ Saving commits to a branch; opening a pull request from it is a step of its own.
 A pull request can be reviewed and merged in the editor, and edited: its author's saves commit onto its branch, anyone else's go to a new branch.
 Sign in with GitHub, in a window of its own, or with a personal access token.
 Signing in with GitHub gives the editor access to all your public repositories, lasts until you sign out or close the browser, and is shared by the browser's tabs.
-It needs `VITE_GITHUB_CLIENT_ID`, the client ID of a GitHub OAuth app, at build time, and the function in `auth/`, which holds the app's secret (see [infra/README.md](infra/README.md)); without the first, as in development, only a token signs in.
+It needs a GitHub OAuth app and the function in `auth/`, which holds the app's secret, so only a deployed site has it (see [infra/README.md](infra/README.md)).
+`SITE=dev npm run build` builds the editor with the dev site's app; without `SITE`, as in development, only a token signs in.
 
 The token is a fine-grained one with Contents and Pull requests set to Read and write on the taxonomy repository (or your fork of it), or a classic one with the `public_repo` scope.
 The editor keeps a token in the tab's sessionStorage, so a reload stays signed in and closing the tab signs out; any script on the page could read it there, so give the token no more access than this.

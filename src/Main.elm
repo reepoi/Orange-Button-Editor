@@ -41,7 +41,7 @@ main =
         { init = init
         , view = view
         , update = update
-        , subscriptions = \_ -> Ports.fromBridge FromBridge
+        , subscriptions = \_ -> Sub.batch [ Ports.fromBridge FromBridge, Ports.userChanged UserChanged ]
         , onUrlRequest = UrlRequested
         , onUrlChange = UrlChanged
         }
@@ -93,17 +93,16 @@ update msg model =
         UrlChanged url ->
             show (Route.fromUrl url) model
 
+        UserChanged value ->
+            case Answer.read (D.nullable Answer.user) value of
+                Ok user ->
+                    userChanged user model
+
+                Err why ->
+                    ( { model | error = Just why }, Cmd.none )
+
         FromBridge value ->
             case Answer.read (D.map2 Tuple.pair (D.field "id" D.int) (D.field "tag" D.string)) value of
-                -- another tab signed in or out, or the sign-in ended
-                Ok ( 0, _ ) ->
-                    case Answer.read (D.field "user" (D.nullable Answer.user)) value of
-                        Ok user ->
-                            userChanged user model
-
-                        Err why ->
-                            ( { model | error = Just why }, Cmd.none )
-
                 Ok ( id, tag ) ->
                     case Dict.get id model.pending of
                         Just purpose ->
