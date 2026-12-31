@@ -2,10 +2,11 @@
   "Starts the Elm app and connects its ports to the bridge."
   (:require ["../src/Main.elm" :refer [Elm]]
             [bridge :as bridge]
-            [github :as github]))
+            [github :as github]
+            [workspace :as workspace]))
 
 (js/window.addEventListener "beforeunload"
-                            (fn [e] (when (bridge/unsaved?) (.preventDefault e))))
+                            (fn [e] (when (workspace/unsaved?) (.preventDefault e))))
 
 (let [app (.init (.-Main Elm) #js {:flags #js {:taxonomyRepo github/taxonomy-repo
                                                         :gitHub (github/user)}})]
