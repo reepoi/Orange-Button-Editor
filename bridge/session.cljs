@@ -132,22 +132,32 @@
 (defn ^:async sign-out!
   "Forgets the token in every tab, and the cookie, once nothing is being sent to GitHub"
   []
+  ;; at once, before waiting for anything: a page loaded from here on is signed out, and a tab
+  ;; that is sending is once it is done, even if this one is closed first
+  (oauth/set-current! nil)
   (js-await (oauth/changing-account
              (fn []
                (happened! {:type "sign-out"})
                (oauth/alone #(oauth/post "/auth/signout" #js {}))))))
+
+(defn- over?!
+  "Whether the browser's sign-in is no longer the one of this tab's session, as another tab
+  ended it and its message is not here, or never comes. The session then ends."
+  []
+  (let [over (and (some? (session)) (not (contains? #{(:signIn (session)) "unknown"} (oauth/current))))]
+    (when over (happened! {:type "heard-out"}))
+    over))
 
 (defn ^:async as-one
   "Runs f, which changes something on GitHub in several calls, all as the same account: no tab
   signs in or out before it is done"
   [f]
   (js-await (oauth/keeping-account
-             (fn []
-               (when-not (session) (throw (js/Error. "You are not signed in to GitHub. Sign in, then try again.")))
-               ;; another tab may have changed it just before, and its message not be here yet
-               (when-not (contains? #{(:signIn (session)) "unknown"} (oauth/current))
-                 (throw (js/Error. "Another tab signed in or out of GitHub just now. Try again.")))
-               (f)))))
+             ^:async (fn []
+               (when (or (over?!) (not (session)))
+                 (throw (js/Error. "You are not signed in to GitHub. Sign in, then try again.")))
+               (try (js-await (f))
+                    (finally (over?!)))))))
 
 ;; ---- Calls
 

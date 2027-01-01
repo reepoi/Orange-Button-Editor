@@ -361,3 +361,23 @@ for (const where of ["the saving tab", "another tab"]) {
     expect(fake.saves).toBe(1);
   });
 }
+
+test("a tab that signs out during another's save, and is reloaded before it is done, has signed out both", async ({ page }) => {
+  const fake = await twoTabs(page);
+  await signIn(page);
+  await tab(page, B).click();
+  const other = await page.context().newPage();
+  await gitHub(other);
+  await other.goto("/");
+  await expect(other.locator("#signed-in-as")).toHaveText("@tester");
+  await describe(page, "ACInput", "Saved");
+  const release = await startSave(page, fake, "my-edits");
+  await other.getByRole("button", { name: "Sign out" }).click();
+  await other.reload();
+  await expect(other.getByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
+  await expect(page.locator("#signed-in-as")).toHaveText("@tester");
+  release();
+  await expect(tab(page, "my-edits")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
+  expect(fake.saves).toBe(1);
+});

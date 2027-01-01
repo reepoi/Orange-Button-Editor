@@ -121,11 +121,12 @@ It is not the lock for renewals, since a save may have to renew its token on the
 @code bridge/session.cljs::as-one
 
 Saves, new pull requests, reviews and merges run inside `as-one`, which holds that lock.
-Another tab may have changed the account just before, with its message still on the way, so this looks once at the sign-in's ID first.
+Before and after, it looks whether the sign-in's ID is still the browser's, and if not the tab is signed out (`over?!`).
 
 @code bridge/session.cljs::sign-out!
 
-Signing out forgets the token in every tab, and the cookie, once it has the lock.
+Signing out removes the sign-in's ID at once, so a page loaded from then on is signed out, even if this tab is closed right after the click.
+Once it has the lock it forgets the token in every tab, and the cookie.
 Until then the top bar says that it is waiting.
 
 ## Calling GitHub {#calls}
