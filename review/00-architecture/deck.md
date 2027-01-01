@@ -119,7 +119,7 @@ The rest is in modules, none of which import each other in a circle:
 - `Query`: what the panels ask of the core, by name.
 - `Requests`: asking for what a page shows, and opening, moving and closing tabs.
 - `Update.Dialog`, `Update.Editor` and `Update.SourceForm`: what the messages of each do. `Msg` carries each group as one: `InDialog`, `InEditor` and `InSourceForm`.
-- `Dialogs`, `Fields`, `Suggest` and `GitHub`: the logic of each of those.
+- `Dialogs`, `Fields`, `Suggest`, `GitHub` and `Changed` (the lists in the Changes view): the logic of each of those.
 - `View`: the page, with one module under `src/View/` for each part of it.
 
 @code src/Answers.elm::signedInAs
@@ -181,7 +181,7 @@ Each layer is tested where its guarantees live:
   Example tests pin down what a property cannot name, such as each rule broken on purpose (deck 01) or the change log's sentences (deck 03).
 - **Between the core and Elm**, a fixture of one edit of each kind is the contract: the core applies it, Elm must encode it exactly (deck 02).
 - **Between Elm and the bridge**, a fixture of each request is the contract in the same way (below).
-- **The Elm tests** cover the app's pure logic: URLs read back as the route they wrote, the search language and box as properties (deck 09), what the app says of an answer it cannot read (`AnswerTest`), and that its list of primitives is the core's (`TaxonomyTest`).
+- **The Elm tests** cover the app's pure logic: URLs read back as the route they wrote, the search language and box as properties (deck 09), what the app says of an answer it cannot read (`AnswerTest`), links pasted from GitHub (`GitHubTest`), what a new list of edits keeps of the choices made in the old one (`ChangedTest`), and that its list of primitives is the core's (`TaxonomyTest`).
 - **The browser tests** drive the built app as a person would, one story per feature, and fail on any page error (deck 10).
   GitHub is always a fake answering inside the page, so no test writes to a real repository (deck 12).
 - **The sign-in function and the site's routing** are tested in Node (decks 12 and 13).
@@ -221,7 +221,11 @@ So a name spelled differently on the two sides fails a test.
 
 @code tests/workspace.test.mjs
 
-The same real bridge, for what a workspace remembers from one request to the next: what is saved, what its changes are measured from, and edits made while a request waits.
+The same real bridge, for what a workspace remembers from one request to the next: what is saved, what its changes are measured from, and edits tried while a request waits.
+
+@code tests/signin.test.mjs
+
+What happens to the sign-in is decided in a module that does nothing itself (deck 12), so its tests need no browser.
 
 ## URLs read back {#route-tests}
 

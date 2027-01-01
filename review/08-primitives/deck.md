@@ -32,6 +32,17 @@ The word is JSON Schema's: `pattern`, `format` and `enum` are all validation key
 Choosing enumeration shows the primitive's own values (Value, Title, Description, Constraints) under it; once it has values, the other choices are greyed out until they are removed.
 With nothing set, a Unit shows enumeration and a Value a pattern (`enumerationByDefault`).
 
+## StartTime and EndTime {#times}
+
+@code src/Fields.elm::isTime
+
+These two are always date-times, which a rule checks (deck 01).
+
+@code src/View/Primitive.elm::primitiveEditor
+
+So they are offered no type, array or validation.
+Only an opened file can hold one that is something else; the editor then says so and offers "Make it one".
+
 ## The pattern field {#pattern}
 
 @code src/Fields.elm::fieldEdit.FPattern
@@ -114,3 +125,4 @@ Submitting applies the edit; the form closes when it goes in, or shows the reaso
 @code e2e/prims.spec.mjs
 
 `prims.spec.mjs` creates an item type with its first primitive, declares another, changes the type and the array flags, is refused an invalid pattern, adds a Unit enumeration constant with a constraint on Value, is refused a pattern that conflicts with it, and checks that the example follows the constraint.
+StartTime is offered no other type or format.

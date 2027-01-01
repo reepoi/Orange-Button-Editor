@@ -58,6 +58,11 @@ The bridge turns SQLite's few common errors into plain sentences first.
 Reading is the default; the Edit button turns on the editing controls on the same page, so nothing moves when you start editing.
 Editing happens in Details, so Edit opens that tab.
 
+@code src/Requests.elm::isSaving
+
+While a file is being saved it can be read and not edited, so the Edit button and every editing control are gone until the save is done.
+The bridge refuses an edit then too (deck 00).
+
 @code src/View/Schema.elm::headerView
 
 The header, in both modes.
@@ -213,6 +218,7 @@ Undo and Redo go through the same path as an edit, so the screen refreshes the s
 
 The top bar's buttons show how many steps there are.
 They appear with the first edit, beside Save to GitHub…, since all three are about the edits made; before then they would say nothing (`topBar`).
+They are off while the file is being saved.
 
 ## Unsaved work {#unsaved}
 

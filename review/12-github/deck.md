@@ -21,7 +21,7 @@ A build with no OAuth app, as in development, says it cannot sign in.
 
 Save asks to sign in first, then goes on to the save form; so do opening, reviewing and merging a pull request.
 
-@code bridge/oauth.cljs::sign-in!
+@code bridge/oauth.cljs::ask-code!
 
 The popup opens before anything is waited for, as a browser allows one only in answer to a click.
 `state` tells this sign-in's code from any other, and `verifier` shows the function's caller is the browser that asked (PKCE).
@@ -64,16 +64,36 @@ Only when GitHub refuses the refresh token itself is the sign-in over; after any
 A renewal ends the token before it, in every tab.
 So the tabs share one sign-in, and only one of them renews it at a time.
 
-@code bridge/session.cljs::answer!
+@code bridge/signin.cljs::ns
 
-The session is kept in the tab's sessionStorage, so a reload stays signed in.
+For this sign-in a tab is in one of three states: `out`, `in`, or `joining`, when the browser has a sign-in and the tab does not have it yet.
+
+@code bridge/signin.cljs::step
+
+`step` takes a state and something that happened, and gives the next state and what to do about it.
+It does nothing itself and waits for nothing, so an answer that comes late meets the state as it is then.
+A renewed token signs in a tab that is joining, and never one that is out: the renewal may have begun before the signing out.
+
+@code bridge/session.cljs::happened!
+
+`happened!` is the only code that changes the session.
+It keeps the new one in the tab's sessionStorage, so a reload stays signed in, then does what `step` said.
 Any script on the page could read it there, which is one reason the site runs only its own scripts (deck 13).
+
+@code bridge/signin.cljs::initial
+
+Each sign-in has an ID, kept in localStorage.
+A tab that was away while another signed out, or changed accounts, finds that its session has another ID, and drops it.
+
+@code bridge/session.cljs::start!
+
+The tab then joins the browser's sign-in, from another tab or from the cookie.
+Without an ID in localStorage no one has signed in, so a visitor who never did makes no call.
 
 @code bridge/session.cljs::renew!
 
-A lock lets one tab renew at a time.
-A tab that waited for its turn finds that the session has changed, and does nothing.
-The session is looked at again after the renewal, so signing out meanwhile stays signed out.
+A lock (`oauth/alone`) lets one tab renew at a time.
+A tab that waited for its turn finds that it has a newer token, or has signed out, and does nothing (`awaits?`).
 
 @code bridge/session.cljs::renewed
 
@@ -81,20 +101,32 @@ Another tab's newer token is taken if there is one; only then is the function as
 
 @code bridge/session.cljs::heard
 
-What a tab does with the others' messages: it gives its token to one that wants it, takes a newer one, and signs out with them.
-
-@code bridge/session.cljs::start!
-
-A new tab joins the sign-in, from another tab or from the cookie.
-A flag in localStorage says that someone has signed in, so a visitor who never did makes no call.
+The other tabs' messages go through `step` too: a tab gives its token to one that wants it, takes a newer one, and signs out with them.
 
 @code src/Answers.elm::userChanged
 
-Elm hears of a change it did not ask for on a port of its own, `userChanged`.
+Elm hears of a change on a port of its own, `userChanged`.
+
+## One account while sending {#account}
+
+A save is several calls to GitHub.
+If the account changed between two of them, the save would be partly one person's and partly another's.
+
+@code bridge/oauth.cljs::keeping-account..changing-account
+
+A second lock prevents it, across all tabs.
+Any number of sends can hold it at once; signing in and signing out need it alone, so they wait until nothing is being sent.
+It is not the lock for renewals, since a save may have to renew its token on the way.
+
+@code bridge/session.cljs::as-one
+
+Saves, new pull requests, reviews and merges run inside `as-one`, which holds that lock.
+Another tab may have changed the account just before, with its message still on the way, so this looks once at the sign-in's ID first.
 
 @code bridge/session.cljs::sign-out!
 
-Signing out forgets the token in every tab, and the cookie.
+Signing out forgets the token in every tab, and the cookie, once it has the lock.
+Until then the top bar says that it is waiting.
 
 ## Calling GitHub {#calls}
 
@@ -102,6 +134,15 @@ Signing out forgets the token in every tab, and the cookie.
 
 Every call goes straight from the browser to api.github.com, which accepts any origin.
 A token about to expire is renewed first; one that GitHub refuses is renewed, and the call made once more.
+If it cannot be renewed yet, a token that still works is used.
+
+@code bridge/api.cljs::call
+
+The browser may not answer from its cache without asking GitHub, as a pull request may have been merged since.
+
+@code bridge/api.cljs::answer
+
+A call fails after two minutes without an answer, so that signing out never waits for good.
 
 @code bridge/api.cljs::message-of
 
@@ -141,16 +182,27 @@ Choosing an owner fills in their fork and its default branch.
 @code bridge/github.cljs::forks
 
 The forks are asked for once, a hundred to a call, and a repository's branches and tags once each, so typing costs no calls: without a token GitHub allows sixty an hour.
+After a failure, entering the field asks again.
 
 @code src/GitHub.elm::gitHubLink
 
 A link to a branch pasted into any field fills all three; a link to a pull request opens it.
+What follows a `?` or `#` in it is left out, and escaped characters are read.
 
 @code src/GitHub.elm::gitHubTitle
 
 The tab is titled with the branch, or owner:branch for a fork.
 
 ## Saving to a branch {#save}
+
+@code bridge/workspace.cljs::saving!
+
+The workspace cannot be edited while it is being saved, so what is saved is what the person sees.
+Other tabs can be.
+
+@code src/Update/Dialog.elm::sendDialog
+
+One thing at a time is sent to GitHub from a workspace: a save, a new pull request, a review or a merge.
 
 @code bridge/github.cljs::commit-onto!
 
@@ -184,7 +236,7 @@ The bridge refuses it too.
 
 @code bridge/workspace.cljs::saved-onto!
 
-After a save the commit is the workspace's saved state: nothing is left to save but edits made while it ran, and the next save builds on it.
+After a save the commit is the workspace's saved state: nothing is left to save, and the next save builds on it.
 A pull request saved to a new branch becomes that branch's workspace, its changes counted from the commit.
 
 @code src/Requests.elm::moveWorkspace
@@ -212,6 +264,7 @@ So neither side's work is overwritten unseen.
 @code bridge/saving.cljs::save-new!
 
 Once the commit is made, the workspace takes in what main brought, so it shows what was saved.
+It is as it was when the save began, so what main brought always fits, and Undo leaves that alone.
 
 @code bridge/saving.cljs::on-main
 
@@ -222,7 +275,7 @@ A file from disk has no known past, so it is saved whole, and the form says so.
 @code bridge/saving.cljs::open-pull!
 
 Open a pull request, offered after a save and on a branch with nothing to save, asks only for a title.
-The description is the change log since the branch left the taxonomy repository's default branch.
+The description is the change log since the branch left the taxonomy repository's default branch, of what is saved: later edits are not in the pull request.
 The workspace then becomes the pull request's.
 
 @code bridge/github.cljs::open-pull
@@ -241,6 +294,11 @@ The bar shows the pull request's state and whether it can be merged.
 Approve and Request changes send a review; they are not offered on one's own pull request.
 Merge shows only to someone who can push, when GitHub says it can be merged.
 
+@code src/Answers.elm::nowPull
+
+A review, a merge or a new pull request answers with the pull request as it is then.
+An older question about it may still be waiting for its answer, which is then dropped.
+
 @code bridge/github.cljs::review!
 
 A review names the commit the workspace shows, so it does not count for commits the reviewer has not seen.
@@ -253,6 +311,7 @@ GitHub enforces branch protection, required reviews and checks, and its reason i
 @code src/View/GitHub.elm::pullsView
 
 The start screen lists the taxonomy repository's open pull requests; a click opens one.
+After a failure they are asked for again, on coming back to the start screen or signing in.
 
 # Tests
 
@@ -275,11 +334,19 @@ Saving when main has moved on: the bundled file, a fork's branch, a clash, and a
 
 The core's tests of replaying changes on a newer base.
 
+@code e2e/tab-state.spec.mjs::test.a-file-can-be-read-and-not-*
+
+With GitHub's answer to a save held back: the file can be read and not edited, and signing out waits, in the same tab or another.
+
 ## Signing in, tested {#sign-in-tests}
+
+@code tests/signin.test.mjs
+
+`step` on its own, and up to three tabs with random renewals, messages and signings out in any order: after signing out, every tab is signed out.
 
 @code e2e/sign-in.spec.mjs
 
-Signing in itself, with several tabs: a popup cancelled, or closed and opened again, a callback nobody asked for, one renewal for all tabs, a new tab joining, and signing out everywhere, also in the middle of a renewal.
+Signing in itself, with several tabs: a popup cancelled, or closed and opened again, a callback nobody asked for, one renewal for all tabs, a new tab joining, and signing out everywhere, also in the middle of a renewal, while a tab is joining, or while one is away.
 
 @code tests/exchange.test.mjs
 

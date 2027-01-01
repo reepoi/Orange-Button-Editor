@@ -57,7 +57,7 @@ It also notes which item types declare each prop and which one owns the enumerat
 @code core/src/taxonomy/example.cljs::primitive-instance
 
 Enumerated fields are drawn first, Unit before Value, because a unit can constrain the value: Unit `LEI` requires Value to match `^[0-9A-Za-z]{20}$`.
-A period's EndTime comes after its StartTime.
+A period's EndTime comes after its StartTime, when both are date-times; an opened file can break the rule that they are (deck 01).
 
 @code core/src/taxonomy/model.cljs::enum-const-constraints
 

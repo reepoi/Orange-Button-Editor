@@ -89,13 +89,17 @@ While it asks, the list stays open even if it was folded (`editsList`), so the h
 
 @code src/Main.elm::update.ConfirmRevert
 
-The request carries how many edits the list showed.
+The request carries the edits as the list showed them (`listed`).
 
 @code bridge/changes.cljs::revert!
 
-If the diff no longer has that many, the indexes may point at other edits, so it refuses and asks you to look again.
+If the diff no longer gives the same edits, the indexes may point at other ones, so it refuses and asks you to look again.
 Otherwise `revert!` builds the goal (the source with the other changes applied), then applies the diff from the workspace to the goal as one Compound edit.
 So Undo brings everything back in one step.
+
+@code src/Changed.elm::ownArrived
+
+When a new list arrives while the view is asking, the question stays only if the list is the same.
 
 # Comparing with another taxonomy
 
@@ -146,15 +150,25 @@ Its change log has Copy as Markdown too: a release's change log is the previous 
 Here the edits are not folded under the log: ticking them is the choice to make.
 Every edit starts ticked.
 Unticking one unticks the edits that depend on it (`neededBy`); ticking one ticks the edits it needs (`needs`), so what is ticked always stands on its own.
-The list stays ticked as it is only while its edits stay the same.
+
+@code src/Changed.elm::comparedArrived
+
+What is unticked stays so only while the list's edits stay the same.
 
 @code bridge/changes.cljs::bring-in!
 
-Bring in sends the unticked indexes and how many edits were listed.
-As with Take back, a different count means the indexes may name other edits, so it refuses.
+Bring in sends the unticked indexes and the edits as they were listed.
+As with Take back, it refuses if they are no longer the same.
 Otherwise the kept edits go in as one Compound edit, which Undo takes back.
 
 # Tests
+
+## The choices made in a list {#changed-tests}
+
+@code tests/ChangedTest.elm::suite
+
+A choice in a list is an index, which in another list would mean another edit.
+So the tests give lists that are the same, as long but different, and longer.
 
 ## In the browser {#tests}
 

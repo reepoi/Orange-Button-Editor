@@ -5,6 +5,7 @@
 @code core/sql/schema.sql::schema
 
 Every entry in `components.schemas` is one row of `schema`, with one of four kinds: element, object, array or item type.
+An id is never given to another schema once its own is deleted, since undoing the delete needs it back.
 The kind is fixed for life (a trigger refuses changing it); the diff turns a kind change into a delete and a create.
 Description and usage tips are never NULL: export always writes them.
 `deprecated` is 0 or 1; export writes `deprecated: true` right after the description, at the top of the schema in every kind, and leaves the key out when it is 0, so no schema says `deprecated: false`.
@@ -58,6 +59,11 @@ A property test applies random reference changes and deletes and compares lineag
 If anything cannot be represented (a schema of no kind, a dangling `$ref`) it throws and nothing is kept.
 The result carries a full check's problems, which the app shows as markers.
 
+@code core/src/taxonomy/import.cljs::taxonomy!
+
+A file with no `components.schemas` is refused.
+It would open as an empty taxonomy, and saving that would delete every schema.
+
 @code core/src/taxonomy/import.cljs::load-rows!
 
 The load itself, in one transaction.
@@ -75,6 +81,11 @@ Classifying a schema's kind is the interesting part: in the core form, an item t
 References are loaded by name, then resolved to ids.
 Triggers are created after the bulk load, so the load does not pay for them row by row.
 An object's variants are read from the top of its body, beside the `allOf`.
+
+@code core/sql/import.sql::insert.import_problem#3
+
+An object's member has the name of the schema it refers to, so no table keeps that name.
+A file where the two differ is refused, since export would rename the member.
 
 ## Only modelled keys {#modelled}
 
@@ -178,6 +189,10 @@ An item type declares a primitive or composes an item type: one that does neithe
 And it enumerates only a primitive it declares itself.
 PowerItemType can list units for Unit because it declares Unit; an item type that composes it declares Unit too before narrowing that list, so the enumeration always sits beside its primitive in the file.
 
+@code core/sql/checks.sql::check.time_format
+
+StartTime and EndTime are moments, so each is always a string of format date-time.
+
 ## A rule, for example {#enum-compatible}
 
 @code core/sql/checks.sql::check.enum_compatible
@@ -226,6 +241,10 @@ The master file imports with no hard problems and exports byte for byte.
 @code core/test/taxonomy/roundtrip_test.cljs::test.property-the-export-*..awkward-text
 
 Properties sample canonical files from the taxonomy, shuffle the order of everything in a file, and put arbitrary text in descriptions, and the round trip must hold for each.
+
+@code core/test/taxonomy/roundtrip_test.cljs::test.an-object-s-member-that-*..test.a-file-that-holds-no-*
+
+What would not survive a round trip is refused.
 
 @code core/test/taxonomy/sugar_test.cljs::test.property-sugar-and-desugar-*
 

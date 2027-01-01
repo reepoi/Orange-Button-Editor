@@ -33,6 +33,7 @@ A delete's inverse must restore the schema, its own references, the references o
 @code core/src/taxonomy/edit.cljs::create!
 
 A `CreateSchema` in an inverse carries the old id, so the restored rows are the same rows.
+No other schema can have taken that id meanwhile (deck 01).
 
 ## Removing a primitive {#remove-primitive}
 
@@ -126,6 +127,10 @@ A rejected edit changes nothing and says what is wrong.
 @code core/test/taxonomy/edit_test.cljs::test.property-undoing-every-*
 
 A property applies random sequences of edits and checks that undoing all of them restores the start and redoing them restores the end.
+
+@code core/test/taxonomy/edit_test.cljs::test.undo-and-redo-still-work-*
+
+Undo also works after a save has taken in a schema others made (deck 12).
 
 ## Fixtures shared with Elm {#fixtures}
 

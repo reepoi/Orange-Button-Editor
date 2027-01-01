@@ -53,6 +53,7 @@ What it does with it is in deck 12.
 
 Every push to `elm-rewrite` runs all the tests, then deploys.
 The build that the browser tests ran against is the one uploaded; nothing is built again.
+Only the branch's newest commit is deployed, so a slow or repeated run of an older one cannot put the site back.
 A pull request from a branch of the same repository gets a Terraform plan in place of a deploy.
 
 @code .github/actions/infra/action.yaml

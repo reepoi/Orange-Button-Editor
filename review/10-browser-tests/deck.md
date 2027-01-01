@@ -61,6 +61,7 @@ A file opens while another is still loading, a failure stays in its tab with Try
 @code e2e/tab-state.spec.mjs
 
 `tab-state`: each tab keeps its place, and an answer goes to the tab that asked (deck 05).
+Also what must wait or be refused while something is sent to GitHub: editing, a second save, signing out (deck 12).
 
 @code e2e/edit.spec.mjs
 
@@ -88,7 +89,7 @@ A file opens while another is still loading, a failure stays in its tab with Try
 
 @code e2e/sign-in.spec.mjs
 
-`sign-in`: signing in through a popup, one sign-in shared and renewed by all tabs, and signing out of all of them, against a fake GitHub and a fake sign-in function (deck 12).
+`sign-in`: signing in through a popup, one sign-in shared and renewed by all tabs, and signing out of all of them, also in the middle of a renewal or while a tab is away, against a fake GitHub and a fake sign-in function (deck 12).
 
 @code e2e/replay.spec.mjs
 
