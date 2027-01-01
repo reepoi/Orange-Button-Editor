@@ -38,9 +38,9 @@ It lives in its own namespace, since the resolved definition (deck 11) walks the
 
 The bridge keeps it per workspace.
 
-@code bridge/workspace.cljs::edited!
+@code bridge/workspace.cljs::edit!
 
-It drops it after any edit (`edited!`), so Regenerate does not query SQLite.
+It drops it after any edit (`edit!`), so Regenerate does not query SQLite.
 
 # Values
 

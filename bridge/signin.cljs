@@ -57,7 +57,7 @@
   "The events:
   start       the tab has loaded; :flagged tells whether the browser has a sign-in
   signed-in   the person signed in here, which gave :session. Elm learns of it from the answer.
-  sign-out    the person signs out here. Elm knows.
+  sign-out    the person signs out here
   renewed     :session came in place of the token :stale
   ended       GitHub has ended the sign-in the token :stale was of
   heard-want  another tab asks for the session, at :now
@@ -73,7 +73,7 @@
                 {:state {:is "joining"} :effects [{:do "renew"}]}
                 (stay state))
       "signed-in" {:state in :effects [{:do "share" :session session :new true}]}
-      "sign-out" {:state out :effects [{:do "end-others"}]}
+      "sign-out" (to state out [{:do "end-others"}])
       "renewed" (if (awaits? state (:stale event))
                   (to state in [{:do "share" :session session :new false}])
                   (stay state))

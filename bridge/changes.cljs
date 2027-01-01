@@ -65,7 +65,7 @@
           (let [built (diff/apply-diff! goal (:kept (diff/drop-edits edits indexes)))]
             (if-not (:ok built)
               {:ok false :error (str "The other changes do not stand without these: " (:error built)) :problems []}
-              (diff/apply-diff! (:conn w) (diff/diff (:conn w) goal))))))
+              (workspace/edit! w (fn [conn] (diff/apply-diff! conn (diff/diff conn goal))))))))
       (finally (.close goal)))))
 
 (defn ^:async other-of
@@ -97,4 +97,4 @@
   (let [edits (diff/diff (:conn w) (js-await (other-of w other-db from)))]
     (if-not (same-edits? edits listed)
       {:ok false :error "One side has changed since the edits were listed; look at them again." :problems []}
-      (diff/apply-diff! (:conn w) (:kept (diff/drop-edits edits dropped))))))
+      (workspace/edit! w (fn [conn] (diff/apply-diff! conn (:kept (diff/drop-edits edits dropped))))))))

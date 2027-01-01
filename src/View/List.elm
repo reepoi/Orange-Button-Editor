@@ -157,8 +157,8 @@ changeCount ws =
     ws.changes.own |> Maybe.map (.edits >> List.length) |> Maybe.withDefault 0
 
 
-leftPanel : Params -> Workspace -> Element Msg
-leftPanel p ws =
+leftPanel : { canEdit : Bool } -> Params -> Workspace -> Element Msg
+leftPanel { canEdit } p ws =
     let
         l =
             ws.list
@@ -197,7 +197,11 @@ leftPanel p ws =
                         el [ htmlAttribute (Html.Attributes.title "No changes. Compare it with another branch or workspace.") ]
                             (actionLink grey (ShowChanges True) "Compare…")
                     )
-                , el [ paddingXY 12 0 ] (actionLink grey (InDialog OpenNew) "+ New schema")
+                , if canEdit then
+                    el [ paddingXY 12 0 ] (actionLink grey (InDialog OpenNew) "+ New schema")
+
+                  else
+                    none
                 ]
             , case l.state of
                 ListFailed err ->

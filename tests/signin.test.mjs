@@ -62,7 +62,7 @@ test("Elm is told only when who is signed in changes, and not of what it asked f
   assert.deepEqual(does(step(signedIn("a"), { type: "renewed", stale: "a", session: session("b") })), ["share"]);
   assert.deepEqual(does(step(signedIn("a"), { type: "heard-out" })), ["tell-elm"]);
   assert.deepEqual(does(step(joining, { type: "heard-out" })), []);
-  assert.deepEqual(does(step(signedIn("a"), { type: "sign-out" })), ["end-others"]);
+  assert.deepEqual(does(step(signedIn("a"), { type: "sign-out" })), ["end-others", "tell-elm"]);
   assert.deepEqual(does(step(out, { type: "signed-in", session: session("a") })), ["share"]);
 });
 

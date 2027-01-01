@@ -14,6 +14,7 @@ import Html.Attributes
 import Json.Decode as D
 import Json.Encode as E
 import Model exposing (..)
+import Requests exposing (savingNow)
 import Route exposing (Source(..))
 import Taxonomy as T exposing (kindLabel)
 import View.GitHub exposing (sourceFields)
@@ -29,6 +30,9 @@ changesView model tab ws =
     let
         p =
             tab.params
+
+        canEdit =
+            not (savingNow model)
     in
     [ row [ width fill, spacing 12 ]
         [ el [ Font.size 24, Font.semiBold ]
@@ -46,10 +50,10 @@ changesView model tab ws =
     ]
         ++ (case p.compare of
                 Just other ->
-                    comparedView tab.title (compareTitle model other) other ws.changes
+                    comparedView { canEdit = canEdit } tab.title (compareTitle model other) other ws.changes
 
                 Nothing ->
-                    ownChangesView tab.title ws
+                    ownChangesView { canEdit = canEdit } tab.title ws
            )
 
 
@@ -174,8 +178,8 @@ compareLabel model src =
 
 {-| The edits that would make the workspace match the other taxonomy, with boxes to choose
 the ones to bring in -}
-comparedView : String -> String -> Source -> ChangesPage -> List (Element Msg)
-comparedView own title other page =
+comparedView : { canEdit : Bool } -> String -> String -> Source -> ChangesPage -> List (Element Msg)
+comparedView { canEdit } own title other page =
     [ fromTo own title
     , paragraph [ Font.color grey ]
         [ text ("The edits that would make " ++ own ++ " match " ++ title ++ ". Untick the ones to leave out; the edits that need one go with it.") ]
@@ -205,7 +209,10 @@ comparedView own title other page =
                             ]
                         , countedSection "Edits" (List.length c.changes.edits)
                             [ row [ spacing 12 ]
-                                [ if ticked == 0 then
+                                [ if not canEdit then
+                                    none
+
+                                  else if ticked == 0 then
                                     el [ Font.color grey ] (text "No edits ticked.")
 
                                   else
@@ -260,8 +267,8 @@ fromTo from to =
 
 
 {-| The workspace's own changes, since it was opened -}
-ownChangesView : String -> Workspace -> List (Element Msg)
-ownChangesView title ws =
+ownChangesView : { canEdit : Bool } -> String -> Workspace -> List (Element Msg)
+ownChangesView { canEdit } title ws =
     [ fromTo
         (case ( ws.saved.pull, ws.saved.baseUnreadable ) of
             ( Just pr, False ) ->
@@ -309,7 +316,7 @@ ownChangesView title ws =
                                     actionLink linkBlue (ShowEdits True) "Show, to take one back"
                                 ]
                             , if shown then
-                                editsList ws.changes.confirmRevert c
+                                editsList { canEdit = canEdit } ws.changes.confirmRevert c
 
                               else
                                 none
@@ -319,11 +326,11 @@ ownChangesView title ws =
 
 
 {-| The workspace's own edits, each of which can be taken back with those that need it -}
-editsList : Maybe (List Int) -> Changes -> Element Msg
-editsList confirmRevert c =
+editsList : { canEdit : Bool } -> Maybe (List Int) -> Changes -> Element Msg
+editsList { canEdit } confirmRevert c =
     column [ width fill, spacing 8 ]
-      [ case confirmRevert of
-          Just indexes ->
+      [ case ( canEdit, confirmRevert ) of
+          ( True, Just indexes ) ->
               column [ spacing 8, padding 12, width fill, Border.width 1, Border.color amber, Border.rounded 6 ]
                   [ paragraph []
                       [ text
@@ -338,7 +345,7 @@ editsList confirmRevert c =
                   , row [ spacing 8 ] [ button [] CancelRevert "Cancel", primaryButton ConfirmRevert "Take back" ]
                   ]
 
-          Nothing ->
+          _ ->
               none
       , column [ width fill, spacing 2 ]
           (List.indexedMap
@@ -361,7 +368,11 @@ editsList confirmRevert c =
                           )
                       ]
                       [ paragraph [ width fill ] [ text (describeEdit e) ]
-                      , rowAction red (AskRevert i) "Take back"
+                      , if canEdit then
+                          rowAction red (AskRevert i) "Take back"
+
+                        else
+                          none
                       ]
               )
               c.edits

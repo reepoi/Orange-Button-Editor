@@ -11,7 +11,7 @@ import Fields exposing (firstPrimitive, toProperty, usualPrimitive)
 import Model exposing (..)
 import Query
 import Request exposing (Request)
-import Requests exposing (andThen, applyEdit, closeWorkspace, isPending, query, send, stamp)
+import Requests exposing (andThen, applyEdit, closeWorkspace, isPending, isSave, isSaving, query, send, stamp)
 import Suggest exposing (moreSuggestions, suggest)
 import Task
 import Time
@@ -49,7 +49,7 @@ update msg model =
                                     }
                                 )
                             )
-                        |> (if isPending db isSave m then
+                        |> (if isSaving db m then
                                 -- one whose dialog was closed is still running
                                 setProgress Sending
 
@@ -76,7 +76,7 @@ update msg model =
                     if (not d.onto && String.trim d.branch == "") || String.trim d.message == "" then
                         refuse "The branch and the commit message cannot be empty." model
 
-                    else if isPending db isSave model then
+                    else if isSaving db model then
                         ( model, Cmd.none )
 
                     else
@@ -347,16 +347,6 @@ sendDialog db purpose request model =
 changesGitHub : TabPurpose -> Bool
 changesGitHub p =
     isSave p || p == POpenPull || p == PPullAction
-
-
-isSave : TabPurpose -> Bool
-isSave p =
-    case p of
-        PSave _ ->
-            True
-
-        _ ->
-            False
 
 
 {-| A review or a merge of a tab's pull request -}

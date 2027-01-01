@@ -45,7 +45,7 @@
   :branch {:repo :branch} the branch a save can commit to, :pull {:repo :number :author} its
     pull request
   :unsaved how many changes it holds that are not saved, as last counted; nil after an edit
-  :edits how many times it was edited, which tells a save whether it was while the save ran
+  :saving whether it is being saved, while which it cannot be edited
   :other {:db :conn} what it is compared with, when that is not an open workspace: imported
     once, and kept until it is compared with something else"
   (js/Map.))
@@ -83,7 +83,7 @@
   (.delete opening db)
   (some-> (find-open db) close-all!)
   (.set workspaces db {:conn conn :saved (file text nil) :base (when base-conn (file baseText base-conn))
-                       :model nil :edits 0 :kind kind :github github :branch branch
+                       :model nil :saving false :kind kind :github github :branch branch
                        :pull (when pull (pull-of pull))}))
 
 (defn close! [db]
@@ -127,13 +127,28 @@
 
 ;; What happens to a workspace
 
-(defn edited!
-  "After an edit, undo or redo: the taxonomy model no longer matches, and what is unsaved is
-  to be counted again"
-  [w]
-  (aset w "model" nil)
-  (aset w "unsaved" nil)
-  (aset w "edits" (inc (:edits w))))
+(defn edit!
+  "Every change the person makes goes through here. f is given the workspace's database, and
+  makes an edit, undo or redo without waiting. Its result, which is nil or not :ok when it
+  changed nothing. Refused while the workspace is being saved: what is saved is then what the
+  person sees, and what the save brings in fits."
+  [w f]
+  (when (:saving w)
+    (throw (js/Error. "This is being saved to GitHub. It can be edited again once that is done.")))
+  (let [result (f (:conn w))]
+    (when (:ok result)
+      ;; the taxonomy model no longer matches, and what is unsaved is to be counted again
+      (aset w "model" nil)
+      (aset w "unsaved" nil))
+    result))
+
+(defn ^:async saving!
+  "Runs f, which saves the workspace, while it cannot be edited"
+  [w f]
+  (when (:saving w) (throw (js/Error. "This is already being saved to GitHub.")))
+  (aset w "saving" true)
+  (try (js-await (f))
+       (finally (aset w "saving" false))))
 
 (defn taken-in!
   "After a save brought in what others made: the model no longer matches, but nothing the
@@ -142,9 +157,9 @@
   (aset w "model" nil))
 
 (defn exported
-  "The text to save, of the workspace or of conn in its place, and the edits it was made after"
-  [w conn]
-  {:text (export/export-yaml conn "sugared") :edits (:edits w)})
+  "The text to save of a workspace's database"
+  [conn]
+  (export/export-yaml conn "sugared"))
 
 (defn counted! [w unsaved] (aset w "unsaved" unsaved))
 
@@ -155,12 +170,11 @@
   (aset w "other" {:db db :conn conn}))
 
 (defn saved-onto!
-  "Saved on the branch it is on: what was exported is its saved state, at the new commit. An
-  edit made since is not in it, so what is unsaved is then still to be counted."
-  [w {:keys [text edits]} {:keys [repo branch sha]}]
+  "Saved on the branch it is on: text is its saved state, at the new commit"
+  [w text {:keys [repo branch sha]}]
   (close-file! (:saved w))
   (aset w "saved" (file text nil))
-  (when (= edits (:edits w)) (aset w "unsaved" 0))
+  (aset w "unsaved" 0)
   (aset w "github" {:repo repo :sha sha :path github/taxonomy-file})
   (aset w "branch" {:repo repo :branch branch}))
 
@@ -171,8 +185,8 @@
 (defn saved-as-new!
   "Saved on a new branch. A pull request's workspace becomes that branch's: its changes are
   measured from the commit, as any branch's are."
-  [w saved commit]
-  (saved-onto! w saved commit)
+  [w text commit]
+  (saved-onto! w text commit)
   (measure-from! w nil)
   (aset w "pull" nil))
 

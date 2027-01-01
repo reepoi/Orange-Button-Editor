@@ -7,6 +7,8 @@ module Requests exposing
     , forEdit
     , forget
     , isPending
+    , isSave
+    , isSaving
     , isSearchSuggest
     , load
     , loadExample
@@ -22,6 +24,7 @@ module Requests exposing
     , refreshPull
     , requestChanges
     , requestCompare
+    , savingNow
     , send
     , setParams
     , setParamsOf
@@ -100,6 +103,29 @@ isPending db p model =
 
 
 {-| The four queries of the schema shown -}
+isSave : TabPurpose -> Bool
+isSave p =
+    case p of
+        PSave _ ->
+            True
+
+        _ ->
+            False
+
+
+{-| Whether the tab's file is being saved, while which it can be read and not edited: the bridge
+refuses an edit then, and the page offers none -}
+isSaving : String -> Model -> Bool
+isSaving db =
+    isPending db isSave
+
+
+{-| Whether the file on screen is being saved -}
+savingNow : Model -> Bool
+savingNow model =
+    currentTab model |> Maybe.map (\( db, _ ) -> isSaving db model) |> Maybe.withDefault False
+
+
 isDetail : TabPurpose -> Bool
 isDetail p =
     List.member p [ PHeader, PReferences, PPrimitives, PEnumConsts ]

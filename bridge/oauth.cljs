@@ -1,7 +1,8 @@
 (ns oauth
   "Signing in with GitHub in a popup, and renewing the sign-in (design doc, Deployment). The
   function in auth/ holds the app's secret and trades codes for tokens. The browser's tabs share
-  one sign-in over a BroadcastChannel: renewing it cancels the token before, for all of them.")
+  one sign-in over a BroadcastChannel: renewing it cancels the token before, for all of them."
+  (:require [api :as api]))
 
 (def client-id
   "The OAuth app's client ID, set at build time with VITE_GITHUB_CLIENT_ID. Without one, as in
@@ -47,6 +48,20 @@
   [f]
   (js/navigator.locks.request "ob-editor.sign-in" f))
 
+;; A lock of its own, as what keeps the account may have to renew the sign-in meanwhile. What
+;; needs both takes this one first.
+(def ^:private account "ob-editor.account")
+
+(defn keeping-account
+  "Runs f while no tab signs in or out. Any number can at once."
+  [f]
+  (js/navigator.locks.request account #js {:mode "shared"} f))
+
+(defn changing-account
+  "Runs f once nothing keeps the account, in any tab; what would keep it then waits for f"
+  [f]
+  (js/navigator.locks.request account f))
+
 (defn- next-message
   "The next message from another tab that wanted? holds for; nil when there is none within ms,
   if that is given"
@@ -81,13 +96,15 @@
   "What the function answers. A failure throws, with its code as :code on the error."
   [path body]
   (let [text (js/JSON.stringify body)
-        res (js-await (js/fetch path #js {:method "POST"
-                                          ;; CloudFront signs the request to the function, and needs the body's hash to
-                                          :headers #js {"Content-Type" "application/json"
-                                                        "x-amz-content-sha256" (hex (js-await (sha256 text)))}
-                                          :body text}))
-        got (try (js-await (.json res)) (catch :default _ nil))]
-    (if (and (.-ok res) got)
+        res (js-await (api/answer path
+                                  #js {:method "POST"
+                                       ;; CloudFront signs the request to the function, and needs the body's hash to
+                                       :headers #js {"Content-Type" "application/json"
+                                                     "x-amz-content-sha256" (hex (js-await (sha256 text)))}
+                                       :body text}
+                                  "Sign-in did not answer within two minutes. Try again."))
+        got (try (js/JSON.parse (:text res)) (catch :default _ nil))]
+    (if (and (:ok res) got)
       got
       (let [e (js/Error. (or (some-> got .-message) "Sign-in is not working right now. Try again in a minute."))]
         (aset e "code" (some-> got .-error))

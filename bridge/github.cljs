@@ -181,9 +181,6 @@
 
 (defn- tree-url [repo branch] (str "https://github.com/" repo "/tree/" branch))
 
-(defn- signed-in! []
-  (when-not (session/login) (throw (js/Error. "Sign in to GitHub to save."))))
-
 (defn- refused-as?
   "Whether GitHub refused a branch for this reason, of the several it answers 422 for"
   [e reason]
@@ -194,7 +191,6 @@
   workspace was opened from or last saved as. If the branch has moved on since, GitHub
   refuses, so no one's commits are lost. {:repo :branch :sha :url}"
   [{:keys [repo branch]} parent text message]
-  (signed-in!)
   (let [sha (js-await (commit-file repo parent text message))]
     (try (js-await (request "PATCH" (str "/repos/" repo "/git/refs/heads/" (enc branch)) #js {:sha sha :force false}))
          (catch :default e
@@ -211,7 +207,6 @@
   workspace changed. Otherwise it starts at the taxonomy repository's default branch as it is
   now, named in :main."
   [from]
-  (signed-in!)
   (let [taxo (js-await (request "GET" (str "/repos/" taxonomy-repo)))
         target (if (some-> taxo .-permissions .-push) taxonomy-repo (js-await (fork-of (session/login))))
         main (.-default_branch taxo)]

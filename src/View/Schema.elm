@@ -199,8 +199,8 @@ deprecatedTag =
         (text "deprecated")
 
 
-tabBar : Bool -> SchemaTab -> Element Msg
-tabBar editing current =
+tabBar : { canEdit : Bool, editing : Bool } -> SchemaTab -> Element Msg
+tabBar { canEdit, editing } current =
     row [ spacing 4, width fill, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
         (List.map
             (\( tab, label ) ->
@@ -229,17 +229,21 @@ tabBar editing current =
                     (text label)
             )
             [ ( Details, "Details" ), ( UsedBy, "Used by" ), ( Example, "Example" ), ( OpenApi, "OpenAPI" ) ]
-            ++ [ el [ alignRight, paddingXY 0 4 ]
-                    (button
-                        []
-                        (InEditor ToggleEditing)
-                        (if editing then
-                            "Done"
+            ++ [ if canEdit then
+                    el [ alignRight, paddingXY 0 4 ]
+                        (button
+                            []
+                            (InEditor ToggleEditing)
+                            (if editing then
+                                "Done"
 
-                         else
-                            "Edit"
+                             else
+                                "Edit"
+                            )
                         )
-                    )
+
+                 else
+                    none
                ]
         )
 

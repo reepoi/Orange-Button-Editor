@@ -13,6 +13,7 @@ import Element.Input as Input
 import Html.Attributes
 import Model exposing (..)
 import Request
+import Requests exposing (savingNow)
 import Route exposing (Route(..), Source(..))
 import View.Dialog exposing (dialogView)
 import View.GitHub exposing (pullBar, pullsView, sourceFormView)
@@ -118,6 +119,10 @@ exportButtons model =
 
 topBar : Model -> Element Msg
 topBar model =
+    let
+        saving =
+            savingNow model
+    in
     row [ width fill, paddingXY 16 12, spacing 16, Border.widthEach { bottom = 1, top = 0, left = 0, right = 0 }, Border.color line ]
         ([ link [ Font.semiBold, Font.color ink ]
             { url = "/"
@@ -134,7 +139,7 @@ topBar model =
                         [ -- the edit group: nothing until there is something to take back or save
                           row [ spacing 8 ]
                             [ if ws.history.undo + ws.history.redo > 0 then
-                                row [ spacing 4 ] [ historyButton (InEditor Undo) "Undo" ws.history.undo, historyButton (InEditor Redo) "Redo" ws.history.redo ]
+                                row [ spacing 4 ] [ historyButton saving (InEditor Undo) "Undo" ws.history.undo, historyButton saving (InEditor Redo) "Redo" ws.history.redo ]
 
                               else
                                 none
@@ -157,7 +162,11 @@ topBar model =
                     Just user ->
                         row [ spacing 8 ]
                             [ el [ Font.color grey, htmlAttribute (Html.Attributes.id "signed-in-as") ] (text ("@" ++ user.login))
-                            , button [] SignOut "Sign out"
+                            , if List.member PSignOut (Dict.values model.pending) then
+                                el [ Font.color grey ] (text "Signing out once nothing is being sent to GitHub…")
+
+                              else
+                                button [] SignOut "Sign out"
                             ]
 
                     Nothing ->
@@ -293,13 +302,21 @@ openFileTab =
         { url = "/", label = text "+" }
 
 
-historyButton : Msg -> String -> Int -> Element Msg
-historyButton msg label n =
-    if n == 0 then
-        el [ paddingXY 12 6, Border.rounded 4, Border.width 1, Border.color line, Font.color faint ] (text label)
+historyButton : Bool -> Msg -> String -> Int -> Element Msg
+historyButton off msg label n =
+    let
+        counted =
+            if n == 0 then
+                label
+
+            else
+                label ++ " (" ++ String.fromInt n ++ ")"
+    in
+    if off || n == 0 then
+        el [ paddingXY 12 6, Border.rounded 4, Border.width 1, Border.color line, Font.color faint ] (text counted)
 
     else
-        button [] msg (label ++ " (" ++ String.fromInt n ++ ")")
+        button [] msg counted
 
 
 notices : Model -> Element Msg
@@ -318,6 +335,12 @@ notices model =
 
             _ ->
                 none
+        , if savingNow model then
+            el [ paddingXY 16 6, Font.color grey, htmlAttribute (Html.Attributes.id "saving") ]
+                (text "Saving to GitHub. You can edit this again once it is done.")
+
+          else
+            none
         ]
 
 
@@ -346,7 +369,7 @@ workspaceView model tab ws =
             Nothing ->
                 none
         , row [ width fill, height fill, minHeightZero, clip ]
-            [ leftPanel tab.params ws
+            [ leftPanel { canEdit = not (savingNow model) } tab.params ws
             , rightPanel model tab ws
             ]
         ]

@@ -115,7 +115,8 @@ update msg model =
                     ( { model | error = Just why }, Cmd.none )
 
         SignOut ->
-            send PSignOut Request.SignOut (setUser Nothing model)
+            -- userChanged follows, once nothing is being sent to GitHub
+            send PSignOut Request.SignOut model
 
         RefreshPull ->
             onCurrent (\db _ _ -> refreshPull db) model

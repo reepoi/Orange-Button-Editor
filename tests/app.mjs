@@ -55,7 +55,8 @@ export async function start() {
     if (url.host === "api.github.com") {
       // GitHub lets a browser keep an answer for a minute, which would then be out of date
       assert.equal(options.cache, "no-cache");
-      const refusal = await app.meanwhile?.(options.method, url.pathname, options.body);
+      const late = new Promise((_, reject) => options.signal.addEventListener("abort", () => reject(options.signal.reason)));
+      const refusal = await Promise.race([app.meanwhile?.(options.method, url.pathname, options.body), late]);
       if (refusal) return new Response(JSON.stringify(refusal.body), { status: refusal.status });
     }
     const body = url.pathname.startsWith("/auth/") ? { token: "t", expiresIn: 28800 }
@@ -66,7 +67,7 @@ export async function start() {
     assert.notEqual(body, null, `the fake has no ${url}`);
     return new Response(typeof body === "string" ? body : JSON.stringify(body), { status: 200 });
   };
-  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async text => app.delivered.push(text) }, locks: { request: async (_, f) => f() } }, configurable: true });
+  Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async text => app.delivered.push(text) }, locks: { request: async (...args) => args.at(-1)() } }, configurable: true });
   signIn();
   globalThis.document = { createElement: () => ({ click() { app.delivered.push(this.download); } }) };
   URL.createObjectURL = () => "blob:x";

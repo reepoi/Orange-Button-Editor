@@ -119,19 +119,35 @@
   "Signs in with GitHub, for every tab. The user."
   []
   (let [code (js-await (oauth/ask-code!))]
-    ;; the cookie is of whichever answer comes last, so a renewal or a signing out under way,
-    ;; which may be of another account, ends first
-    (js-await (oauth/alone
-               ^:async (fn []
-                 (let [got (js-await (oauth/post "/auth/token" code))]
-                   (happened! {:type "signed-in" :session (js-await (issued got nil (oauth/random)))})))))
+    (js-await (oauth/changing-account
+               ;; the cookie is of whichever answer comes last, so a renewal under way, which may
+               ;; be of another account, ends first
+               (fn []
+                 (oauth/alone
+                  ^:async (fn []
+                    (let [got (js-await (oauth/post "/auth/token" code))]
+                      (happened! {:type "signed-in" :session (js-await (issued got nil (oauth/random)))})))))))
     (user)))
 
 (defn ^:async sign-out!
-  "Forgets the token in every tab, and the cookie"
+  "Forgets the token in every tab, and the cookie, once nothing is being sent to GitHub"
   []
-  (happened! {:type "sign-out"})
-  (js-await (oauth/alone #(oauth/post "/auth/signout" #js {}))))
+  (js-await (oauth/changing-account
+             (fn []
+               (happened! {:type "sign-out"})
+               (oauth/alone #(oauth/post "/auth/signout" #js {}))))))
+
+(defn ^:async as-one
+  "Runs f, which changes something on GitHub in several calls, all as the same account: no tab
+  signs in or out before it is done"
+  [f]
+  (js-await (oauth/keeping-account
+             (fn []
+               (when-not (session) (throw (js/Error. "You are not signed in to GitHub. Sign in, then try again.")))
+               ;; another tab may have changed it just before, and its message not be here yet
+               (when-not (contains? #{(:signIn (session)) "unknown"} (oauth/current))
+                 (throw (js/Error. "Another tab signed in or out of GitHub just now. Try again.")))
+               (f)))))
 
 ;; ---- Calls
 

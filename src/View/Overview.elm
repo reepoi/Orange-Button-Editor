@@ -11,6 +11,7 @@ import Element.Events as Events
 import Element.Font as Font
 import Html.Attributes
 import Model exposing (..)
+import Requests exposing (savingNow)
 import Route exposing (SchemaTab(..))
 import Set
 import Taxonomy as T
@@ -35,8 +36,11 @@ rightPanel model tab ws =
 
                 Just page ->
                     let
+                        canEdit =
+                            not (savingNow model)
+
                         ctx =
-                            { editing = model.editing, page = page }
+                            { editing = model.editing && canEdit, page = page }
                     in
                     case page.header of
                         Asking ->
@@ -47,7 +51,7 @@ rightPanel model tab ws =
 
                         Found header ->
                             [ headerView ctx ws header
-                            , tabBar model.editing tab.params.tab
+                            , tabBar { canEdit = canEdit, editing = model.editing } tab.params.tab
                             , case tab.params.tab of
                                 Details ->
                                     details ctx header

@@ -91,35 +91,70 @@ test("a file closed while it loads does not open", async () => {
   assert.equal(app.workspace.find_open("w"), undefined);
 });
 
-// An edit made while GitHub is still answering a save. It is not in the commit.
-function editDuringSave() {
-  let edited = false;
+// Calls f while GitHub is still answering a save
+function duringSave(f) {
+  let ran = false;
   app.meanwhile = async (method, path) => {
-    if (edited || method !== "POST" || !path.endsWith("/git/commits")) return;
-    edited = true;
-    await ok(describe("Edited while saving."), "Applied");
+    if (ran || method !== "POST" || !path.endsWith("/git/commits")) return;
+    ran = true;
+    await f();
   };
-  return () => assert.ok(edited, "nothing was edited during the save");
+  return () => assert.ok(ran, "nothing was done during the save");
 }
 
-test("an edit made while a save onto its branch runs is not saved", async () => {
+test("a workspace cannot be edited while it is being saved, whatever would edit it, and can be after", async () => {
   await open(pullSource);
-  await ok(describe("Edited."), "Applied");
-  const wasEdited = editDuringSave();
-  await ok(saveOnto(), "Saved");
-  wasEdited();
-  assert.equal(unsaved(), true);
-  assert.equal((await ok(send("Changes"), "Changes")).unsaved, 1);
+  await ok(send("Open", { db: "other", source: { kind: "bundled" } }), "Opened");
+  await ok(describeIn("other", "Device", "Of the other."), "Applied");
+  const other = { otherDb: "other", source: { kind: "bundled" } };
+  await ok(describe("Undone."), "Applied");
+  await ok(send("Undo"), "Applied");
+  const compared = (await ok(send("Compare", other), "Compared")).edits;
+  const redo = () => send("Redo");
+  const edits = {
+    Redo: redo,
+    Apply: () => describe("Edited."),
+    Undo: () => send("Undo"),
+    Revert: async () => send("Revert", { indexes: [0], listed: (await ok(send("Changes"), "Changes")).edits }),
+    BringIn: async () => send("BringIn", { ...other, dropped: [], listed: (await ok(send("Compare", other), "Compared")).edits }),
+    Save: saveNew,
+  };
+  assert.ok(compared.length > 0);
+  await ok(redo(), "Applied");
+  for (const save of [saveOnto, saveNew]) {
+    await ok(describe(`Saved by ${save.name}.`), "Applied");
+    const tried = duringSave(async () => {
+      for (const [tag, edit] of Object.entries(edits)) assert.match((await ok(edit(), "Failed")).error, /being saved to GitHub/, tag);
+      // another is not held up
+      await ok(describeIn("other", "ACInput", `During ${save.name}.`), "Applied");
+    });
+    await ok(save(), "Saved");
+    tried();
+    assert.equal(await description("w", "ACInput"), `Saved by ${save.name}.`);
+    assert.equal(unsaved(), true); // the other's
+    assert.equal((await ok(send("Changes"), "Changes")).unsaved, 0);
+  }
+  // nor does a save that fails leave it closed to edits
+  app.meanwhile = async method => (method === "POST" ? { status: 500, body: { message: "down" } } : null);
+  await ok(describe("Not saved."), "Applied");
+  await ok(saveOnto(), "Failed");
+  await ok(describe("Edited again."), "Applied");
+  await ok(send("Close", { db: "other" }), "Closed");
 });
 
-test("an edit made while a save on a new branch runs is not saved", async () => {
-  await open({ kind: "bundled" });
-  await ok(send("Apply", { edit: { tag: "SetDescription", id: "Device", text: "Edited." } }), "Applied");
-  const wasEdited = editDuringSave();
-  await ok(saveNew(), "Saved");
-  wasEdited();
-  assert.equal(unsaved(), true);
-  assert.equal((await ok(send("Changes"), "Changes")).unsaved, 1);
+test("a save GitHub never answers fails in the end", async t => {
+  await open(pullSource);
+  await ok(describe("Edited."), "Applied");
+  const limits = [];
+  t.mock.method(AbortSignal, "timeout", ms => {
+    limits.push(ms);
+    const limit = new AbortController();
+    setTimeout(() => limit.abort(new DOMException("late", "TimeoutError")), 50);
+    return limit.signal;
+  });
+  app.meanwhile = (method, path) => (path.endsWith("/git/commits") ? new Promise(() => {}) : null);
+  assert.match((await ok(saveOnto(), "Failed")).error, /did not answer within two minutes\. It may have done/);
+  assert.deepEqual([...new Set(limits)], [120000]);
 });
 
 test("requests that need the saved file at once import it once", async () => {
@@ -184,19 +219,16 @@ test("bringing in is refused when the other side holds another change than the o
 const mergedSince = change => { app.main = change(taxonomy); };
 const acInput = /(\n    ACInput:\n(?:      .*\n)*?      description: ).*\n/;
 
-test("an edit made while a save runs is not lost to what main brought", async () => {
+test("what main brought is in the workspace after a save, and is not its own change", async () => {
   mergedSince(text => {
     assert.match(text, acInput);
     return text.replace(acInput, "$1Merged by others.\n");
   });
   await open({ kind: "bundled" });
   await ok(describeIn("w", "Device", "Edited."), "Applied");
-  const wasEdited = editDuringSave(); // of ACInput too
-  const saved = await saveNew();
-  wasEdited();
-  assert.equal(await description("w", "ACInput"), "Edited while saving.");
-  assert.equal(saved.tag, "Failed");
-  assert.match(saved.error, /The save itself was made/);
+  assert.equal((await ok(saveNew(), "Saved")).theirs, 1);
+  assert.equal(await description("w", "ACInput"), "Merged by others.");
+  assert.equal((await ok(send("Changes"), "Changes")).unsaved, 0);
 });
 
 test("a pull request's description holds only what is in it", async () => {

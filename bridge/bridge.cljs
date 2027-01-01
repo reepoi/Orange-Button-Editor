@@ -36,7 +36,6 @@
   "The answer to an edit, undo or redo. One that was refused, or had nothing to do, changed
   nothing."
   [w result]
-  (when (:ok result) (workspace/edited! w))
   (cond (nil? result) {:tag "Nothing"}
         (:ok result) (assoc (state w) :tag "Applied" :warnings (:warnings result))
         :else {:tag "Failed" :error (friendly (:error result)) :problems (:problems result)}))
@@ -65,9 +64,12 @@
 (defn- ^:async save [req]
   (let [w (workspace-of req)
         message (.trim (.-message req))
-        saved (js-await (if (.-onto req)
-                          (saving/save-onto! w message)
-                          (saving/save-new! w (.trim (.-branch req)) message)))]
+        saved (js-await (workspace/saving!
+                         w
+                         (fn [] (session/as-one
+                                 #(if (.-onto req)
+                                    (saving/save-onto! w message)
+                                    (saving/save-new! w (.trim (.-branch req)) message))))))]
     (merge saved (state w) {:tag "Saved"})))
 
 (defn- ^:async example-answer
@@ -108,9 +110,9 @@
    "Example" example-answer
    "Definition" definition-answer
 
-   "Apply" (fn [req] (let [w (workspace-of req)] (edit-result w (edit/apply! (:conn w) (.-edit req)))))
-   "Undo" (fn [req] (let [w (workspace-of req)] (edit-result w (edit/undo! (:conn w)))))
-   "Redo" (fn [req] (let [w (workspace-of req)] (edit-result w (edit/redo! (:conn w)))))
+   "Apply" (fn [req] (let [w (workspace-of req)] (edit-result w (workspace/edit! w #(edit/apply! % (.-edit req))))))
+   "Undo" (fn [req] (let [w (workspace-of req)] (edit-result w (workspace/edit! w edit/undo!))))
+   "Redo" (fn [req] (let [w (workspace-of req)] (edit-result w (workspace/edit! w edit/redo!))))
 
    "Changes" ^:async (fn [req] (assoc (js-await (changes/changes (workspace-of req))) :tag "Changes"))
    "Revert" ^:async (fn [req]
@@ -124,15 +126,15 @@
                          (edit-result w (js-await (changes/bring-in! w (.-otherDb req) (.-source req) (.-dropped req) (.-listed req))))))
 
    "Save" save
-   "OpenPull" ^:async (fn [req] (assoc (js-await (saving/open-pull! (workspace-of req) (.trim (.-title req)))) :tag "Pull"))
+   "OpenPull" ^:async (fn [req] (assoc (js-await (session/as-one #(saving/open-pull! (workspace-of req) (.trim (.-title req))))) :tag "Pull"))
    "Pull" ^:async (fn [req] (assoc (js-await (github/pull (.-repo req) (.-number req))) :tag "Pull"))
    ;; a review and a merge are of the commit the workspace shows
    "Review" ^:async (fn [req]
                       (let [sha (:sha (:github (workspace-of req)))]
-                        (assoc (js-await (github/review! (.-repo req) (.-number req) sha (.-event req) (.trim (.-body req)))) :tag "Pull")))
+                        (assoc (js-await (session/as-one #(github/review! (.-repo req) (.-number req) sha (.-event req) (.trim (.-body req))))) :tag "Pull")))
    "Merge" ^:async (fn [req]
                      (let [sha (:sha (:github (workspace-of req)))]
-                       (assoc (js-await (github/merge! (.-repo req) (.-number req) sha)) :tag "Pull")))
+                       (assoc (js-await (session/as-one #(github/merge! (.-repo req) (.-number req) sha))) :tag "Pull")))
 
    "Copy" ^:async (fn [req] (js-await (deliver/copy! (.-text req))) {:tag "Delivered"})
    "Export" (fn [req]

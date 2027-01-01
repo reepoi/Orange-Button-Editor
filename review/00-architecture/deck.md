@@ -69,7 +69,7 @@ Edits, undo and redo go through the core's `edit` namespace and come back with t
 ## Requests overlap {#overlap}
 
 The bridge waits for GitHub, and for a file to be imported, with `js-await`.
-The code reads as one sequence, but other requests can run during each wait: a save takes seconds, and the person can go on editing.
+The code reads as one sequence, but other requests can run during each wait: a save takes seconds.
 So what was true before a wait may not be after it.
 
 @code bridge/changes.cljs::revert!
@@ -77,18 +77,19 @@ So what was true before a wait may not be after it.
 Where it can, the bridge does all its waiting first, then reads and changes the workspace with no wait between.
 An edit then comes before all of it or after.
 
-@code bridge/workspace.cljs::exported
+@code bridge/workspace.cljs::saving!
 
 A save has to wait for GitHub in the middle.
-So it notes how many edits had been made when the text was exported.
+So the workspace cannot be edited until it is done.
 
-@code bridge/workspace.cljs::saved-onto!
+@code bridge/workspace.cljs::edit!
 
-If there are more once the commit is made, the later ones are not in it, and stay unsaved.
+Every edit goes through `edit!`, which refuses it while the workspace is being saved.
+The page offers none then either (`isSaving` in `src/Requests.elm`).
 
-@code tests/workspace.test.mjs::test.an-edit-made-while-a-save-onto-*..test.an-edit-made-while-a-take-back-*
+@code tests/workspace.test.mjs::test.a-workspace-cannot-be-edited-while-*..test.an-edit-made-while-a-take-back-*
 
-The tests make an edit during each wait.
+The tests try each kind of edit during a save, and make one during a take-back.
 
 ## Workspaces {#workspaces}
 

@@ -292,3 +292,72 @@ test("an opened file's StartTime that is not a date-time can be made one", async
   await expect(page.getByText("StartTime is not a date-time")).toHaveCount(0);
   await expect(page.getByText("Always a date-time.")).toHaveCount(2);
 });
+
+// the save form is filled in, sent and closed, with GitHub's answer held back
+async function startSave(page, fake, branch) {
+  const release = fake.holdSaves();
+  await page.getByRole("button", { name: "Save to GitHub…" }).click();
+  await page.locator("#save-branch").fill(branch);
+  await page.getByRole("dialog").getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("dialog").getByRole("button", { name: /^(Close|Cancel)$/ }).click();
+  return release;
+}
+
+test("a file can be read and not edited while it is being saved, and another can be edited", async ({ page }) => {
+  const fake = await twoTabs(page);
+  await signIn(page);
+  await tab(page, B).click();
+  await describe(page, "ACInput", "Saved");
+  const release = await startSave(page, fake, "my-edits");
+  const editing = [
+    description(page), page.getByText("+ New schema"),
+    ...["Edit", "Done", "Rename…", "Undo (1)"].map(name => page.getByRole("button", { name, exact: true })),
+  ];
+  await expect(page.locator("#saving")).toBeVisible();
+  for (const control of editing) await expect(control).toHaveCount(0);
+  await page.getByText("Changes (1)").click();
+  await page.getByText("Show, to take one back").click();
+  await expect(page.getByText("Hide", { exact: true })).toBeVisible();
+  await expect(page.getByText("Take back", { exact: true })).toHaveCount(0);
+  await page.locator("#search").fill("Device");
+  await list(page).getByText("Device", { exact: true }).first().click();
+  await expect(page).toHaveURL(/s=Device/);
+
+  await tab(page, "#8").click();
+  await expect(page.locator("#saving")).toHaveCount(0);
+  await expect(page.getByText("+ New schema")).toBeVisible();
+  await tab(page, `${B} ●`).click();
+  release();
+  await expect(tab(page, "my-edits")).toBeVisible();
+  await expect(page.locator("#saving")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Undo (1)" })).toBeVisible();
+  // still in edit mode, as before the save
+  await description(page).fill("After the save");
+  await description(page).blur();
+  await expect(tab(page, "my-edits ●")).toBeVisible();
+});
+
+for (const where of ["the saving tab", "another tab"]) {
+  test(`signing out in ${where} waits for the save`, async ({ page }) => {
+    const fake = await twoTabs(page);
+    await signIn(page);
+    await tab(page, B).click();
+    const other = await page.context().newPage();
+    await gitHub(other);
+    await other.goto("/");
+    const all = [page, other];
+    for (const p of all) await expect(p.locator("#signed-in-as")).toHaveText("@tester");
+    await describe(page, "ACInput", "Saved");
+    const release = await startSave(page, fake, "my-edits");
+    const from = where === "another tab" ? other : page;
+    await from.getByRole("button", { name: "Sign out" }).click();
+    await expect(from.getByText("Signing out once nothing is being sent to GitHub…")).toBeVisible();
+    await page.waitForTimeout(300);
+    for (const p of all) await expect(p.locator("#signed-in-as")).toHaveText("@tester");
+    expect(fake.saves).toBe(0);
+    release();
+    await expect(tab(page, "my-edits")).toBeVisible();
+    for (const p of all) await expect(p.getByRole("button", { name: "Sign in to GitHub" })).toBeVisible();
+    expect(fake.saves).toBe(1);
+  });
+}

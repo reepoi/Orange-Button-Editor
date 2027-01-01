@@ -53,30 +53,21 @@
           (finally (.close base)))))))
 
 (defn ^:async save-new!
-  "Saves the workspace on a new branch. Where that starts at main, what main brought is taken
-  into the workspace once the commit is made, unless that would undo an edit made meanwhile."
+  "Saves the workspace, which cannot be edited meanwhile, on a new branch. Where that starts at
+  main, what main brought is taken into the workspace once the commit is made."
   [w branch message]
   (let [start (js-await (github/new-branch-start (:github w)))
         replayed (when (:main start) (js-await (on-main w start)))
-        exported (workspace/exported w (if replayed (:db replayed) (:conn w)))
-        brought (when replayed (replay/difference (:conn w) (:db replayed)))
-        own (when replayed (workspace/exported w (:conn w)))]
+        text (workspace/exported (if replayed (:db replayed) (:conn w)))
+        brought (when replayed (replay/difference (:conn w) (:db replayed)))]
     (some-> replayed :db .close)
-    (let [r (js-await (github/commit-new! start branch (:text exported) message))]
+    (let [r (js-await (github/commit-new! start branch text message))]
       (when brought
-        (let [before (when (not= (:edits own) (:edits w))
-                       (:db (js-await (import/import-yaml (:text own)))))
-              ;; nothing waits from here on, so no edit comes between the check and the taking in
-              taken (try (if (and before (seq (:clashes (replay/plan (diff/diff before (:conn w)) (:edits brought)))))
-                           {:ok false}
-                           (replay/take-in! (:conn w) brought))
-                         (finally (some-> before .close)))]
+        (let [taken (replay/take-in! (:conn w) brought)]
           (workspace/taken-in! w)
-          (when-not (:ok taken)
-            ;; only an edit made while the save ran can be in its way
-            (throw (js/Error. (str "The save itself was made, on " branch " in " (:repo r) ", but what you changed while it ran does not fit it. Open "
-                                   branch " to go on from there."))))))
-      (workspace/saved-as-new! w exported r)
+          ;; the workspace is as it was when the difference was taken, so it fits
+          (when-not (:ok taken) (throw (js/Error. (:error taken))))))
+      (workspace/saved-as-new! w text r)
       (assoc r :theirs (or (:theirs replayed) 0)))))
 
 (defn ^:async save-onto!
@@ -86,9 +77,9 @@
   ;; own
   (when (and (:pull w) (not= (:author (:pull w)) (session/login)))
     (throw (js/Error. (str "Only " (:author (:pull w)) ", who opened the pull request, commits to its branch here. Save to a new branch instead."))))
-  (let [exported (workspace/exported w (:conn w))
-        r (js-await (github/commit-onto! (:branch w) (:sha (:github w)) (:text exported) message))]
-    (workspace/saved-onto! w exported r)
+  (let [text (workspace/exported (:conn w))
+        r (js-await (github/commit-onto! (:branch w) (:sha (:github w)) text message))]
+    (workspace/saved-onto! w text r)
     (assoc r :theirs 0)))
 
 (defn- pull-request-body
